@@ -68,6 +68,19 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build the Windows debug app and NSIS installer
         run: pnpm exec tauri build --debug --bundles nsis
+      - name: Build the WebDriver copy
+        shell: pwsh
+        run: |
+          # WebView2 150+ ignores browser-argument environment overrides for elevated hosts.
+          # Set the switch through the WebView2 API in the executable used by the smoke test.
+          $overlay = Join-Path $env:RUNNER_TEMP 'tauri-smoke.json'
+          $window = (Get-Content -LiteralPath 'src-tauri/tauri.windows.conf.json' -Raw | ConvertFrom-Json).app.windows[0]
+          $window | Add-Member -NotePropertyName 'additionalBrowserArgs' -NotePropertyValue '--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=9222'
+          @{
+            app = @{ windows = @($window) }
+            build = @{ beforeBuildCommand = $null }
+          } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $overlay -Encoding utf8
+          pnpm exec tauri build --debug --no-bundle --config $overlay
       - name: Install WebDriver
         shell: pwsh
         run: |
