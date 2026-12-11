@@ -85,10 +85,37 @@ export function discoverRails(manifests: readonly AddonManifest[], currentYear =
   return rails
 }
 
-export function trendingTitles(movies: readonly MetaPreview[], series: readonly MetaPreview[]): MetaPreview[] {
-  return distinctTitles(Array.from({ length: 6 }, (_, index) => [movies[index], series[index]])
+export function trendingTitles(
+  movies: readonly MetaPreview[],
+  series: readonly MetaPreview[],
+  maxPairs = 5,
+): MetaPreview[] {
+  return distinctTitles(Array.from({ length: maxPairs }, (_, index) => [movies[index], series[index]])
     .flat()
     .filter((title): title is MetaPreview => title !== undefined))
+}
+
+/**
+ * Deduplicates titles across ordered Discover rails so an item shown in an earlier rail
+ * (such as Trending now) never repeats in a lower rail (such as Popular movies).
+ */
+export function dedupeCatalogRails(
+  rails: ReadonlyArray<{ id: string; items?: readonly MetaPreview[] }>,
+): Map<string, MetaPreview[]> {
+  const seen = new Set<string>()
+  const result = new Map<string, MetaPreview[]>()
+  for (const rail of rails) {
+    if (!rail.items) continue
+    const unique: MetaPreview[] = []
+    for (const item of rail.items) {
+      const key = `${item.type}|${item.id}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      unique.push(item)
+    }
+    result.set(rail.id, unique)
+  }
+  return result
 }
 
 interface SearchTarget {

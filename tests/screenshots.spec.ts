@@ -91,11 +91,34 @@ const MOVIES: FixtureItem[] = [
   item('tt1000001', 'movie', 'Fixture Movie One', '#31485f', '2024', '8.1', '121 min', ['Adventure', 'Drama']),
   item('tt1000002', 'movie', 'Fixture Movie Two', '#5f3131', '2023', '7.4', '104 min', ['Comedy']),
   item('tt1000003', 'movie', 'Fixture Movie Three', '#3f5f31', '2022', '6.9', '98 min', ['Thriller']),
+  item('tt1000004', 'movie', 'Fixture Movie Four', '#4d3a5c', '2024', '7.8', '112 min', ['Sci-Fi']),
+  item('tt1000005', 'movie', 'Fixture Movie Five', '#5c4b31', '2025', '8.0', '128 min', ['Drama']),
+  item('tt1000006', 'movie', 'Fixture Movie Six', '#2f4e52', '2024', '7.2', '108 min', ['Crime']),
+  item('tt1000007', 'movie', 'Fixture Movie Seven', '#573642', '2023', '7.6', '115 min', ['Mystery']),
+  item('tt1000008', 'movie', 'Fixture Movie Eight', '#364a3f', '2022', '7.1', '101 min', ['Action']),
+  item('tt1000009', 'movie', 'Fixture Movie Nine', '#484061', '2025', '8.3', '132 min', ['Drama']),
+  item('tt1000010', 'movie', 'Fixture Movie Ten', '#594132', '2024', '7.5', '110 min', ['Thriller']),
+  item('tt1000011', 'movie', 'Fixture Movie Eleven', '#2d4557', '2023', '7.0', '96 min', ['Comedy']),
+  item('tt1000012', 'movie', 'Fixture Movie Twelve', '#4c3846', '2025', '7.9', '119 min', ['Adventure']),
+  item('tt1000013', 'movie', 'Fixture Movie Thirteen', '#3d5247', '2024', '7.7', '114 min', ['Sci-Fi']),
+  item('tt1000014', 'movie', 'Fixture Movie Fourteen', '#544634', '2022', '7.3', '106 min', ['Crime']),
 ]
 
 const SERIES: FixtureItem[] = [
   item('tt2000001', 'series', 'Fixture Series One', '#4b3a63', '2022', '8.8', '52 min', ['Mystery', 'Drama']),
   item('tt2000002', 'series', 'Fixture Series Two', '#63523a', '2021', '7.9', '34 min', ['Comedy']),
+  item('tt2000003', 'series', 'Fixture Series Three', '#335259', '2023', '8.4', '46 min', ['Thriller']),
+  item('tt2000004', 'series', 'Fixture Series Four', '#593342', '2024', '8.1', '50 min', ['Sci-Fi']),
+  item('tt2000005', 'series', 'Fixture Series Five', '#3f5438', '2025', '8.5', '44 min', ['Drama']),
+  item('tt2000006', 'series', 'Fixture Series Six', '#574234', '2023', '7.7', '42 min', ['Crime']),
+  item('tt2000007', 'series', 'Fixture Series Seven', '#34475e', '2022', '8.0', '55 min', ['Mystery']),
+  item('tt2000008', 'series', 'Fixture Series Eight', '#523c59', '2024', '7.6', '38 min', ['Comedy']),
+  item('tt2000009', 'series', 'Fixture Series Nine', '#39574e', '2025', '8.2', '49 min', ['Adventure']),
+  item('tt2000010', 'series', 'Fixture Series Ten', '#5e4c36', '2021', '7.8', '45 min', ['Thriller']),
+  item('tt2000011', 'series', 'Fixture Series Eleven', '#3c4361', '2024', '8.3', '51 min', ['Drama']),
+  item('tt2000012', 'series', 'Fixture Series Twelve', '#593b3b', '2023', '7.5', '40 min', ['Action']),
+  item('tt2000013', 'series', 'Fixture Series Thirteen', '#355442', '2025', '8.4', '48 min', ['Sci-Fi']),
+  item('tt2000014', 'series', 'Fixture Series Fourteen', '#4f405e', '2022', '7.9', '43 min', ['Crime']),
 ]
 
 const SEARCH_MOVIES: FixtureItem[] = [
@@ -480,14 +503,32 @@ test.afterEach(() => {
 // Discover
 // ---------------------------------------------------------------------------------------------
 
-test('discover renders fixture rails, filters by type and captures', async ({ page }, testInfo) => {
+test('discover renders fixture rails, dedupes across rails, filters by type and captures', async ({ page }, testInfo) => {
   await openDiscover(page)
+
+  // Search lives inside the sidebar, not in a banner over the content.
+  await expect(page.locator('aside.sidebar').getByRole('searchbox', { name: SEARCH_LABEL })).toBeVisible()
+  await expect(page.locator('aside.sidebar nav a[href="#discover"]')).toHaveAttribute('aria-current', 'page')
 
   await expect(heading(page, 2, 'Trending now')).toBeVisible()
   await expect(heading(page, 2, 'Popular movies')).toBeVisible()
   await expect(titleCard(page, 'Fixture Movie One')).toBeVisible()
   await expect(titleCard(page, 'Fixture Series One')).toBeVisible()
+
+  // Zero titles repeat between Trending now and Popular movies.
+  const trendingNames = await page.locator('section.rail', { has: heading(page, 2, 'Trending now') })
+    .locator('button.poster').evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')))
+  const popularMovieNames = await page.locator('section.rail', { has: heading(page, 2, 'Popular movies') })
+    .locator('button.poster').evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')))
+  expect(trendingNames.filter((name) => popularMovieNames.includes(name))).toEqual([])
+
+  // Overflowing rails expose a floating next chevron and scroll when clicked.
+  const nextTrending = page.getByRole('button', { name: 'Next trending now titles' })
+  await expect(nextTrending).toBeVisible()
   await capture(page, testInfo, 'discover')
+
+  await nextTrending.click()
+  await expect(page.getByRole('button', { name: 'Previous trending now titles' })).toBeVisible()
 
   await pickType(page, 'Movies')
   await expect(titleCard(page, 'Fixture Movie One')).toBeVisible()

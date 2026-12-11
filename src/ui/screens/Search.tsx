@@ -1,9 +1,13 @@
 import type { MetaPreview } from '../../core/models/stremio'
+import type { TypeFilter as Filter } from '../../core/stremio/catalogRepository'
 import { Feedback } from '../components/Feedback'
 import { Poster } from '../components/Poster'
+import { TypeFilter } from '../components/TypeFilter'
 
-export function Search({ query, items, busy, error, onOpen, onRetry }: {
+export function Search({ query, filter, onFilterChange, items, busy, error, onOpen, onRetry }: {
   query: string
+  filter: Filter
+  onFilterChange: (filter: Filter) => void
   items: MetaPreview[]
   busy: boolean
   error: boolean
@@ -11,12 +15,15 @@ export function Search({ query, items, busy, error, onOpen, onRetry }: {
   onRetry: () => void
 }) {
   return (
-    <section className="screen" aria-labelledby="search-title">
-      <h1 id="search-title">Search</h1>
+    <section className="screen screen--full search-screen" aria-labelledby="search-title">
+      <header className="page-header">
+        <h1 id="search-title">Search</h1>
+        <TypeFilter value={filter} onChange={onFilterChange} />
+      </header>
       {error && items.length > 0 && (
         <div className="search-warning" role="alert">
           <span>Search could not load. Showing titles from Discover.</span>
-          <button className="control" onClick={onRetry}>Retry search</button>
+          <button type="button" className="control" onClick={onRetry}>Retry search</button>
         </div>
       )}
       {error && !items.length && <Feedback title="Search could not load" message="Check your connection and try again." kind="error"

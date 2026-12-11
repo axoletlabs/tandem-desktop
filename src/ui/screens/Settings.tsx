@@ -80,7 +80,7 @@ export function Settings({ account, onAccount, onCheckUpdates }: {
         <h2 id="settings-engine">Engine</h2>
         <div className="inset">
           <div className="settings-row"><span>Torrent engine</span>
-            <span className="settings-value">{native.supportsLanRooms ? 'librqbit' : 'Available in the desktop app'}</span>
+            <span className="settings-value">{native.supportsLanRooms ? 'librqbit 9.1' : 'Available in the desktop app'}</span>
           </div>
           <button type="button" className="settings-row" onClick={clearCache}>
             <span>Catalog cache</span>

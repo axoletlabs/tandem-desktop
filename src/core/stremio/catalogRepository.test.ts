@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import { CatalogRepository, defaultManifests, discoverRails, trendingTitles } from './catalogRepository'
+import type { MetaPreview } from '../models/stremio'
+import { CatalogRepository, dedupeCatalogRails, defaultManifests, discoverRails, trendingTitles } from './catalogRepository'
 import { parseManifest } from './addonProtocol'
 import type { HttpTransport } from './httpTransport'
 
@@ -38,6 +39,28 @@ describe('Discover', () => {
     const movies = await repository.loadRail(repository.rails[0], signal())
     const shows = await repository.loadRail(repository.rails[1], signal())
     expect(trendingTitles(movies, shows).map(({ id }) => id)).toEqual([film.id, series.id])
+  })
+
+  test('deduplicates titles across Trending now and subsequent catalog rails', () => {
+    const make = (id: string, type: 'movie' | 'series'): MetaPreview => ({
+      id, type, name: id, poster: null, background: null, description: null,
+      releaseInfo: null, imdbRating: null, runtime: null, genres: [], trailer: null,
+    })
+    const movies = Array.from({ length: 8 }, (_, index) => make(`m${index + 1}`, 'movie'))
+    const shows = Array.from({ length: 8 }, (_, index) => make(`s${index + 1}`, 'series'))
+    const trending = trendingTitles(movies, shows)
+    const deduped = dedupeCatalogRails([
+      { id: 'trending', items: trending },
+      { id: 'popular-movies', items: movies },
+      { id: 'popular-series', items: shows },
+      { id: 'top-rated-movies', items: [movies[0], movies[5], make('m9', 'movie')] },
+    ])
+    expect(deduped.get('trending')?.map(({ id }) => id)).toEqual([
+      'm1', 's1', 'm2', 's2', 'm3', 's3', 'm4', 's4', 'm5', 's5',
+    ])
+    expect(deduped.get('popular-movies')?.map(({ id }) => id)).toEqual(['m6', 'm7', 'm8'])
+    expect(deduped.get('popular-series')?.map(({ id }) => id)).toEqual(['s6', 's7', 's8'])
+    expect(deduped.get('top-rated-movies')?.map(({ id }) => id)).toEqual(['m9'])
   })
 })
 

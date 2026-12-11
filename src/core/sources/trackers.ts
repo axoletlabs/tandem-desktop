@@ -5,7 +5,7 @@ import { PUBLIC_TRACKERS } from './defaultTrackers'
  *
  * Stremio addons carry announce URLs in `stream.sources` with the protocol's own `tracker:`
  * prefix (`tracker:udp://…`). A magnet builder strips it; handing the raw value to a torrent
- * server or to libtorrent's announce list makes it an invalid URL, which silently moves peer
+ * server or to librqbit's announce list makes it an invalid URL, which silently moves peer
  * discovery onto DHT, the slowest path. Both engines go through this module so they cannot drift.
  */
 const ALLOWED = ['http://', 'https://', 'udp://']

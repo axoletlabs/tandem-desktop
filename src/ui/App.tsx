@@ -1,7 +1,11 @@
-import { ArrowLeft, Bookmark, Compass, Link2, Puzzle, Search as SearchIcon, Settings as SettingsIcon, X } from 'lucide-react'
+import { isTauri } from '@tauri-apps/api/core'
+import {
+  ArrowLeft, Bookmark, ChevronDown, ChevronUp, Clock, Compass, Film, Layers,
+  Search as SearchIcon, Settings as SettingsIcon, Tv, UserCircle2, Users, X,
+} from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { MouseEvent } from 'react'
-import type { Episode, MediaType, MetaDetail, MetaPreview, StreamSource } from '../core/models/stremio'
+import type { Episode, MetaDetail, MetaPreview, StreamSource } from '../core/models/stremio'
 import { mediaUrl, playbackSourceKey, roomStreamError, sourceForRoom, sourceForStream, videoSubtitles } from '../core/playback/source'
 import type { PlayableTitle } from '../core/playback/source'
 import type { VideoState } from '../core/playback/video'
@@ -11,10 +15,11 @@ import type { MovieRequest } from '../core/room/roomModels'
 import { parseJoinLink, shareJoinLink } from '../core/room/joinLinks'
 import { WatchRoom } from '../core/room/watchRoom'
 import { native } from '../native'
+import { displayName, initials } from '../core/stremio/account'
+import type { StremioAccount } from '../core/stremio/account'
 import { CatalogRepository } from '../core/stremio/catalogRepository'
 import type { CatalogRail, TypeFilter as Filter } from '../core/stremio/catalogRepository'
 import { CatalogSearch, cleanSearchInput, distinctTitles } from '../core/stremio/catalogSearch'
-import { TypeFilter } from './components/TypeFilter'
 import { Detail } from './screens/Detail'
 import { Discover } from './screens/Discover'
 import type { RailState } from './screens/Discover'
@@ -26,26 +31,31 @@ import { AccountSheet } from './screens/AccountSheet'
 import { Addons } from './screens/Addons'
 import { Library, libraryPreview } from './screens/Library'
 import { Settings } from './screens/Settings'
+import { initialRoute, parseRoute } from './route'
+import type { LibrarySection, Route } from './route'
 import { useStremio } from './useStremio'
 
-const destinations = [
-  { id: 'discover', label: 'Discover', Icon: Compass },
-  { id: 'library', label: 'Library', Icon: Bookmark },
-  { id: 'together', label: 'Together', Icon: Link2 },
-  { id: 'addons', label: 'Addons', Icon: Puzzle },
-  { id: 'settings', label: 'Settings', Icon: SettingsIcon },
-] as const
+const librarySubItems: ReadonlyArray<{ section: Exclude<LibrarySection, 'all'>; label: string; Icon: typeof Clock }> = [
+  { section: 'recent', label: 'Recently added', Icon: Clock },
+  { section: 'movies', label: 'Movies', Icon: Film },
+  { section: 'series', label: 'TV shows', Icon: Tv },
+]
 
-type Page = (typeof destinations)[number]['id']
-type Route = { page: Page } | { page: 'detail'; type: MediaType; id: string; episodeId?: string }
-
-function readRoute(): Route {
-  const [path, type, id, episodeId] = window.location.hash.slice(1).split('/')
-  if (path === 'detail' && (type === 'movie' || type === 'series') && id) {
-    try { return { page: 'detail', type, id: decodeURIComponent(id), episodeId: episodeId ? decodeURIComponent(episodeId) : undefined } }
-    catch { return { page: 'discover' } }
+function bootRoute(): Route {
+  let coldDesktopLaunch = false
+  if (isTauri()) {
+    try {
+      coldDesktopLaunch = !window.sessionStorage.getItem('tandem.launched')
+      window.sessionStorage.setItem('tandem.launched', '1')
+    } catch {
+      coldDesktopLaunch = true
+    }
   }
-  return { page: destinations.find((destination) => destination.id === path)?.id ?? 'discover' }
+  const route = initialRoute(window.location.hash, coldDesktopLaunch)
+  if (coldDesktopLaunch && window.location.hash && window.location.hash !== '#discover') {
+    window.history.replaceState(null, '', '#discover')
+  }
+  return route
 }
 
 type SearchResult = { key: string; items: MetaPreview[]; error: boolean }
@@ -56,7 +66,8 @@ export function App() {
   const repository = useMemo(() => new CatalogRepository(native.http, stremio.addonList.manifests, native.catalogCache),
     [stremio.addonList.manifests])
   const [accountSheet, setAccountSheet] = useState(false)
-  const [route, setRoute] = useState(readRoute)
+  const [libraryExpanded, setLibraryExpanded] = useState(true)
+  const [route, setRoute] = useState<Route>(bootRoute)
   const [room] = useState(() => new WatchRoom(native.room))
   const [roomScreening, setRoomScreening] = useState<PlayableTitle>()
   const [opened, setOpened] = useState<{ selection: PlayableTitle; purpose: PlaybackPurpose; nonce: number }>()
@@ -196,7 +207,7 @@ export function App() {
   }, [room])
 
   useEffect(() => {
-    const routeChanged = () => setRoute(readRoute())
+    const routeChanged = () => setRoute(parseRoute(window.location.hash))
     window.addEventListener('hashchange', routeChanged)
     window.addEventListener('popstate', routeChanged)
     return () => {
@@ -206,16 +217,16 @@ export function App() {
   }, [])
 
   useEffect(() => {
-    if (route.page !== 'discover') return
     const focusSearch = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         searchInput.current?.focus()
+        searchInput.current?.select()
       }
     }
     window.addEventListener('keydown', focusSearch)
     return () => window.removeEventListener('keydown', focusSearch)
-  }, [route.page])
+  }, [])
 
   useLayoutEffect(() => {
     if (!main.current || lastPage.current === route.page) return
@@ -225,20 +236,23 @@ export function App() {
 
   function navigate(hash: string, fromDetail = false) {
     if (route.page === 'discover') lastDiscoverScroll.current = main.current?.scrollTop ?? 0
-    if (window.location.hash === hash) return
+    if (window.location.hash === hash) {
+      setRoute(parseRoute(hash))
+      return
+    }
     window.history.pushState({ tandemDetail: fromDetail }, '', hash)
-    setRoute(readRoute())
+    setRoute(parseRoute(hash))
   }
 
-  function goTo(event: MouseEvent<HTMLAnchorElement>, page: Page) {
+  function goToHash(event: MouseEvent<HTMLAnchorElement>, hash: string, clearSearch = false) {
     if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
     event.preventDefault()
-    if (page === 'discover') {
+    if (clearSearch) {
       lastDiscoverScroll.current = 0
       setQuery('')
       if (main.current) main.current.scrollTop = 0
     }
-    navigate(`#${page}`)
+    navigate(hash)
   }
 
   function openTitle(item: MetaPreview) {
@@ -325,6 +339,14 @@ export function App() {
 
   function setSearchQuery(value: string) {
     setQuery(value)
+    if (cleanSearchInput(value).length > 0 && route.page !== 'discover') {
+      navigate('#discover')
+    }
+    if (main.current) main.current.scrollTop = 0
+  }
+
+  function updateFilter(next: Filter) {
+    setFilter(next)
     if (main.current) main.current.scrollTop = 0
   }
 
@@ -336,46 +358,136 @@ export function App() {
     searchItems = distinctTitles([...(activeSearch?.items ?? []), ...matches])
   }
 
+  const showDetailBar = route.page === 'detail'
+
   return (
     <>
-    <div className="app-shell" inert={Boolean(visiblePlayer)}>
+    <div className={`app-shell${showDetailBar ? ' app-shell--with-bar' : ''}`} inert={Boolean(visiblePlayer)}>
       <aside className="sidebar">
-        <a className="brand" href="#discover" onClick={(event) => goTo(event, 'discover')}>
-          <img src="/tandem.png" alt="" width="32" height="32" />
+        <a className="brand" href="#discover" onClick={(event) => goToHash(event, '#discover', true)}>
+          <img src="/tandem.png" alt="" width="24" height="24" />
           <span>Tandem</span>
         </a>
-        <nav aria-label="Main navigation">
-          {destinations.map(({ id, label, Icon }) => (
-            <a key={id} href={`#${id}`} onClick={(event) => goTo(event, id)}
-              aria-current={route.page === id || (id === 'discover' && route.page === 'detail') ? 'page' : undefined}>
-              <Icon size={19} strokeWidth={1.65} aria-hidden="true" />
-              <span>{label}</span>
-            </a>
-          ))}
+
+        <div className="sidebar-search" role="search">
+          <input
+            ref={searchInput}
+            type="search"
+            aria-label="Search movies and series"
+            placeholder="Search"
+            value={query}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && query) setSearchQuery('')
+            }}
+          />
+          {query ? (
+            <button
+              className="sidebar-search-action"
+              type="button"
+              aria-label="Clear search"
+              onClick={() => {
+                setSearchQuery('')
+                searchInput.current?.focus()
+              }}
+            >
+              <X size={15} strokeWidth={1.8} aria-hidden="true" />
+            </button>
+          ) : (
+            <SearchIcon className="sidebar-search-icon" size={16} strokeWidth={1.75} aria-hidden="true" />
+          )}
+        </div>
+
+        <nav className="sidebar-nav" aria-label="Main navigation">
+          <a
+            className="sidebar-item"
+            href="#discover"
+            onClick={(event) => goToHash(event, '#discover', true)}
+            aria-current={(route.page === 'discover' && !hasQuery) || route.page === 'detail' ? 'page' : undefined}
+          >
+            <Compass size={20} strokeWidth={1.65} aria-hidden="true" />
+            <span>Discover</span>
+          </a>
+
+          <div className="sidebar-section">
+            <div className={`sidebar-group-row${route.page === 'library' && route.section === 'all' ? ' is-current' : ''}`}>
+              <a
+                className="sidebar-item sidebar-item--group"
+                href="#library"
+                onClick={(event) => goToHash(event, '#library')}
+                aria-current={route.page === 'library' && route.section === 'all' ? 'page' : undefined}
+              >
+                <Bookmark size={20} strokeWidth={1.65} aria-hidden="true" />
+                <span>Library</span>
+              </a>
+              <button
+                type="button"
+                className="sidebar-toggle"
+                aria-expanded={libraryExpanded}
+                aria-controls="sidebar-library-sections"
+                aria-label={libraryExpanded ? 'Collapse library' : 'Expand library'}
+                onClick={() => setLibraryExpanded((value) => !value)}
+              >
+                {libraryExpanded
+                  ? <ChevronUp size={15} strokeWidth={1.8} aria-hidden="true" />
+                  : <ChevronDown size={15} strokeWidth={1.8} aria-hidden="true" />}
+              </button>
+            </div>
+            {libraryExpanded && (
+              <div className="sidebar-subnav" id="sidebar-library-sections">
+                {librarySubItems.map(({ section, label, Icon }) => (
+                  <a
+                    key={section}
+                    className="sidebar-item sidebar-item--sub"
+                    href={`#library/${section}`}
+                    onClick={(event) => goToHash(event, `#library/${section}`)}
+                    aria-current={route.page === 'library' && route.section === section ? 'page' : undefined}
+                  >
+                    <Icon size={18} strokeWidth={1.65} aria-hidden="true" />
+                    <span>{label}</span>
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <a
+            className="sidebar-item"
+            href="#together"
+            onClick={(event) => goToHash(event, '#together')}
+            aria-current={route.page === 'together' ? 'page' : undefined}
+          >
+            <Users size={20} strokeWidth={1.65} aria-hidden="true" />
+            <span>Together</span>
+          </a>
+
+          <a
+            className="sidebar-item"
+            href="#addons"
+            onClick={(event) => goToHash(event, '#addons')}
+            aria-current={route.page === 'addons' ? 'page' : undefined}
+          >
+            <Layers size={20} strokeWidth={1.65} aria-hidden="true" />
+            <span>Addons</span>
+          </a>
+
+          <a
+            className="sidebar-item"
+            href="#settings"
+            onClick={(event) => goToHash(event, '#settings')}
+            aria-current={route.page === 'settings' ? 'page' : undefined}
+          >
+            <SettingsIcon size={20} strokeWidth={1.65} aria-hidden="true" />
+            <span>Settings</span>
+          </a>
         </nav>
+
+        <div className="sidebar-footer">
+          <SidebarAccount account={stremio.account} onClick={() => setAccountSheet(true)} />
+        </div>
       </aside>
 
-      {route.page === 'discover' && (
-        <header className="toolbar">
-          <div className="search-control" role="search">
-            <SearchIcon size={18} strokeWidth={1.7} aria-hidden="true" />
-            <input ref={searchInput} type="search" aria-label="Search movies and series" placeholder="Search titles"
-              value={query} onChange={(event) => setSearchQuery(event.target.value)}
-              onKeyDown={(event) => { if (event.key === 'Escape' && query) setSearchQuery('') }} />
-            {query
-              ? <button className="clear-search" type="button" aria-label="Clear search" onClick={() => {
-                  setSearchQuery('')
-                  searchInput.current?.focus()
-                }}><X size={16} aria-hidden="true" /></button>
-              : <kbd aria-hidden="true">Ctrl K</kbd>}
-          </div>
-          <TypeFilter value={filter} onChange={(value) => {
-            setFilter(value)
-            if (main.current) main.current.scrollTop = 0
-          }} />
-        </header>
-      )}
-      {route.page === 'detail' && (
+      {showDetailBar && (
         <header className="toolbar toolbar--back">
           <button className="control back-button" type="button" onClick={back} aria-label="Back">
             <ArrowLeft size={18} aria-hidden="true" /> Back
@@ -385,10 +497,28 @@ export function App() {
 
       <main className="main" ref={main}>
         {route.page === 'discover' && (hasQuery
-          ? <Search query={term} items={searchItems} busy={term.length >= 2 && !activeSearch} error={activeSearch?.error ?? false}
-              onOpen={openTitle} onRetry={() => setSearchAttempt((value) => value + 1)} />
-          : <Discover rails={repository.rails} states={rails} filter={filter} onOpen={openTitle}
-              retry={(rail) => loadRails(rail ? [rail] : repository.rails)} />)}
+          ? <Search
+              query={term}
+              filter={filter}
+              onFilterChange={updateFilter}
+              items={searchItems}
+              busy={term.length >= 2 && !activeSearch}
+              error={activeSearch?.error ?? false}
+              onOpen={openTitle}
+              onRetry={() => setSearchAttempt((value) => value + 1)}
+            />
+          : <Discover
+              rails={repository.rails}
+              states={rails}
+              filter={filter}
+              onFilterChange={updateFilter}
+              continueWatching={stremio.shelf.continueWatching.rail}
+              library={stremio.shelf.library}
+              onOpen={openTitle}
+              onResume={resumeTitle}
+              onOpenLibrary={() => navigate('#library')}
+              retry={(rail) => loadRails(rail ? [rail] : repository.rails)}
+            />)}
         {route.page === 'detail' && (
           <Detail key={`${route.type}|${route.id}|${route.episodeId ?? ''}`} type={route.type} id={route.id}
             episodeId={route.episodeId} repository={repository}
@@ -401,9 +531,10 @@ export function App() {
           invite={incomingInvite} onInviteUsed={() => setIncomingInvite(undefined)}
           screening={guestScreening?.title ?? roomScreening?.title} onScreening={screenRoomStream}
           onWatchScreening={watchRoomScreening} onRequestTitle={lookUpRequest} />}
-        {route.page === 'library' && <Library snapshot={stremio.shelf} connected={Boolean(stremio.account)}
-          syncing={stremio.syncing} error={stremio.libraryError} onSignIn={() => setAccountSheet(true)}
-          onSync={() => { void stremio.syncLibrary() }} onOpen={openTitle} onResume={resumeTitle} />}
+        {route.page === 'library' && <Library snapshot={stremio.shelf} section={route.section}
+          connected={Boolean(stremio.account)} syncing={stremio.syncing} error={stremio.libraryError}
+          onSignIn={() => setAccountSheet(true)} onSync={() => { void stremio.syncLibrary() }}
+          onOpen={openTitle} onResume={resumeTitle} />}
         {route.page === 'addons' && <Addons addons={stremio.addonList.addons} syncError={stremio.addonError}
           onSync={() => { void stremio.mirrorAddons() }}
           onInstall={async (url, signal) => {
@@ -424,5 +555,29 @@ export function App() {
       onBack={dismissPlayer} onRoom={() => { dismissPlayer(); navigate('#together') }}
       onBrowseRequest={(movie) => { dismissPlayer(); lookUpRequest(movie) }} onSource={screenSource} onCheckpoint={checkpoint} />}
     </>
+  )
+}
+
+function SidebarAccount({ account, onClick }: { account?: StremioAccount; onClick: () => void }) {
+  const [failedAvatar, setFailedAvatar] = useState<string>()
+  const showAvatar = account?.avatar && account.avatar !== failedAvatar
+  return (
+    <button type="button" className="sidebar-account" onClick={onClick}>
+      {account ? (
+        showAvatar ? (
+          <img
+            className="sidebar-account-avatar"
+            src={native.artworkUrl(account.avatar!)}
+            alt=""
+            onError={() => setFailedAvatar(account.avatar)}
+          />
+        ) : (
+          <span className="sidebar-account-avatar" aria-hidden="true">{initials(account)}</span>
+        )
+      ) : (
+        <UserCircle2 size={20} strokeWidth={1.65} aria-hidden="true" />
+      )}
+      <span className="sidebar-account-label">{account ? displayName(account) : 'Sign in'}</span>
+    </button>
   )
 }
