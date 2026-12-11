@@ -521,7 +521,8 @@ export function App() {
         {route.page === 'together' && <Together room={room} session={session} supportsLan={native.supportsLanRooms}
           invite={incomingInvite} onInviteUsed={() => setIncomingInvite(undefined)}
           screening={guestScreening?.title ?? roomScreening?.title} onScreening={screenRoomStream}
-          onWatchScreening={watchRoomScreening} onRequestTitle={lookUpRequest} />}
+          onWatchScreening={watchRoomScreening} onRequestTitle={lookUpRequest}
+          onBrowseTitles={() => navigate('#discover')} />}
         {route.page === 'library' && <Library snapshot={stremio.shelf} section={route.section}
           connected={Boolean(stremio.account)} syncing={stremio.syncing} error={stremio.libraryError}
           onSignIn={() => setAccountSheet(true)} onSync={() => { void stremio.syncLibrary() }}

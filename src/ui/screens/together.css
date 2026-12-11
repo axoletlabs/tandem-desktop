@@ -1,86 +1,398 @@
-.together { max-width: 1440px; }
-.together-heading { margin-bottom: 24px; }
-.room-lobby { max-width: 720px; }
-.room-lobby > .feedback { min-height: 128px; margin-bottom: 20px; }
-.room-overview {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(240px, .7fr);
-  align-items: start;
-  gap: 20px;
+/* Together: Android inset groups on a two-column rail. Depth is fill lightness plus 1px
+   hairlines only, and the room code and addresses carry tabular figures. */
+
+.together {
+  --room-online: #32d74b;
+  --room-away: #ffd60a;
+  width: 100%;
+  max-width: none;
 }
+
+.together-heading { max-width: 1040px; margin-bottom: 24px; }
+.control--danger { color: var(--danger); }
+
+/* -- layout --------------------------------------------------------------------------- */
+
+.together-lobby { max-width: 1040px; }
+.together-lobby > .feedback { min-height: 160px; margin-bottom: 28px; }
+
+.together-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 24px 32px;
+  max-width: 1040px;
+}
+
+.together-column {
+  display: grid;
+  align-content: start;
+  gap: 24px;
+  min-width: 0;
+}
+
+.together-block {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.together-block > h2 {
+  font-size: var(--size-rail-title);
+  line-height: var(--line-rail-title);
+  font-weight: 700;
+  letter-spacing: -.15px;
+}
+
+.together-group-label {
+  padding-inline: 8px;
+  color: var(--secondary);
+  font-size: var(--size-sub);
+  line-height: var(--line-sub);
+  font-weight: 500;
+}
+
+.together-group {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-group);
+  background: var(--group);
+}
+
+/* -- lobby ---------------------------------------------------------------------------- */
+
+.together-host {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px;
+}
+
+.together-tile {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+.together-host-copy { display: grid; gap: 2px; min-width: 0; }
+.together-host-copy h2 {
+  font-size: var(--size-title);
+  line-height: var(--line-title);
+  font-weight: 600;
+}
+.together-host-copy p { color: var(--secondary); font-size: var(--size-sub); line-height: var(--line-sub); }
+
+.together-form {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px 16px 16px;
+  border-top: 1px solid var(--separator);
+}
+
+.together-form:first-child { border-top: 0; }
+.together-form--stack { grid-template-columns: minmax(0, 1fr); gap: 10px; padding-top: 16px; }
+
+.together-form > label,
+.together-form-label { color: var(--label); font-size: var(--size-sub); line-height: var(--line-sub); }
+
+.together-form-action {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+.together-form-action > .room-field { flex: 1; }
+.together-form > .together-form-error { grid-column: 1 / -1; }
+
 .room-field {
   min-width: 0;
   width: 100%;
   min-height: 40px;
-  padding-inline: 12px;
+  padding: 0 12px;
   border: 1px solid var(--separator);
   border-radius: var(--radius-control);
   background: var(--canvas);
   color: var(--label);
 }
+.room-field::placeholder { color: var(--secondary); opacity: 1; }
 .room-field[aria-invalid='true'] { border-color: var(--danger); }
-.room-entry {
-  border-radius: var(--radius-group);
-  background: var(--group);
-  padding-inline: 16px;
+
+.together-form-error { color: var(--danger); font-size: var(--size-sub); line-height: var(--line-sub); }
+
+.together-room-note {
+  margin: 0;
+  padding: 0 16px 14px;
+  color: var(--secondary);
+  font-size: var(--size-micro);
+  line-height: var(--line-micro);
 }
-.room-entry-row {
-  display: grid;
-  grid-template-columns: minmax(max-content, .5fr) minmax(0, 1fr);
-  align-items: center;
-  gap: 8px 20px;
-  min-height: 60px;
-  padding-block: 10px;
-}
-.room-entry-row + .room-entry-row { border-top: 1px solid var(--separator); }
-.room-entry-action {
+.together-form + .together-room-note { padding-top: 12px; border-top: 1px solid var(--separator); }
+.together-action-row + .together-room-note { padding-top: 12px; border-top: 1px solid var(--separator); }
+.together-room-note--free { padding: 0; border: 0; }
+
+/* -- connecting ----------------------------------------------------------------------- */
+
+.together-connecting {
   display: flex;
-  min-width: 0;
-  justify-content: flex-end;
-  gap: 8px;
-}
-.room-entry-action > .room-field { flex: 1; }
-.room-entry-row > .room-form-error { grid-column: 2; }
-.room-summary {
-  display: grid;
-  gap: 12px;
-  padding: 20px;
+  align-items: center;
+  gap: 14px;
+  max-width: 560px;
+  padding: 16px 20px;
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-group);
   background: var(--group);
 }
-.room-stream-form label { font-size: var(--size-sub); color: var(--secondary); }
-.room-form-row { display: flex; align-items: center; gap: 8px; }
-.room-form-row > .room-field { flex: 1; }
-.room-form-row > .control { flex: none; }
-.room-form-error { color: var(--danger); font-size: var(--size-sub); }
-.room-summary .section-heading { margin: 0; }
-.room-status, .room-message { color: var(--secondary); font-size: var(--size-sub); }
-.room-invite { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
-.room-code { display: grid; gap: 2px; }
-.room-code > span { color: var(--secondary); font-size: var(--size-sub); }
-.room-code strong { font-size: var(--size-large-title); line-height: var(--line-large-title); letter-spacing: .06em; font-weight: 600; }
-.room-share-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.room-copy { position: relative; }
-.room-link { position: absolute; width: min(320px, 85vw); z-index: 1; top: calc(100% + 4px); left: 0; }
-.room-stream-form { display: grid; gap: 8px; border-top: 1px solid var(--separator); padding-top: 12px; }
-.room-members h2, .room-requests h2 { margin-bottom: 12px; }
-.room-members ul, .room-requests ul { margin: 0; list-style-type: none; }
-.room-members ul li { align-items: center; justify-content: start; gap: 8px; }
-.room-members li > svg { color: var(--secondary); flex: none; }
-.room-member-name { overflow-wrap: anywhere; }
-.room-member-status { margin-inline-start: auto; color: var(--secondary); font-size: var(--size-sub); }
-.room-requests, .room-screening { margin-top: 24px; }
-.room-requests li { align-items: center; }
-.room-overview + .room-message { margin-top: 16px; }
+
+.together-connecting-copy { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.together-connecting-copy p { font-size: var(--size-body); line-height: var(--line-body); }
+
+.together-spinner {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--tertiary);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: together-spin .9s linear infinite;
+}
+
+@keyframes together-spin { to { transform: rotate(360deg); } }
+
+/* -- invite --------------------------------------------------------------------------- */
+
+.together-invite-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px;
+}
+
+.together-invite-code { display: grid; gap: 2px; min-width: 0; }
+.together-label { color: var(--secondary); font-size: var(--size-sub); line-height: var(--line-sub); }
+
+.together-room-code {
+  display: block;
+  font-size: 32px;
+  line-height: 40px;
+  font-weight: 600;
+  letter-spacing: .12em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.together-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding-top: 4px;
+  color: var(--secondary);
+  font-size: var(--size-micro);
+  line-height: var(--line-micro);
+  white-space: nowrap;
+}
+.together-room-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--room-online); }
+.together-pill--warn .together-room-dot { background: var(--room-away); }
+
+.together-room-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 0 16px 16px;
+}
+
+.together-copy { position: relative; }
+.together-copy-fallback { position: absolute; top: calc(100% + 4px); left: 0; z-index: 1; width: min(320px, 72vw); }
+
+.together-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 56px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--separator);
+}
+
+.together-row-label { color: var(--label); font-size: var(--size-sub); line-height: var(--line-sub); }
+.together-address { display: grid; gap: 1px; min-width: 0; }
+.together-address-value {
+  color: var(--secondary);
+  font-size: var(--size-sub);
+  line-height: var(--line-sub);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* -- screening ------------------------------------------------------------------------ */
+
+.together-screening {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+}
+.together-screening:not(:first-child) { border-top: 1px solid var(--separator); }
+.together-screening-copy { display: grid; gap: 1px; min-width: 0; }
+.together-screening-title { font-size: var(--size-sub); line-height: var(--line-sub); font-weight: 500; overflow-wrap: anywhere; }
+
+.together-stream {
+  display: grid;
+  gap: 8px;
+  padding: 12px 16px 16px;
+  border-top: 1px solid var(--separator);
+}
+.together-stream:first-child { border-top: 0; }
+.together-stream label { color: var(--secondary); font-size: var(--size-sub); line-height: var(--line-sub); }
+.together-stream-row { display: flex; align-items: center; gap: 8px; }
+.together-stream-row > .room-field { flex: 1; }
+
+/* -- people --------------------------------------------------------------------------- */
+
+.together-list { margin: 0; padding: 0; list-style: none; }
+.together-list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 10px 16px;
+}
+.together-list li + li { border-top: 1px solid var(--separator); }
+
+.together-room-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--pressed-raised);
+  color: var(--secondary);
+  font-size: var(--size-caption);
+  line-height: var(--line-caption);
+  font-weight: 600;
+}
+
+.together-member { display: grid; flex: 1; gap: 1px; min-width: 0; }
+.together-member-name {
+  overflow: hidden;
+  color: var(--label);
+  font-size: var(--size-sub);
+  line-height: var(--line-sub);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.together-member-status { color: var(--secondary); font-size: var(--size-caption); line-height: var(--line-caption); }
+
+.together-text-action {
+  flex: none;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--size-micro);
+  line-height: var(--line-micro);
+  font-weight: 500;
+}
+.together-text-action--danger { color: var(--danger); }
+
+/* -- requests ------------------------------------------------------------------------- */
+
+.together-room-request { display: grid; gap: 10px; }
+.together-room-request > p { font-size: var(--size-sub); line-height: var(--line-sub); overflow-wrap: anywhere; }
+.together-room-request-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* -- guest ---------------------------------------------------------------------------- */
+
+.together-guest {
+  display: grid;
+  gap: 24px;
+  max-width: 640px;
+}
+
+.together-room-status { display: grid; gap: 6px; padding: 16px; }
+.together-room-status-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.together-room-status-head h2 {
+  font-size: var(--size-rail-title);
+  line-height: var(--line-rail-title);
+  font-weight: 700;
+  letter-spacing: -.15px;
+}
+.together-room-meta { color: var(--secondary); font-size: var(--size-sub); line-height: var(--line-sub); }
+.together-room-status .together-screening { margin-top: 6px; padding: 12px 0 0; }
+
+.together-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 12px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--size-body);
+  line-height: var(--line-body);
+  text-align: start;
+}
+.together-action-row + .together-action-row { border-top: 1px solid var(--separator); }
+.together-action-row--status { color: var(--secondary); }
+
+/* -- QR dialog ------------------------------------------------------------------------ */
+
 .sheet.room-qr { width: min(284px, calc(100% - 48px)); }
 .room-qr canvas { display: block; max-width: 100%; height: auto; margin: 0 auto; border-radius: var(--radius-control); }
 .room-qr-caption { margin-top: 12px; color: var(--secondary); text-align: center; overflow-wrap: anywhere; }
-@media (max-width: 860px) {
-  .room-overview { grid-template-columns: 1fr; }
-  .room-overview > * { min-width: 0; }
+
+/* -- interaction ---------------------------------------------------------------------- */
+
+@media (hover: hover) {
+  .control--danger:not(:disabled):hover {
+    border-color: color-mix(in srgb, var(--danger) 42%, transparent);
+    background: color-mix(in srgb, var(--danger) 14%, var(--group));
+  }
+  .together-text-action:not(:disabled):hover { background: var(--pressed-raised); }
+  .together-action-row:hover { background: var(--pressed-raised); }
+  .room-field:hover { border-color: var(--tertiary); }
+}
+
+/* -- responsive ----------------------------------------------------------------------- */
+
+@media (max-width: 899px) {
+  .together-columns { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 600px) {
-  .room-entry-row { grid-template-columns: 1fr; }
-  .room-entry-row > .room-form-error { grid-column: 1; }
+  .together-form { grid-template-columns: minmax(0, 1fr); }
+  .together-form-action { justify-content: stretch; }
+  .together-form-action > .control { flex: none; }
+  .together-form-action > .room-field { flex: 1; }
+  .together-stream-row { flex-wrap: wrap; }
+  .together-stream-row > .control { flex: none; }
+  .together-invite-head { flex-wrap: wrap; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .together-spinner { animation: none; }
 }
