@@ -100,6 +100,7 @@ jobs:
           import assert from 'node:assert/strict'
           import { spawn, execFileSync } from 'node:child_process'
           import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+          import { createConnection } from 'node:net'
           import { resolve } from 'node:path'
           import { setTimeout as pause } from 'node:timers/promises'
 
@@ -136,6 +137,19 @@ jobs:
             throw new Error(description, { cause: lastError })
           }
 
+          function debuggingPortOpen() {
+            return new Promise((resolve) => {
+              const socket = createConnection({ host: '127.0.0.1', port: 9222 })
+              const finish = (open) => {
+                socket.destroy()
+                resolve(open)
+              }
+              socket.once('connect', () => finish(true))
+              socket.once('error', () => finish(false))
+              socket.setTimeout(500, () => finish(false))
+            })
+          }
+
           const request = (path, method, body) => send(`/session/${session}${path}`, method, body)
           const evaluate = (script) => request('/execute/sync', 'POST', { script, args: [] })
           const capture = async (name) => {
@@ -153,7 +167,6 @@ jobs:
           }
 
           try {
-            await until(async () => (await send('/status')).ready, 'WebDriver did not become ready')
             const profile = await mkdtemp(resolve(process.env.RUNNER_TEMP, 'tandem-webview-'))
             const debuggerAddress = '127.0.0.1:9222'
             app = spawn(resolve('src-tauri/target/debug/tandem-desktop.exe'), [], {
@@ -161,7 +174,7 @@ jobs:
                 ...process.env,
                 TAURI_WEBVIEW_AUTOMATION: 'true',
                 WEBVIEW2_USER_DATA_FOLDER: profile,
-                WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9222 --disable-gpu',
+                WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9222',
               },
               stdio: 'inherit',
             })
@@ -171,10 +184,14 @@ jobs:
                 startError = new Error(`Tandem exited with code ${app.exitCode}`)
                 return false
               }
+              return debuggingPortOpen()
+            }, 'Tandem did not open the WebView2 debugging port')
+            await until(async () => {
               const response = await fetch(`http://${debuggerAddress}/json/list`, { signal: AbortSignal.timeout(1_000) })
               const targets = await response.json()
               return Array.isArray(targets) && targets.some((target) => target.type === 'page')
             }, 'Tandem did not expose a WebView2 target')
+            await until(async () => (await send('/status')).ready, 'WebDriver did not become ready')
             const result = await send('/session', 'POST', {
               capabilities: {
                 alwaysMatch: {
@@ -205,22 +222,41 @@ jobs:
             stop(driver)
           }
           JS
-      - name: Upload the debug installer
+      - name: Upload the debug installer to the Windows rig
         if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: tandem-windows-debug-installer
-          path: src-tauri/target/debug/bundle/nsis/*.exe
-          if-no-files-found: warn
-          retention-days: 7
-      - name: Upload Windows smoke-test screenshots
+        shell: pwsh
+        env:
+          RIG_UPLOAD_URL: ${{ secrets.RIG_UPLOAD_URL }}
+        run: |
+          $installer = Get-ChildItem 'src-tauri/target/debug/bundle/nsis/*.exe' -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+          if (-not $installer) {
+            Write-Warning 'The build did not produce an NSIS installer.'
+            exit 0
+          }
+          if (-not $env:RIG_UPLOAD_URL) { throw 'The Windows rig upload URL is unavailable.' }
+          $separator = if ($env:RIG_UPLOAD_URL.Contains('?')) { '&' } else { '?' }
+          $endpoint = "${env:RIG_UPLOAD_URL}${separator}name=tandem-windows-debug.exe"
+          & curl.exe -fsS --output NUL --connect-timeout 10 --max-time 120 --retry 2 --request PUT --data-binary "@$($installer.FullName)" --url $endpoint
+          if ($LASTEXITCODE -ne 0) { throw 'The installer could not be uploaded to the Windows rig.' }
+      - name: Upload smoke-test screenshots to the Windows rig
         if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: tandem-windows-smoke-screenshots
-          path: captures/windows/*.png
-          if-no-files-found: warn
-          retention-days: 7
+        shell: pwsh
+        env:
+          RIG_UPLOAD_URL: ${{ secrets.RIG_UPLOAD_URL }}
+        run: |
+          $screenshots = @(Get-ChildItem 'captures/windows/*.png' -ErrorAction SilentlyContinue)
+          if ($screenshots.Count -eq 0) {
+            Write-Warning 'The smoke test did not produce screenshots.'
+            exit 0
+          }
+          if (-not $env:RIG_UPLOAD_URL) { throw 'The Windows rig upload URL is unavailable.' }
+          $archive = Join-Path $env:RUNNER_TEMP 'tandem-windows-smoke.zip'
+          Compress-Archive -LiteralPath $screenshots.FullName -DestinationPath $archive -Force
+          $separator = if ($env:RIG_UPLOAD_URL.Contains('?')) { '&' } else { '?' }
+          $endpoint = "${env:RIG_UPLOAD_URL}${separator}name=tandem-windows-smoke.zip"
+          & curl.exe -fsS --output NUL --connect-timeout 10 --max-time 120 --retry 2 --request PUT --data-binary "@$archive" --url $endpoint
+          if ($LASTEXITCODE -ne 0) { throw 'The screenshots could not be uploaded to the Windows rig.' }
       - name: Record Windows smoke-test scope
         if: always()
         shell: bash
