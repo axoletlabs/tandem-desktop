@@ -1,0 +1,178 @@
+import type { AddonCatalog, AddonManifest, MediaType, MetaDetail, MetaPreview } from '../models/stremio'
+import { indexSources } from '../sources/sourceRanking'
+import {
+  buildAddonUrl, catalogSupportsSearch, findCatalog, isPlainCatalog, parseCatalog,
+  parseManifest, parseMeta, parseStreams, supportsResource,
+} from './addonProtocol'
+import { CatalogSearch, cleanSearchInput, distinctTitles } from './catalogSearch'
+import { defaultAddons } from './defaultAddons'
+import { HttpStatusError, responseBody } from './httpTransport'
+import type { HttpTransport } from './httpTransport'
+
+export type TypeFilter = MediaType | 'all'
+
+export interface CatalogRail {
+  id: string
+  label: string
+  type: MediaType
+  url: string
+}
+
+const railPlans = [
+  ['popular-movies', 'Popular movies', 'movie', 'top'],
+  ['popular-series', 'Popular series', 'series', 'top'],
+  ['top-rated-movies', 'Top rated movies', 'movie', 'imdbRating'],
+  ['top-rated-series', 'Top rated series', 'series', 'imdbRating'],
+  ['new-movies', 'New movies', 'movie', 'year'],
+  ['new-series', 'New series', 'series', 'year'],
+] as const
+
+export const defaultManifests: readonly AddonManifest[] = defaultAddons
+  .map(({ baseUrl, manifest }) => parseManifest(baseUrl, JSON.stringify(manifest)))
+
+function isMediaType(type: string): type is MediaType {
+  return type === 'movie' || type === 'series'
+}
+
+function railExtras(catalog: AddonCatalog, currentYear: number): Record<string, string> {
+  const genres = catalog.extraOptions.genre ?? []
+  if (catalog.id === 'year') {
+    const years = genres.map(Number).filter((year) => Number.isInteger(year) && year >= 1900 && year <= 2100)
+      .sort((a, b) => b - a)
+    return { genre: String(years.find((year) => year <= currentYear) ?? years[0] ?? currentYear) }
+  }
+  return catalog.extraRequired.includes('genre') && genres[0] ? { genre: genres[0] } : {}
+}
+
+export function discoverRails(manifests: readonly AddonManifest[], currentYear = new Date().getUTCFullYear()): CatalogRail[] {
+  const rails: CatalogRail[] = []
+  const used = new Set<string>()
+  const keyOf = (manifest: AddonManifest, catalog: AddonCatalog) => `${manifest.baseUrl}|${catalog.type}|${catalog.id}`
+
+  for (const [id, label, type, catalogId] of railPlans) {
+    for (const manifest of manifests) {
+      const catalog = findCatalog(manifest, type, catalogId)
+      if (!catalog || !supportsResource(manifest, 'catalog', type)) continue
+      used.add(keyOf(manifest, catalog))
+      rails.push({
+        id, label, type,
+        url: buildAddonUrl(manifest.baseUrl, 'catalog', type, catalog.id, railExtras(catalog, currentYear)),
+      })
+      break
+    }
+  }
+
+  for (const manifest of manifests) {
+    for (const catalog of manifest.catalogs) {
+      if (!isMediaType(catalog.type) || !isPlainCatalog(catalog) || !supportsResource(manifest, 'catalog', catalog.type)) continue
+      const id = keyOf(manifest, catalog)
+      if (used.has(id)) continue
+      used.add(id)
+      const kind = catalog.type === 'movie' ? 'movies' : 'series'
+      const label = catalog.name.toLowerCase().includes(kind) ? catalog.name : `${catalog.name} ${kind}`
+      rails.push({
+        id, label, type: catalog.type,
+        url: buildAddonUrl(manifest.baseUrl, 'catalog', catalog.type, catalog.id),
+      })
+      if (rails.length >= 24) return rails
+    }
+  }
+  return rails
+}
+
+export function trendingTitles(movies: readonly MetaPreview[], series: readonly MetaPreview[]): MetaPreview[] {
+  return distinctTitles(Array.from({ length: 6 }, (_, index) => [movies[index], series[index]])
+    .flat()
+    .filter((title): title is MetaPreview => title !== undefined))
+}
+
+interface SearchTarget {
+  url: string
+  type: MediaType
+}
+
+function searchTargets(manifests: readonly AddonManifest[], term: string, type: TypeFilter): SearchTarget[] {
+  return manifests.flatMap((manifest) => manifest.catalogs.flatMap((catalog) => {
+    if (!isMediaType(catalog.type) || (type !== 'all' && catalog.type !== type)
+      || !catalogSupportsSearch(catalog) || !supportsResource(manifest, 'catalog', catalog.type)) return []
+    const extras: Record<string, string> = { search: term }
+    for (const required of catalog.extraRequired) {
+      if (required === 'search') continue
+      const value = required === 'skip' ? '0' : catalog.extraOptions[required]?.[0]
+      if (!value) return []
+      extras[required] = value
+    }
+    return [{ type: catalog.type, url: buildAddonUrl(manifest.baseUrl, 'catalog', catalog.type, catalog.id, extras) }]
+  }))
+}
+
+export class CatalogRepository {
+  readonly rails: CatalogRail[]
+
+  constructor(
+    private readonly http: HttpTransport,
+    readonly manifests: readonly AddonManifest[] = defaultManifests,
+  ) {
+    this.rails = discoverRails(manifests)
+  }
+
+  async loadRail(rail: CatalogRail, signal: AbortSignal): Promise<MetaPreview[]> {
+    return parseCatalog(await this.read(rail.url, signal), rail.type)
+  }
+
+  async search(query: string, type: TypeFilter, signal: AbortSignal): Promise<MetaPreview[]> {
+    const term = cleanSearchInput(query)
+    if (!term) return []
+    const targets = searchTargets(this.manifests, term, type)
+    const outcomes = await Promise.allSettled(targets.map(async ({ url, type }) => parseCatalog(await this.read(url, signal), type)))
+    signal.throwIfAborted()
+    const successful = outcomes.flatMap((outcome, index) =>
+      outcome.status === 'fulfilled' ? [{ items: outcome.value, type: targets[index].type }] : [])
+    const results = new CatalogSearch(term).rankCatalogs(successful.map(({ items }) => items))
+    if (results.length) return results
+    if (targets.some(({ type }) => !successful.some((outcome) => outcome.type === type))) {
+      throw new Error('Search could not load')
+    }
+    return []
+  }
+
+  async details(type: MediaType, id: string, signal: AbortSignal): Promise<MetaDetail | null> {
+    const manifests = this.providers('meta', type, id)
+    let unavailable = false
+    for (const manifest of manifests) {
+      try {
+        const detail = parseMeta(await this.read(buildAddonUrl(manifest.baseUrl, 'meta', type, id), signal), type)
+        if (detail) return detail
+        unavailable = true
+      } catch (error) {
+        signal.throwIfAborted()
+        if (error instanceof HttpStatusError && error.status === 404) unavailable = true
+      }
+    }
+    if (unavailable || !manifests.length) return null
+    throw new Error('Details could not load')
+  }
+
+  async sources(type: MediaType, id: string, signal: AbortSignal) {
+    const outcomes = await Promise.allSettled(this.providers('stream', type, id).map(async (manifest) => {
+      try {
+        return parseStreams(await this.read(buildAddonUrl(manifest.baseUrl, 'stream', type, id), signal))
+      } catch (error) {
+        if (error instanceof HttpStatusError && error.status === 404) return []
+        throw error
+      }
+    }))
+    signal.throwIfAborted()
+    const loaded = outcomes.flatMap((result) => result.status === 'fulfilled' ? [result.value] : [])
+    if (outcomes.length > 0 && !loaded.length) throw new Error('Sources could not load')
+    return indexSources(loaded.flat())
+  }
+
+  private providers(resource: 'meta' | 'stream', type: MediaType, id: string): AddonManifest[] {
+    return this.manifests.filter((manifest) => supportsResource(manifest, resource, type, id.split(':')[0]))
+  }
+
+  private async read(url: string, signal: AbortSignal): Promise<string> {
+    return responseBody(await this.http.execute({ url }, signal))
+  }
+}

@@ -1,0 +1,731 @@
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { test, expect, type Page, type TestInfo } from '@playwright/test'
+
+/**
+ * Tandem desktop UI contract suite.
+ *
+ * Two kinds of coverage run side by side:
+ * - deterministic fixtures installed with `page.route` for every state (loading, empty, error,
+ *   interactions), so captures never depend on the network;
+ * - a small live path against real Cinemeta for posters and detail metadata.
+ *
+ * The app's dev transport maps `/_addons/cinemeta` to https://v3-cinemeta.strem.io and
+ * `/_addons/torrentio` to https://torrentio.strem.fun, so fixtures can answer the exact URLs
+ * the app already requests.
+ */
+
+const SEARCH_LABEL = 'Search movies and series'
+const ADDON_PATTERN = '**/_addons/**'
+const ART_PATTERN = /\/__fixtures__\//
+const APP_ORIGIN = new URL(process.env.TANDEM_URL ?? 'http://127.0.0.1:1420').origin
+
+type CatalogMode = 'ok' | 'empty' | 'error'
+type MetaMode = 'ok' | 'unavailable' | 'error'
+type StreamMode = 'ok' | 'empty' | 'error'
+
+type FixtureOptions = {
+  catalogs?: CatalogMode
+  search?: CatalogMode
+  meta?: MetaMode
+  streams?: StreamMode
+  catalogGate?: Promise<void>
+}
+
+type FixtureItem = {
+  id: string
+  type: 'movie' | 'series'
+  name: string
+  poster: string
+  background: string
+  description: string
+  releaseInfo: string
+  imdbRating: string
+  runtime: string
+  genres: string[]
+}
+
+function svgMarkup(width: number, height: number, fill: string, label: string): string {
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" ` +
+    `viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="${fill}"/>` +
+    `<text x="50%" y="50%" fill="#F5F0E6" font-family="Inter, sans-serif" font-size="30" ` +
+    `text-anchor="middle" dominant-baseline="middle">${label}</text></svg>`
+  )
+}
+
+/**
+ * Artwork only renders an <img> for http(s) URLs and the live path needs real poster DOM, so
+ * fixture posters are served from a local intercepted route rather than data URIs.
+ */
+function artUrl(fill: string, label: string, width: number, height: number): string {
+  const params = new URLSearchParams({ fill, label, w: String(width), h: String(height) })
+  return `${APP_ORIGIN}/__fixtures__/art.svg?${params.toString()}`
+}
+
+function item(
+  id: string,
+  type: FixtureItem['type'],
+  name: string,
+  fill: string,
+  releaseInfo: string,
+  imdbRating: string,
+  runtime: string,
+  genres: string[],
+): FixtureItem {
+  return {
+    id,
+    type,
+    name,
+    poster: artUrl(fill, name, 300, 450),
+    background: artUrl(fill, name, 1280, 720),
+    description: `${name} is a fixture title used by the screenshot suite.`,
+    releaseInfo,
+    imdbRating,
+    runtime,
+    genres,
+  }
+}
+
+const MOVIES: FixtureItem[] = [
+  item('tt1000001', 'movie', 'Fixture Movie One', '#31485f', '2024', '8.1', '121 min', ['Adventure', 'Drama']),
+  item('tt1000002', 'movie', 'Fixture Movie Two', '#5f3131', '2023', '7.4', '104 min', ['Comedy']),
+  item('tt1000003', 'movie', 'Fixture Movie Three', '#3f5f31', '2022', '6.9', '98 min', ['Thriller']),
+]
+
+const SERIES: FixtureItem[] = [
+  item('tt2000001', 'series', 'Fixture Series One', '#4b3a63', '2022', '8.8', '52 min', ['Mystery', 'Drama']),
+  item('tt2000002', 'series', 'Fixture Series Two', '#63523a', '2021', '7.9', '34 min', ['Comedy']),
+]
+
+const SEARCH_MOVIES: FixtureItem[] = [
+  item('tt3000001', 'movie', 'Fixture Search Movie', '#2f5555', '2025', '8.2', '117 min', ['Adventure']),
+]
+
+const SEARCH_SERIES: FixtureItem[] = [
+  item('tt3000002', 'series', 'Fixture Search Series', '#553f55', '2024', '8.5', '48 min', ['Drama']),
+]
+
+const EPISODES = [
+  {
+    id: 'tt2000001:1:1',
+    name: 'Fixture Pilot',
+    season: 1,
+    number: 1,
+    overview: 'The first fixture episode.',
+    released: '2022-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'tt2000001:1:2',
+    name: 'Fixture Second',
+    season: 1,
+    number: 2,
+    overview: 'The second fixture episode.',
+    released: '2022-01-08T00:00:00.000Z',
+  },
+  {
+    id: 'tt2000001:2:1',
+    name: 'Fixture Season Two Premiere',
+    season: 2,
+    number: 1,
+    overview: 'The fixture second-season opener.',
+    released: '2023-01-01T00:00:00.000Z',
+  },
+]
+
+const ALL_ITEMS = [...MOVIES, ...SERIES, ...SEARCH_MOVIES, ...SEARCH_SERIES]
+const ITEM_BY_ID = new Map(ALL_ITEMS.map((entry) => [entry.id, entry]))
+
+const STREAMS = [
+  {
+    name: 'FixtureAddon',
+    title: 'Fixture 1080p',
+    infoHash: '0123456789abcdef0123456789abcdef01234567',
+    fileIdx: 0,
+  },
+  {
+    name: 'FixtureAddon',
+    title: 'Fixture 720p',
+    infoHash: '89abcdef0123456789abcdef0123456789abcdef',
+    fileIdx: 0,
+  },
+]
+
+const CINEMETA_MANIFEST = {
+  id: 'com.linvo.cinemeta',
+  version: '3.0.14',
+  name: 'Cinemeta',
+  description: 'Fixture catalog addon',
+  resources: ['catalog', 'meta'],
+  types: ['movie', 'series'],
+  idPrefixes: ['tt'],
+  catalogs: [
+    {
+      type: 'movie',
+      id: 'top',
+      name: 'Popular',
+      extra: [{ name: 'search' }, { name: 'skip' }],
+      extraSupported: ['search', 'skip'],
+    },
+    {
+      type: 'series',
+      id: 'top',
+      name: 'Popular',
+      extra: [{ name: 'search' }, { name: 'skip' }],
+      extraSupported: ['search', 'skip'],
+    },
+  ],
+}
+
+const TORRENTIO_MANIFEST = {
+  id: 'com.stremio.torrentio.addon',
+  version: '0.0.15',
+  name: 'Torrentio',
+  description: 'Fixture stream addon',
+  resources: [{ name: 'stream', types: ['movie', 'series'], idPrefixes: ['tt'] }],
+  types: ['movie', 'series', 'other'],
+  catalogs: [],
+}
+
+async function fulfillJson(route: Parameters<Parameters<Page['route']>[1]>[0], body: unknown, status = 200): Promise<void> {
+  await route.fulfill({
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'access-control-allow-origin': '*',
+    },
+    body: JSON.stringify(body),
+  })
+}
+
+function preview(item: FixtureItem): Record<string, unknown> {
+  return {
+    id: item.id,
+    type: item.type,
+    name: item.name,
+    poster: item.poster,
+    background: item.background,
+    description: item.description,
+    releaseInfo: item.releaseInfo,
+    imdbRating: item.imdbRating,
+    runtime: item.runtime,
+    genres: item.genres,
+  }
+}
+
+function meta(item: FixtureItem): Record<string, unknown> {
+  return {
+    ...preview(item),
+    cast: ['Fixture Actor One', 'Fixture Actor Two'],
+    director: ['Fixture Director'],
+    videos: item.id === SERIES[0].id ? EPISODES : [],
+  }
+}
+
+async function installFixtures(page: Page, options: FixtureOptions = {}): Promise<void> {
+  await page.route(ART_PATTERN, async (route) => {
+    const url = new URL(route.request().url())
+    const fill = url.searchParams.get('fill') ?? '#31485f'
+    const label = url.searchParams.get('label') ?? 'Fixture'
+    const width = Number(url.searchParams.get('w') ?? '300')
+    const height = Number(url.searchParams.get('h') ?? '450')
+    await route.fulfill({
+      status: 200,
+      headers: { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'no-store' },
+      body: svgMarkup(width, height, fill, label),
+    })
+  })
+
+  await page.route(ADDON_PATTERN, async (route) => {
+    const requestUrl = new URL(route.request().url())
+    const marker = '/_addons/'
+    const tail = requestUrl.pathname.includes(marker)
+      ? requestUrl.pathname.slice(requestUrl.pathname.indexOf(marker) + marker.length)
+      : requestUrl.pathname.replace(/^\//, '')
+    const slash = tail.indexOf('/')
+    const addon = slash >= 0 ? tail.slice(0, slash) : tail
+    const path = slash >= 0 ? tail.slice(slash) : '/'
+
+    if (path === '/manifest.json') {
+      await fulfillJson(route, addon === 'torrentio' ? TORRENTIO_MANIFEST : CINEMETA_MANIFEST)
+      return
+    }
+
+    const catalog = path.match(/^\/catalog\/(movie|series)\/([^/]+)(?:\/([^/]+))?\.json$/)
+    if (catalog !== null) {
+      const type = catalog[1] as FixtureItem['type']
+      const extra = catalog[3] ?? ''
+      const isSearch = extra.split('&').some((part) => part.startsWith('search='))
+      const mode = isSearch ? (options.search ?? 'ok') : (options.catalogs ?? 'ok')
+      await options.catalogGate
+      if (mode === 'error') {
+        // A well-formed HTTP 200 with an unreadable shape exercises the app's error path
+        // without the browser logging a failed resource request.
+        await fulfillJson(route, [])
+        return
+      }
+      if (mode === 'empty') {
+        await fulfillJson(route, { metas: [] })
+        return
+      }
+      const items = isSearch
+        ? type === 'movie' ? SEARCH_MOVIES : SEARCH_SERIES
+        : type === 'movie' ? MOVIES : SERIES
+      await fulfillJson(route, { metas: items.map(preview) })
+      return
+    }
+
+    const metaMatch = path.match(/^\/meta\/(movie|series)\/(.+)\.json$/)
+    if (metaMatch !== null) {
+      const mode = options.meta ?? 'ok'
+      if (mode === 'error') {
+        await fulfillJson(route, [])
+        return
+      }
+      const found = ITEM_BY_ID.get(metaMatch[2])
+      if (mode === 'unavailable' || found === undefined) {
+        await fulfillJson(route, { meta: {} })
+        return
+      }
+      await fulfillJson(route, { meta: meta(found) })
+      return
+    }
+
+    const streamMatch = path.match(/^\/stream\/(movie|series)\/(.+)\.json$/)
+    if (streamMatch !== null) {
+      const mode = options.streams ?? 'ok'
+      if (mode === 'error') {
+        await fulfillJson(route, [])
+        return
+      }
+      await fulfillJson(route, { streams: mode === 'empty' ? [] : STREAMS })
+      return
+    }
+
+    if (path.startsWith('/subtitles/')) {
+      await fulfillJson(route, { subtitles: [] })
+      return
+    }
+
+    // Unknown addon paths stay quiet instead of producing a 404 console error.
+    await fulfillJson(route, {})
+  })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Locators and page helpers
+// ---------------------------------------------------------------------------------------------
+
+function heading(page: Page, level: 1 | 2, name: string) {
+  return page.getByRole('heading', { level, name, exact: true })
+}
+
+function titleCard(page: Page, name: string) {
+  return page.getByRole('button', { name, exact: true }).filter({ visible: true }).first()
+}
+
+function visibleCards(page: Page, name: string) {
+  return page.getByRole('button', { name, exact: true }).filter({ visible: true })
+}
+
+function searchInput(page: Page) {
+  return page
+    .getByRole('searchbox', { name: SEARCH_LABEL })
+    .or(page.getByRole('textbox', { name: SEARCH_LABEL }))
+    .first()
+}
+
+async function openDiscover(page: Page, options: FixtureOptions = {}): Promise<void> {
+  await installFixtures(page, options)
+  await page.goto('/', { waitUntil: 'domcontentloaded' })
+  await expect(heading(page, 1, 'Discover')).toBeVisible()
+}
+
+async function searchFor(page: Page, query: string): Promise<void> {
+  const input = searchInput(page)
+  await input.fill(query)
+  await input.press('Enter')
+  await expect(heading(page, 1, 'Search')).toBeVisible()
+}
+
+async function openDetail(page: Page, title: string, options: FixtureOptions = {}): Promise<void> {
+  await openDiscover(page, options)
+  await titleCard(page, title).click()
+  await expect(heading(page, 1, title)).toBeVisible()
+}
+
+/**
+ * The type control may be a native select, a listbox or a menu; the contract only fixes the
+ * trigger name and option labels, so try the roles in order and fall back to plain buttons.
+ */
+async function pickType(page: Page, label: string): Promise<void> {
+  await page.getByRole('button', { name: /^(All titles|Movies|Series)$/ }).first().click()
+
+  for (const candidate of [
+    page.getByRole('option', { name: label, exact: true }),
+    page.getByRole('menuitem', { name: label, exact: true }),
+    page.getByRole('menuitemradio', { name: label, exact: true }),
+  ]) {
+    if ((await candidate.count()) > 0) {
+      await candidate.first().click()
+      return
+    }
+  }
+
+  const buttons = page.getByRole('button', { name: label, exact: true })
+  if ((await buttons.count()) > 0) {
+    // When the trigger already carries the label, the menu item is the later one.
+    await buttons.last().click()
+    return
+  }
+  await page.getByText(label, { exact: true }).last().click()
+}
+
+async function expectNoVisibleCard(page: Page, name: string): Promise<void> {
+  await expect(visibleCards(page, name)).toHaveCount(0)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Capture helpers
+// ---------------------------------------------------------------------------------------------
+
+async function settle(page: Page): Promise<void> {
+  await page.evaluate(() => document.fonts.ready)
+  await page.waitForFunction(() => Array.from(document.images).filter((image) => {
+    const rect = image.getBoundingClientRect()
+    return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight
+      && rect.right > 0 && rect.left < window.innerWidth
+  }).every((image) => image.complete && image.naturalWidth > 0))
+}
+
+type CaptureOptions = {
+  /** The app is a fixed shell with its own scrolling main, so captures default to the viewport. */
+  fullPage?: boolean
+  settle?: boolean
+}
+
+async function capture(page: Page, testInfo: TestInfo, name: string, options: CaptureOptions = {}): Promise<void> {
+  if (options.settle !== false) await settle(page)
+  await page.evaluate(async () => {
+    window.scrollTo(0, 0)
+    const main = document.querySelector('main')
+    if (main) main.scrollTop = 0
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    })
+  })
+  const directory = join(process.cwd(), 'captures', testInfo.project.name)
+  mkdirSync(directory, { recursive: true })
+  await page.screenshot({
+    path: join(directory, `${name}.png`),
+    fullPage: options.fullPage === true,
+    animations: 'disabled',
+  })
+}
+
+/**
+ * Live Cinemeta art is proxied by the app through `/_artwork/`, which answers unavailable
+ * posters with a 1px placeholder instead of a browser 404. Count only loaded, visible,
+ * genuinely-sized proxied posters.
+ */
+async function realPosterCount(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    return Array.from(document.querySelectorAll('img')).filter((image) => {
+      const rect = image.getBoundingClientRect()
+      const visible = rect.width >= 40 && rect.height >= 40 && rect.bottom > 0 && rect.top < window.innerHeight
+      const loaded = image.complete && image.naturalWidth > 1
+      const proxied = (image.getAttribute('src') ?? '').includes('/_artwork/')
+      return visible && loaded && proxied
+    }).length
+  })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Console and uncaught-exception guard
+// ---------------------------------------------------------------------------------------------
+
+type ConsoleProblem = { text: string; url: string }
+
+let consoleErrors: ConsoleProblem[] = []
+let pageErrors: string[] = []
+
+test.beforeEach(({ page }) => {
+  consoleErrors = []
+  pageErrors = []
+  page.on('console', (message) => {
+    if (message.type() === 'error') {
+      consoleErrors.push({ text: message.text(), url: message.location().url })
+    }
+  })
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+})
+
+test.afterEach(() => {
+  expect(consoleErrors, 'unexpected console errors').toEqual([])
+  expect(pageErrors, 'uncaught page errors').toEqual([])
+})
+
+// ---------------------------------------------------------------------------------------------
+// Discover
+// ---------------------------------------------------------------------------------------------
+
+test('discover renders fixture rails, filters by type and captures', async ({ page }, testInfo) => {
+  await openDiscover(page)
+
+  await expect(heading(page, 2, 'Trending now')).toBeVisible()
+  await expect(heading(page, 2, 'Popular movies')).toBeVisible()
+  await expect(titleCard(page, 'Fixture Movie One')).toBeVisible()
+  await expect(titleCard(page, 'Fixture Series One')).toBeVisible()
+  await capture(page, testInfo, 'discover')
+
+  await pickType(page, 'Movies')
+  await expect(titleCard(page, 'Fixture Movie One')).toBeVisible()
+  await expectNoVisibleCard(page, 'Fixture Series One')
+  await capture(page, testInfo, 'discover-filter-movies')
+
+  await pickType(page, 'Series')
+  await expect(titleCard(page, 'Fixture Series One')).toBeVisible()
+  await expectNoVisibleCard(page, 'Fixture Movie One')
+  await capture(page, testInfo, 'discover-filter-series')
+
+  await pickType(page, 'All titles')
+  await expect(titleCard(page, 'Fixture Movie One')).toBeVisible()
+  await expect(titleCard(page, 'Fixture Series One')).toBeVisible()
+  await capture(page, testInfo, 'discover-filter-all')
+})
+
+test('discover shows the empty catalog state', async ({ page }, testInfo) => {
+  await openDiscover(page, { catalogs: 'empty' })
+  await expect(page.getByText('No titles to show', { exact: false })).toBeVisible()
+  await capture(page, testInfo, 'discover-empty')
+})
+
+test('discover shows the catalog error state', async ({ page }, testInfo) => {
+  await openDiscover(page, { catalogs: 'error' })
+  await expect(page.getByText('Catalogs could not load', { exact: false })).toBeVisible()
+  await capture(page, testInfo, 'discover-error')
+})
+
+test('discover holds a loading state before catalogs arrive', async ({ page }, testInfo) => {
+  let releaseCatalogs = () => {}
+  const catalogGate = new Promise<void>((resolve) => { releaseCatalogs = resolve })
+  try {
+    await openDiscover(page, { catalogGate })
+    await expect(page.getByRole('status', { name: 'Loading trending now' })).toBeVisible()
+    await expect(page.getByText('No titles to show')).toHaveCount(0)
+    await capture(page, testInfo, 'discover-loading')
+  } finally {
+    releaseCatalogs()
+  }
+  await expect(titleCard(page, 'Fixture Movie One')).toBeVisible()
+  await capture(page, testInfo, 'discover-loaded')
+})
+
+// ---------------------------------------------------------------------------------------------
+// Search
+// ---------------------------------------------------------------------------------------------
+
+test('search returns mixed results for a query', async ({ page }, testInfo) => {
+  await openDiscover(page)
+  await searchFor(page, 'Fixture')
+
+  await expect(titleCard(page, 'Fixture Search Movie')).toBeVisible()
+  await expect(titleCard(page, 'Fixture Search Series')).toBeVisible()
+  await capture(page, testInfo, 'search-results')
+
+  await pickType(page, 'Movies')
+  await expect(titleCard(page, 'Fixture Search Movie')).toBeVisible()
+  await expectNoVisibleCard(page, 'Fixture Search Series')
+  await capture(page, testInfo, 'search-filter-movies')
+})
+
+test('search shows the empty state', async ({ page }, testInfo) => {
+  await openDiscover(page, { search: 'empty' })
+  await searchFor(page, 'zzzz-no-match')
+  await expect(page.getByText('No results', { exact: false })).toBeVisible()
+  await capture(page, testInfo, 'search-empty')
+})
+
+test('search shows the error state', async ({ page }, testInfo) => {
+  await openDiscover(page, { search: 'error' })
+  await searchFor(page, 'fixture')
+  await expect(page.getByText('Search could not load', { exact: false })).toBeVisible()
+  await capture(page, testInfo, 'search-error')
+})
+
+// ---------------------------------------------------------------------------------------------
+// Detail
+// ---------------------------------------------------------------------------------------------
+
+test('movie detail shows metadata, posters and returns with Back', async ({ page }, testInfo) => {
+  await openDetail(page, 'Fixture Movie One')
+
+  await expect(page.getByRole('button', { name: 'Back', exact: true })).toBeVisible()
+  await expect(page.locator('main')).toContainText('2024')
+  await expect(page.locator('main')).toContainText('8.1')
+  await capture(page, testInfo, 'detail-movie')
+
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await expect(heading(page, 1, 'Discover')).toBeVisible()
+})
+
+test('series detail selects a season and an episode', async ({ page }, testInfo) => {
+  await openDetail(page, 'Fixture Series One')
+
+  const season = page.getByRole('combobox', { name: 'Season' })
+  await expect(season).toBeVisible()
+  await expect(titleCard(page, 'Fixture Pilot')).toBeVisible()
+  const secondEpisode = titleCard(page, 'Fixture Second')
+  await secondEpisode.click()
+  await expect(secondEpisode).toHaveAttribute('aria-pressed', 'true')
+  await capture(page, testInfo, 'detail-series')
+
+  await season.selectOption({ index: 1 })
+  await expect(titleCard(page, 'Fixture Season Two Premiere')).toBeVisible()
+  await expectNoVisibleCard(page, 'Fixture Pilot')
+  await capture(page, testInfo, 'detail-series-season-two')
+})
+
+test('detail shows the unavailable state', async ({ page }, testInfo) => {
+  await openDiscover(page, { meta: 'unavailable' })
+  await titleCard(page, 'Fixture Movie One').click()
+  await expect(page.getByText('Title unavailable', { exact: false })).toBeVisible()
+  await capture(page, testInfo, 'detail-unavailable')
+})
+
+test('detail shows the error state', async ({ page }, testInfo) => {
+  await openDiscover(page, { meta: 'error' })
+  await titleCard(page, 'Fixture Movie One').click()
+  await expect(page.getByText('Details could not load', { exact: false })).toBeVisible()
+  await capture(page, testInfo, 'detail-error')
+})
+
+// ---------------------------------------------------------------------------------------------
+// Sources dialog
+// ---------------------------------------------------------------------------------------------
+
+test('Play opens the Sources dialog with fixture streams', async ({ page }, testInfo) => {
+  await openDetail(page, 'Fixture Movie One')
+  await page.getByRole('button', { name: 'Play', exact: true }).click()
+
+  const dialog = page.getByRole('dialog', { name: 'Sources', exact: true })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByText('Fixture 1080p', { exact: false })).toBeVisible()
+  await expect(dialog.getByText('Fixture 720p', { exact: false })).toBeVisible()
+  await capture(page, testInfo, 'sources', { fullPage: false })
+
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+})
+
+test('Sources dialog shows the empty state', async ({ page }, testInfo) => {
+  await openDetail(page, 'Fixture Movie One', { streams: 'empty' })
+  await page.getByRole('button', { name: 'Play', exact: true }).click()
+
+  await expect(page.getByRole('dialog', { name: 'Sources', exact: true })).toBeVisible()
+  await expect(page.getByText('No sources found', { exact: false })).toBeVisible()
+  await capture(page, testInfo, 'sources-empty', { fullPage: false })
+})
+
+test('Sources dialog shows the error state', async ({ page }, testInfo) => {
+  await openDetail(page, 'Fixture Movie One', { streams: 'error' })
+  await page.getByRole('button', { name: 'Play', exact: true }).click()
+
+  await expect(page.getByRole('dialog', { name: 'Sources', exact: true })).toBeVisible()
+  await expect(page.getByText('Sources could not load', { exact: false })).toBeVisible()
+  await capture(page, testInfo, 'sources-error', { fullPage: false })
+})
+
+// ---------------------------------------------------------------------------------------------
+// Rail entry pages
+// ---------------------------------------------------------------------------------------------
+
+test('rail entry pages render and capture', async ({ page }, testInfo) => {
+  await openDiscover(page)
+
+  const entries = [
+    { label: 'Library', shot: 'rail-library', marker: null },
+    { label: 'Together', shot: 'rail-together', marker: null },
+    { label: 'Addons', shot: 'rail-addons', marker: 'Cinemeta' },
+    { label: 'Settings', shot: 'rail-settings', marker: null },
+  ] as const
+
+  for (const entry of entries) {
+    await page.getByRole('link', { name: entry.label, exact: true }).click()
+    await expect(heading(page, 1, entry.label)).toBeVisible()
+    await expect(page.getByRole('link', { name: entry.label, exact: true })).toBeVisible()
+    if (entry.marker !== null) {
+      await expect(page.getByText(entry.marker, { exact: false }).first()).toBeVisible()
+    }
+    expect((await page.locator('body').innerText()).trim().length, `${entry.label} renders content`).toBeGreaterThan(0)
+    await capture(page, testInfo, entry.shot)
+  }
+})
+
+// ---------------------------------------------------------------------------------------------
+// Live integration path: real Cinemeta over the dev proxy
+// ---------------------------------------------------------------------------------------------
+
+test.describe('live Cinemeta', () => {
+  test.setTimeout(120_000)
+
+  test('discover loads real posters and rails', async ({ page }, testInfo) => {
+    await page.goto('/', { waitUntil: 'domcontentloaded' })
+    await expect(heading(page, 1, 'Discover')).toBeVisible()
+    await expect(heading(page, 2, 'Trending now')).toBeVisible()
+    await expect(heading(page, 2, 'Popular movies')).toBeVisible()
+    await expect
+      .poll(async () => realPosterCount(page), { timeout: 45_000 })
+      .toBeGreaterThanOrEqual(3)
+    await capture(page, testInfo, 'discover-live')
+  })
+
+  test('live search opens Interstellar with real detail metadata', async ({ page }, testInfo) => {
+    await page.goto('/', { waitUntil: 'domcontentloaded' })
+    await searchFor(page, 'Interstellar')
+
+    const card = page.getByRole('button', { name: 'Interstellar', exact: true })
+    await expect(card).toBeVisible({ timeout: 30_000 })
+    await expect.poll(() => realPosterCount(page), { timeout: 30_000 }).toBeGreaterThanOrEqual(1)
+    await capture(page, testInfo, 'search-live')
+    await card.click()
+
+    await expect(heading(page, 1, 'Interstellar')).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('main')).toContainText('2014')
+    await expect(page.locator('main')).toContainText('Sci-Fi')
+    await expect
+      .poll(async () => realPosterCount(page), { timeout: 30_000 })
+      .toBeGreaterThanOrEqual(1)
+    await capture(page, testInfo, 'detail-movie-live')
+
+    await page.getByRole('button', { name: 'Back', exact: true }).click()
+    await expect(heading(page, 1, 'Search')).toBeVisible()
+    await expect(searchInput(page)).toHaveValue('Interstellar')
+  })
+
+  test('live series search opens The Bear with seasons and episodes', async ({ page }, testInfo) => {
+    await page.goto('/', { waitUntil: 'domcontentloaded' })
+    await searchFor(page, 'The Bear')
+
+    // A same-name 1988 film sits in the results, so pick the 2022 series card.
+    const card = page.getByRole('button', { name: 'The Bear', exact: true })
+      .filter({ hasText: 'Series' })
+      .filter({ hasText: '2022' })
+      .first()
+    await expect(card).toBeVisible({ timeout: 30_000 })
+    await card.click()
+
+    await expect(heading(page, 1, 'The Bear')).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('main')).toContainText('2022')
+
+    const season = page.getByRole('combobox', { name: 'Season' })
+    await expect(season).toBeVisible()
+    await season.selectOption({ index: 0 })
+    await expect(titleCard(page, 'System')).toBeVisible({ timeout: 15_000 })
+    await expect
+      .poll(async () => realPosterCount(page), { timeout: 30_000 })
+      .toBeGreaterThanOrEqual(1)
+    await capture(page, testInfo, 'detail-series-live')
+  })
+})

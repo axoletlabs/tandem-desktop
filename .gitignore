@@ -19,3 +19,6 @@ playwright-report/
 test-results/
 blob-report/
 .vite/
+
+# Workspace-local tooling
+.tool-cache/

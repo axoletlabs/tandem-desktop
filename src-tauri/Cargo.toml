@@ -1,0 +1,17 @@
+[package]
+name = "tandem-desktop"
+version = "0.1.0"
+description = "Tandem for desktop"
+license = "MIT"
+edition = "2024"
+
+[lib]
+name = "tandem_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "~2.13.0", features = [] }
+tauri-plugin-http = "2"

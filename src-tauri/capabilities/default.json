@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Catalog access for Tandem's main window",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    {
+      "identifier": "http:default",
+      "allow": [
+        { "url": "https://v3-cinemeta.strem.io/**" },
+        { "url": "https://torrentio.strem.fun/**" }
+      ]
+    }
+  ]
+}
