@@ -5,15 +5,17 @@ import type { HttpTransport } from './httpTransport'
 
 function fakeTransport(reply: (url: string) => { body: unknown; status?: number }) {
   const calls: string[] = []
+  const timeouts: (number | undefined)[] = []
   const transport: HttpTransport = {
-    execute({ url }, signal) {
+    execute({ url, timeoutMs }, signal) {
       signal?.throwIfAborted()
       calls.push(url)
+      timeouts.push(timeoutMs)
       const { body, status = 200 } = reply(url)
       return Promise.resolve({ status, body: JSON.stringify(body), headers: {} })
     },
   }
-  return { calls, transport }
+  return { calls, timeouts, transport }
 }
 
 const film = { id: 'tt0816692', name: 'Interstellar', type: 'movie' }
@@ -71,7 +73,7 @@ describe('Detail and sources', () => {
       id: 'mirror', name: 'Mirror', resources: ['meta'], types: ['series'], idPrefixes: ['tt'],
     }))
     const episodeId = `${series.id}:1:2`
-    const { calls, transport } = fakeTransport((url) => {
+    const { calls, timeouts, transport } = fakeTransport((url) => {
       if (url.includes('v3-cinemeta')) return { body: {}, status: 404 }
       if (url.includes('mirror.example')) return {
         body: { meta: { ...series, videos: [{ id: episodeId, season: 1, number: 2, name: 'Hands' }] } },
@@ -87,6 +89,7 @@ describe('Detail and sources', () => {
       `https://mirror.example/meta/series/${series.id}.json`,
       `https://torrentio.strem.fun/stream/series/${episodeId}.json`,
     ])
+    expect(timeouts).toEqual([12_000, 12_000, 25_000])
     expect(sources).toMatchObject([{ source: { url: 'https://media.example/video.mp4' } }])
   })
 
@@ -97,5 +100,14 @@ describe('Detail and sources', () => {
     await expect(offline.details('movie', film.id, signal())).rejects.toThrow('Details could not load')
     await expect(missing.sources('movie', film.id, signal())).resolves.toEqual([])
     await expect(offline.sources('movie', film.id, signal())).rejects.toThrow('Sources could not load')
+  })
+
+  test('keeps a metadata transport failure when a mirror has no copy of the title', async () => {
+    const mirror = parseManifest('https://mirror.example', JSON.stringify({
+      id: 'mirror', name: 'Mirror', resources: ['meta'], types: ['movie'],
+    }))
+    const { transport } = fakeTransport((url) => ({ body: {}, status: url.includes('mirror.example') ? 404 : 503 }))
+    const repository = new CatalogRepository(transport, [...defaultManifests, mirror])
+    await expect(repository.details('movie', film.id, signal())).rejects.toThrow('Details could not load')
   })
 })

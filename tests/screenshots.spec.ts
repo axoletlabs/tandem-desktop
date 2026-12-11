@@ -651,6 +651,11 @@ test('rail entry pages render and capture', async ({ page }, testInfo) => {
     { label: 'Settings', shot: 'rail-settings', marker: null },
   ] as const
 
+  await expect(titleCard(page, 'Fixture Movie One')).toBeVisible()
+  const main = page.locator('main')
+  await main.evaluate((element) => { element.scrollTop = 320 })
+  await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+
   for (const entry of entries) {
     await page.getByRole('link', { name: entry.label, exact: true }).click()
     await expect(heading(page, 1, entry.label)).toBeVisible()
@@ -661,6 +666,9 @@ test('rail entry pages render and capture', async ({ page }, testInfo) => {
     expect((await page.locator('body').innerText()).trim().length, `${entry.label} renders content`).toBeGreaterThan(0)
     await capture(page, testInfo, entry.shot)
   }
+  await page.getByRole('link', { name: 'Discover', exact: true }).click()
+  await expect(heading(page, 1, 'Discover')).toBeVisible()
+  await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBe(0)
 })
 
 // ---------------------------------------------------------------------------------------------

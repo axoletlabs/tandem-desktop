@@ -133,6 +133,7 @@ export function App({ repository }: { repository: CatalogRepository }) {
     if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
     event.preventDefault()
     if (page === 'discover') {
+      lastDiscoverScroll.current = 0
       setQuery('')
       if (main.current) main.current.scrollTop = 0
     }

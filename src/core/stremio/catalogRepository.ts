@@ -11,6 +11,10 @@ import type { HttpTransport } from './httpTransport'
 
 export type TypeFilter = MediaType | 'all'
 
+const catalogTimeoutMs = 12_000
+const metaTimeoutMs = 12_000
+const streamTimeoutMs = 25_000
+
 export interface CatalogRail {
   id: string
   label: string
@@ -117,14 +121,14 @@ export class CatalogRepository {
   }
 
   async loadRail(rail: CatalogRail, signal: AbortSignal): Promise<MetaPreview[]> {
-    return parseCatalog(await this.read(rail.url, signal), rail.type)
+    return parseCatalog(await this.read(rail.url, catalogTimeoutMs, signal), rail.type)
   }
 
   async search(query: string, type: TypeFilter, signal: AbortSignal): Promise<MetaPreview[]> {
     const term = cleanSearchInput(query)
     if (!term) return []
     const targets = searchTargets(this.manifests, term, type)
-    const outcomes = await Promise.allSettled(targets.map(async ({ url, type }) => parseCatalog(await this.read(url, signal), type)))
+    const outcomes = await Promise.allSettled(targets.map(async ({ url, type }) => parseCatalog(await this.read(url, catalogTimeoutMs, signal), type)))
     signal.throwIfAborted()
     const successful = outcomes.flatMap((outcome, index) =>
       outcome.status === 'fulfilled' ? [{ items: outcome.value, type: targets[index].type }] : [])
@@ -138,25 +142,24 @@ export class CatalogRepository {
 
   async details(type: MediaType, id: string, signal: AbortSignal): Promise<MetaDetail | null> {
     const manifests = this.providers('meta', type, id)
-    let unavailable = false
+    let failed = false
     for (const manifest of manifests) {
       try {
-        const detail = parseMeta(await this.read(buildAddonUrl(manifest.baseUrl, 'meta', type, id), signal), type)
+        const detail = parseMeta(await this.read(buildAddonUrl(manifest.baseUrl, 'meta', type, id), metaTimeoutMs, signal), type)
         if (detail) return detail
-        unavailable = true
       } catch (error) {
         signal.throwIfAborted()
-        if (error instanceof HttpStatusError && error.status === 404) unavailable = true
+        if (!(error instanceof HttpStatusError) || error.status !== 404) failed = true
       }
     }
-    if (unavailable || !manifests.length) return null
-    throw new Error('Details could not load')
+    if (failed) throw new Error('Details could not load')
+    return null
   }
 
   async sources(type: MediaType, id: string, signal: AbortSignal) {
     const outcomes = await Promise.allSettled(this.providers('stream', type, id).map(async (manifest) => {
       try {
-        return parseStreams(await this.read(buildAddonUrl(manifest.baseUrl, 'stream', type, id), signal))
+        return parseStreams(await this.read(buildAddonUrl(manifest.baseUrl, 'stream', type, id), streamTimeoutMs, signal))
       } catch (error) {
         if (error instanceof HttpStatusError && error.status === 404) return []
         throw error
@@ -172,7 +175,7 @@ export class CatalogRepository {
     return this.manifests.filter((manifest) => supportsResource(manifest, resource, type, id.split(':')[0]))
   }
 
-  private async read(url: string, signal: AbortSignal): Promise<string> {
-    return responseBody(await this.http.execute({ url }, signal))
+  private async read(url: string, timeoutMs: number, signal: AbortSignal): Promise<string> {
+    return responseBody(await this.http.execute({ url, timeoutMs }, signal))
   }
 }
