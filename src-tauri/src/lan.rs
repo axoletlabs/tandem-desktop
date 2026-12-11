@@ -119,12 +119,13 @@ pub async fn room_socket_listen(
 }
 
 #[tauri::command]
-pub async fn room_socket_stop_listener(id: u32, sockets: State<'_, LanSockets>) {
+pub async fn room_socket_stop_listener(id: u32, sockets: State<'_, LanSockets>) -> Result<(), String> {
     let control = sockets.0.listeners.lock().unwrap().remove(&id);
     if let Some(ListenerControl { stop, stopped }) = control {
         let _ = stop.send(());
         let _ = stopped.await;
     }
+    Ok(())
 }
 
 #[tauri::command]
