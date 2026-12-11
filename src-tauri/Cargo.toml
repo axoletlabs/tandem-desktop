@@ -30,6 +30,7 @@ librqbit = { version = "9.1", features = ["http-api", "tracing-subscriber-utils"
 librqbit-dualstack-sockets = { version = "0.7", features = ["axum"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tokio = { version = "1", features = ["io-util", "macros", "net", "sync", "time"] }
 uuid = { version = "1", features = ["v4"] }
 
