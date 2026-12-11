@@ -16,11 +16,22 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "~2.13.0", features = [] }
 tauri-plugin-http = "2"
 tauri-plugin-opener = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-deep-link = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+tauri-plugin-updater = "2"
+tauri-plugin-window-state = "2"
+async-stream = "0.3"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 if-addrs = "0.14"
 librqbit = { version = "9.1", features = ["http-api", "tracing-subscriber-utils"] }
 librqbit-dualstack-sockets = { version = "0.7", features = ["axum"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "sync", "time"] }
+uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }

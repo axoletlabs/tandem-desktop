@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core'
 import type { NativeAdapter } from './types'
 import { tauriRoomTransport } from './lanRoomTransport'
 import { createHtmlVideo } from './htmlVideo'
@@ -8,15 +9,21 @@ import { fetchTransport } from './fetchTransport'
 import { desktopCredentials } from './credentials'
 import { desktopLinks } from './externalLinks'
 import { catalogCache } from './catalogCache'
+import { desktopUpdates } from './updates'
 
 export function tauriAdapter(): NativeAdapter {
   return {
     room: tauriRoomTransport,
+    lanMedia: {
+      open: (url, host) => invoke('lan_media_open', { url, host }),
+      close: (id) => invoke('lan_media_close', { id }),
+    },
     supportsLanRooms: true,
     preferences: localPreferences,
     credentials: desktopCredentials,
     catalogCache,
     links: desktopLinks,
+    updater: desktopUpdates,
     engine: tauriTorrentEngine,
     window: desktopPlaybackWindow(),
     async video(element) {

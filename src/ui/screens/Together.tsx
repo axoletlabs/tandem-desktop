@@ -7,7 +7,8 @@ import { lanRoomPort } from '../../core/room/roomModels'
 import type { GuestRequest, MovieRequest, RoomSession } from '../../core/room/roomModels'
 import type { WatchRoom } from '../../core/room/watchRoom'
 import { Feedback } from '../components/Feedback'
-import { mediaUrl } from '../../core/playback/source'
+import { mediaUrl, roomStreamError } from '../../core/playback/source'
+import { native } from '../../native'
 import './together.css'
 
 interface TogetherProps {
@@ -15,12 +16,14 @@ interface TogetherProps {
   session: RoomSession
   supportsLan: boolean
   screening?: string
+  invite?: { link: string; nonce: number }
+  onInviteUsed?: () => void
   onScreening: (screening?: { title: string; url: string }) => void
   onWatchScreening: () => void
   onRequestTitle: (movie: MovieRequest) => void
 }
 
-export function Together({ room, session, supportsLan, screening, onScreening, onWatchScreening, onRequestTitle }: TogetherProps) {
+export function Together({ room, session, supportsLan, screening, invite, onInviteUsed, onScreening, onWatchScreening, onRequestTitle }: TogetherProps) {
   const active = session.phase === 'live' || session.phase === 'reconnecting'
   const inRoom = active || session.phase === 'connecting'
   const host = session.role === 'host'
@@ -53,7 +56,8 @@ export function Together({ room, session, supportsLan, screening, onScreening, o
         <h1 id="together-title">Together</h1>
         {inRoom && <button className="control" type="button" onClick={leave}>Leave room</button>}
       </div>
-      {!inRoom && <Lobby room={room} supportsLan={supportsLan} session={session} />}
+      {!inRoom && <Lobby key={invite?.nonce ?? 0} room={room} supportsLan={supportsLan} session={session}
+        inviteLink={invite?.link} onInviteUsed={onInviteUsed} />}
       {inRoom && (
         <>
           <div className="room-overview">
@@ -135,14 +139,21 @@ export function Together({ room, session, supportsLan, screening, onScreening, o
   )
 }
 
-function Lobby({ room, supportsLan, session }: { room: WatchRoom; supportsLan: boolean; session: RoomSession }) {
-  const [name, setName] = useState('')
-  const [joinInput, setJoinInput] = useState('')
+function Lobby({ room, supportsLan, session, inviteLink, onInviteUsed }: {
+  room: WatchRoom
+  supportsLan: boolean
+  session: RoomSession
+  inviteLink?: string
+  onInviteUsed?: () => void
+}) {
+  const [name, setName] = useState(() => native.preferences.get('room-name') ?? '')
+  const [joinInput, setJoinInput] = useState(inviteLink ?? '')
   const [local, setLocal] = useState(false)
   const [invalid, setInvalid] = useState(false)
 
   function hostRoom(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    native.preferences.set('room-name', name.trim())
     if (local) void room.hostLocal(name, lanRoomPort)
     else room.hostRelay(name)
   }
@@ -154,6 +165,8 @@ function Lobby({ room, supportsLan, session }: { room: WatchRoom; supportsLan: b
       setInvalid(true)
       return
     }
+    native.preferences.set('room-name', name.trim())
+    onInviteUsed?.()
     room.join(target, name)
   }
 
@@ -198,13 +211,18 @@ function Lobby({ room, supportsLan, session }: { room: WatchRoom; supportsLan: b
 
 function StreamForm({ onScreening, screening, local }: { onScreening: TogetherProps['onScreening']; screening?: string; local: boolean }) {
   const [value, setValue] = useState('')
-  const [invalid, setInvalid] = useState(false)
+  const [error, setError] = useState<string>()
 
   function open(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const url = mediaUrl(value)
     if (!url || (!local && !url.startsWith('https:'))) {
-      setInvalid(true)
+      setError(local ? 'Enter a valid HTTP or HTTPS stream URL.' : 'Enter a valid HTTPS stream URL.')
+      return
+    }
+    const problem = roomStreamError(url, local)
+    if (problem) {
+      setError(problem)
       return
     }
     const filename = new URL(url).pathname.split('/').filter(Boolean).at(-1)
@@ -212,18 +230,19 @@ function StreamForm({ onScreening, screening, local }: { onScreening: TogetherPr
     try { title = decodeURIComponent(title) } catch { /* Display the original filename. */ }
     onScreening({ title, url })
     setValue('')
-    setInvalid(false)
+    setError(undefined)
   }
 
   return (
     <form className="room-stream-form" onSubmit={open}>
       <label htmlFor="room-stream-url">{screening ? 'Open another stream' : 'Direct stream URL'}</label>
       <div className="room-form-row">
-        <input id="room-stream-url" className="room-field" inputMode="url" aria-invalid={invalid} value={value}
-          onChange={(event) => { setValue(event.target.value); setInvalid(false) }} />
+        <input id="room-stream-url" className="room-field" inputMode="url" aria-invalid={Boolean(error)} value={value}
+          aria-describedby={error ? 'room-stream-error' : undefined}
+          onChange={(event) => { setValue(event.target.value); setError(undefined) }} />
         <button className="control control--primary" type="submit">Open stream</button>
       </div>
-      {invalid && <p className="room-form-error" role="alert">{local ? 'Enter a valid HTTP or HTTPS stream URL.' : 'Enter a valid HTTPS stream URL.'}</p>}
+      {error && <p id="room-stream-error" className="room-form-error" role="alert">{error}</p>}
     </form>
   )
 }

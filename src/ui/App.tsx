@@ -2,12 +2,13 @@ import { ArrowLeft, Bookmark, Compass, Link2, Puzzle, Search as SearchIcon, Sett
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { MouseEvent } from 'react'
 import type { Episode, MediaType, MetaDetail, MetaPreview, StreamSource } from '../core/models/stremio'
-import { mediaUrl, playbackSourceKey, sourceForRoom, sourceForStream, videoSubtitles } from '../core/playback/source'
+import { mediaUrl, playbackSourceKey, roomStreamError, sourceForRoom, sourceForStream, videoSubtitles } from '../core/playback/source'
 import type { PlayableTitle } from '../core/playback/source'
 import type { VideoState } from '../core/playback/video'
 import { mediaItemFromPreview, progressKey } from '../core/library/stremioLibrary'
 import type { ContinueItem, MediaItem } from '../core/library/stremioLibrary'
 import type { MovieRequest } from '../core/room/roomModels'
+import { parseJoinLink, shareJoinLink } from '../core/room/joinLinks'
 import { WatchRoom } from '../core/room/watchRoom'
 import { native } from '../native'
 import { CatalogRepository } from '../core/stremio/catalogRepository'
@@ -60,7 +61,9 @@ export function App() {
   const [roomScreening, setRoomScreening] = useState<PlayableTitle>()
   const [opened, setOpened] = useState<{ selection: PlayableTitle; purpose: PlaybackPurpose; nonce: number }>()
   const [dismissed, setDismissed] = useState<string>()
+  const [incomingInvite, setIncomingInvite] = useState<{ link: string; nonce: number }>()
   const playbackNonce = useRef(0)
+  const inviteNonce = useRef(0)
   const subscribe = useCallback((listener: () => void) => room.subscribe(listener), [room])
   const getSession = useCallback(() => room.getSession(), [room])
   const session = useSyncExternalStore(subscribe, getSession)
@@ -171,6 +174,28 @@ export function App() {
   }, [room])
 
   useEffect(() => {
+    const subscribeToLinks = native.links.subscribe
+    if (!subscribeToLinks) return
+    let active = true
+    let dispose: (() => void) | undefined
+    void subscribeToLinks((url) => {
+      if (!active) return
+      const target = parseJoinLink(url)
+      if (!target) return
+      setIncomingInvite({ link: shareJoinLink(target), nonce: ++inviteNonce.current })
+      if (window.location.hash !== '#together') {
+        window.history.pushState({}, '', '#together')
+        setRoute({ page: 'together' })
+      }
+      if (!['live', 'reconnecting', 'connecting'].includes(room.getSession().phase)) setOpened(undefined)
+    }).then((unlisten) => {
+      if (active) dispose = unlisten
+      else unlisten()
+    }).catch(() => undefined)
+    return () => { active = false; dispose?.() }
+  }, [room])
+
+  useEffect(() => {
     const routeChanged = () => setRoute(readRoute())
     window.addEventListener('hashchange', routeChanged)
     window.addEventListener('popstate', routeChanged)
@@ -251,7 +276,8 @@ export function App() {
     const purpose = visiblePlayer?.purpose === 'solo' ? 'solo' : host ? 'host' : 'solo'
     if (purpose === 'host' && playback.kind === 'direct') {
       if (playback.headers) return 'This stream requires private headers. Choose a shareable source.'
-      if (!session.local && !playback.url.startsWith('https:')) return 'Relay rooms need an HTTPS stream.'
+      const error = roomStreamError(playback.url, session.local)
+      if (error) return error
     }
     openPlayer({ ...title, source: playback, subtitles: videoSubtitles(source.subtitles ?? []) }, purpose)
   }
@@ -372,6 +398,7 @@ export function App() {
             onSelectSource={guest ? undefined : screenSource} onRequestTitle={guest ? requestMovie : undefined} />
         )}
         {route.page === 'together' && <Together room={room} session={session} supportsLan={native.supportsLanRooms}
+          invite={incomingInvite} onInviteUsed={() => setIncomingInvite(undefined)}
           screening={guestScreening?.title ?? roomScreening?.title} onScreening={screenRoomStream}
           onWatchScreening={watchRoomScreening} onRequestTitle={lookUpRequest} />}
         {route.page === 'library' && <Library snapshot={stremio.shelf} connected={Boolean(stremio.account)}
@@ -386,7 +413,8 @@ export function App() {
           }}
           onRemove={(url) => { services.addons.remove(url); void stremio.mirrorAddons() }}
           onEnable={(url, enabled) => services.addons.setEnabled(url, enabled)} />}
-        {route.page === 'settings' && <Settings account={stremio.account} onAccount={() => setAccountSheet(true)} />}
+        {route.page === 'settings' && <Settings account={stremio.account} onAccount={() => setAccountSheet(true)}
+          onCheckUpdates={native.updater?.check} />}
       </main>
     </div>
     {accountSheet && <AccountSheet account={stremio.account} client={services.client} onSignIn={stremio.signIn}

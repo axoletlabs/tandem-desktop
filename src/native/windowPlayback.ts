@@ -5,6 +5,10 @@ export interface PlaybackWindow {
   canPictureInPicture: boolean
   setFullscreen(surface: HTMLElement, enabled: boolean): Promise<void>
   setPictureInPicture(enabled: boolean): Promise<void>
+  launchAtLogin?: {
+    isEnabled: () => Promise<boolean>
+    setEnabled: (enabled: boolean) => Promise<void>
+  }
 }
 
 export const browserPlaybackWindow: PlaybackWindow = {
@@ -71,6 +75,16 @@ export function desktopPlaybackWindow(): PlaybackWindow {
 
   return {
     canPictureInPicture: true,
+    launchAtLogin: {
+      async isEnabled() {
+        const { isEnabled } = await import('@tauri-apps/plugin-autostart')
+        return isEnabled()
+      },
+      async setEnabled(enabled) {
+        const { enable, disable } = await import('@tauri-apps/plugin-autostart')
+        await (enabled ? enable() : disable())
+      },
+    },
     setFullscreen: (_surface, enabled) => getCurrentWindow().setFullscreen(enabled),
     setPictureInPicture(enabled) {
       const updated = transition.then(enabled ? shrink : restore)

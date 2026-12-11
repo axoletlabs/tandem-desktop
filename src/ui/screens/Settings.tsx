@@ -1,5 +1,5 @@
 import { Check, ChevronRight } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import appPackage from '../../../package.json' with { type: 'json' }
 import { readSubtitleStyle } from '../../core/playback/subtitles'
 import { displayName } from '../../core/stremio/account'
@@ -20,6 +20,21 @@ export function Settings({ account, onAccount, onCheckUpdates }: {
   const [cleared, setCleared] = useState(false)
   const [checking, setChecking] = useState(false)
   const [update, setUpdate] = useState<string>()
+  const [launch, setLaunch] = useState<boolean>()
+  const [changingLaunch, setChangingLaunch] = useState(false)
+  const [launchError, setLaunchError] = useState<string>()
+
+  useEffect(() => {
+    const login = native.window.launchAtLogin
+    if (!login) return
+    let active = true
+    void login.isEnabled().then((enabled) => {
+      if (active) setLaunch(enabled)
+    }, () => {
+      if (active) setLaunchError('Could not read the startup setting.')
+    })
+    return () => { active = false }
+  }, [])
 
   function clearCache() {
     void native.catalogCache.clear().then(() => setCleared(true))
@@ -32,6 +47,21 @@ export function Settings({ account, onAccount, onCheckUpdates }: {
     try { setUpdate(await onCheckUpdates()) }
     catch (error) { setUpdate(error instanceof Error ? error.message : 'Updates could not be checked.') }
     finally { setChecking(false) }
+  }
+
+  async function setStartup(enabled: boolean) {
+    const login = native.window.launchAtLogin
+    if (!login) return
+    setChangingLaunch(true)
+    setLaunchError(undefined)
+    try {
+      await login.setEnabled(enabled)
+      setLaunch(enabled)
+    } catch {
+      setLaunchError('Could not change the startup setting.')
+    } finally {
+      setChangingLaunch(false)
+    }
   }
 
   return (
@@ -96,6 +126,17 @@ export function Settings({ account, onAccount, onCheckUpdates }: {
           </button>
         </div>
       </section>
+      {native.window.launchAtLogin && <section className="settings-group" aria-labelledby="settings-startup">
+        <h2 id="settings-startup">Startup</h2>
+        <div className="inset">
+          <label className="settings-row">
+            <span>Open Tandem at sign-in</span>
+            <input className="tandem-switch" type="checkbox" role="switch" checked={launch ?? false}
+              disabled={changingLaunch || launch === undefined} onChange={(event) => { void setStartup(event.target.checked) }} />
+          </label>
+        </div>
+        {launchError && <p className="settings-note" role="alert">{launchError}</p>}
+      </section>}
       <section className="settings-group" aria-labelledby="settings-updates">
         <h2 id="settings-updates">Updates</h2>
         <div className="inset">

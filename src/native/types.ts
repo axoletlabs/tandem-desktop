@@ -9,6 +9,16 @@ import type { DiskCache } from '../core/stremio/diskCache'
 
 export interface ExternalLinks {
   open(url: string): Promise<void>
+  subscribe?: (onOpen: (url: string) => void) => Promise<() => void>
+}
+
+export interface Updates {
+  check: () => Promise<string>
+}
+
+export interface LanMediaLease {
+  id: string
+  url: string
 }
 
 export interface NativeAdapter {
@@ -17,10 +27,15 @@ export interface NativeAdapter {
   credentials: AccountCredentials
   catalogCache: DiskCache
   links: ExternalLinks
+  updater?: Updates
   engine: TorrentEngine
   window: PlaybackWindow
   video(element: HTMLVideoElement): Promise<{ controller: VideoController; embedded: boolean }>
   room: RoomTransportFactory
+  lanMedia?: {
+    open(url: string, host: string): Promise<LanMediaLease>
+    close(id: string): Promise<void>
+  }
   supportsLanRooms: boolean
   artworkUrl(url: string): string
 }

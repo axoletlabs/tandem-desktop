@@ -40,6 +40,71 @@ test('Together handles an invalid link and a room the relay cannot find', async 
   expect(errors).toEqual([])
 })
 
+test('a LAN host shares its HTTP stream address and releases it on exit', async ({ page }, info) => {
+  const errors = trackBrowser(page)
+  const media = new URL('/room-test.mp4', String(info.project.use.baseURL)).href
+  const shared = 'http://192.168.1.12:11473/stream/lan-fixture'
+  await page.route('**/_addons/**', (route) => route.fulfill({ json: { metas: [] } }))
+  await page.route(media, async (route) => {
+    const response = await route.fetch({ url: trailer })
+    await route.fulfill({ contentType: 'video/mp4', body: await response.body() })
+  })
+  await page.route((url) => url.pathname === '/src/main.tsx', async (route) => {
+    const response = await route.fetch()
+    const fixture = `
+      import { native as lanFixture } from '/src/native/index.ts';
+      lanFixture.supportsLanRooms = true;
+      lanFixture.lanMedia = {
+        async open(url, host) {
+          sessionStorage.setItem('test.lanMedia', JSON.stringify({ url, host }));
+          return { id: 'media', url: ${JSON.stringify(shared)} };
+        },
+        async close(id) { sessionStorage.setItem('test.lanMediaClosed', id); },
+      };
+      lanFixture.room.hostLan = async (port, onPeer) => {
+        function join(event) {
+          onPeer({
+            send(text) {
+              const frame = JSON.parse(text);
+              if (frame.t === 'state' && frame.streamUrl) sessionStorage.setItem('test.lanStreamUrl', frame.streamUrl);
+              return true;
+            },
+            close() {},
+          }, (handlers) => handlers.message(JSON.stringify({ t: 'join', name: 'LAN guest', code: event.detail })));
+        }
+        window.addEventListener('tandem-test-lan-join', join);
+        return { port, address: '192.168.1.12', close() { window.removeEventListener('tandem-test-lan-join', join); } };
+      };
+    `
+    await route.fulfill({ response, body: fixture + await response.text() })
+  })
+
+  await page.goto('/#together')
+  await page.getByLabel('Connection', { exact: true }).selectOption('lan')
+  await page.getByRole('button', { name: 'Start room', exact: true }).click()
+  const code = page.getByLabel('Room code', { exact: true })
+  await expect(code).toHaveText(/^[A-Z0-9]{6}$/u)
+  await page.evaluate((code) => window.dispatchEvent(new CustomEvent('tandem-test-lan-join', { detail: code })), await code.innerText())
+  await expect(page.getByText('LAN guest', { exact: true })).toBeVisible()
+
+  const stream = page.getByLabel('Direct stream URL')
+  await stream.fill('http://media.example/playlist.m3u8')
+  await page.getByRole('button', { name: 'Open stream' }).click()
+  await expect(page.getByRole('alert')).toHaveText('Use an HTTPS URL to share an HLS playlist.')
+  await shot(page, info, 'together-lan-hls-error')
+  await stream.fill(media)
+  await page.getByRole('button', { name: 'Open stream' }).click()
+  await expect(page.locator('video')).toHaveAttribute('src', media)
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('test.lanStreamUrl'))).toBe(shared)
+  expect(await page.evaluate(() => sessionStorage.getItem('test.lanMedia')))
+    .toBe(JSON.stringify({ url: media, host: '192.168.1.12' }))
+  await shot(page, info, 'together-lan-player')
+  await page.getByRole('dialog', { name: 'Player', exact: true }).getByRole('button', { name: 'Back', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('test.lanMediaClosed'))).toBe('media')
+  await page.getByRole('button', { name: 'Leave room' }).click()
+  expect(errors).toEqual([])
+})
+
 test('two Chrome windows share a direct screening through the live relay', async ({ browser, page: host }, info) => {
   test.setTimeout(110_000)
   const errors = trackBrowser(host)

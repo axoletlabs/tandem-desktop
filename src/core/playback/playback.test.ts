@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import type { StreamSource } from '../models/stremio'
 import { readSnapshot } from '../room/roomProtocol'
-import { isHls, sourceForRoom, sourceForStream } from './source'
+import { isHls, roomStreamError, sourceForRoom, sourceForStream } from './source'
 import { bufferedRanges, displayTime, playbackCorrection } from './timeline'
 import { defaultSubtitleStyle, readSubtitleStyle, subtitlePresets, webVtt } from './subtitles'
 
@@ -40,6 +40,14 @@ test('prefers a secure relay URL and rewrites LAN HTTP playback to the join addr
     .toEqual({ kind: 'direct', url: 'http://host.local:11473/0' })
   expect(sourceForRoom(snapshot, { ...session, local: false, participants: [], requests: [] }))
     .toMatchObject({ kind: 'torrent', request: { fileIdx: 3 } })
+})
+
+test('shares progressive HTTP over LAN and accepts HTTPS playlists in either room', () => {
+  expect(roomStreamError('http://media.example/video.mp4', true)).toBeUndefined()
+  expect(roomStreamError('http://media.example/video.mp4', false)).toBe('Relay rooms need an HTTPS stream.')
+  expect(roomStreamError('http://media.example/video.m3u8', true)).toBe('Use an HTTPS URL to share an HLS playlist.')
+  expect(roomStreamError('https://media.example/video.m3u8', true)).toBeUndefined()
+  expect(roomStreamError('https://media.example/video.m3u8', false)).toBeUndefined()
 })
 
 test('normalizes subtitle preferences and provides the four opaque-text presets', () => {

@@ -14,6 +14,7 @@ import type { WatchRoom } from '../../core/room/watchRoom'
 import type { TorrentHandle, TorrentStatus } from '../../core/sources/torrentEngine'
 import type { CatalogRepository } from '../../core/stremio/catalogRepository'
 import { native } from '../../native'
+import type { LanMediaLease } from '../../native/types'
 import { Feedback } from '../components/Feedback'
 import { Sources } from '../screens/Sources'
 import { PlayerChrome } from './PlayerChrome'
@@ -41,6 +42,7 @@ interface PlayerProps {
 
 interface ReadySource {
   torrent?: TorrentHandle
+  sharedUrl?: string
 }
 
 const controlDelayMs = 2_500
@@ -64,6 +66,7 @@ export function Player(props: PlayerProps) {
   const guest = purpose === 'guest'
   const host = purpose === 'host'
   const live = session.phase === 'live'
+  const lanHost = host && session.local ? session.hostAddress ?? '127.0.0.1' : undefined
   const videoElement = useRef<HTMLVideoElement>(null)
   const surface = useRef<HTMLElement>(null)
   const controller = useRef<VideoController | undefined>(undefined)
@@ -99,6 +102,7 @@ export function Player(props: PlayerProps) {
     const abort = new AbortController()
     let open: VideoController | undefined
     let torrent: TorrentHandle | undefined
+    let lanMedia: LanMediaLease | undefined
     let unsubscribe: (() => void) | undefined
     let statusTimer: number | undefined
     let checkpointTimer: number | undefined
@@ -106,6 +110,13 @@ export function Player(props: PlayerProps) {
     let prepared = false
     initialSync.current = true
     loadedMedia.current = undefined
+
+    function stopLanMedia() {
+      if (!lanMedia) return
+      const { id } = lanMedia
+      lanMedia = undefined
+      void native.lanMedia?.close(id).catch(() => undefined)
+    }
 
     function stopTorrent() {
       window.clearTimeout(statusTimer)
@@ -145,6 +156,13 @@ export function Player(props: PlayerProps) {
         }
         const href = source.kind === 'direct' ? source.url : torrent?.url
         if (!href) throw new Error('The stream could not open.')
+        if (lanHost && href.startsWith('http:') && native.lanMedia) {
+          lanMedia = await native.lanMedia.open(href, lanHost)
+          if (abort.signal.aborted) {
+            stopLanMedia()
+            return
+          }
+        }
         const { controller: next, embedded: nativeSurface } = await native.video(element)
         if (abort.signal.aborted) {
           next.close()
@@ -171,13 +189,14 @@ export function Player(props: PlayerProps) {
         const snapshot = room.getSession().lastState
         const sameSource = snapshot && (source.kind === 'direct' ? snapshot.streamUrl === source.url : snapshot.infoHash === source.request.infoHash)
         const resume = purpose !== 'solo' && sameSource ? room.targetPosition(snapshot) : selection.resumeAt
-        loadedMedia.current = { torrent }
+        loadedMedia.current = { torrent, sharedUrl: lanMedia?.url ?? (source.kind === 'direct' ? source.url : undefined) }
         prepared = true
         await next.load({
           url: href, headers: source.kind === 'direct' ? source.headers : undefined,
           subtitles: [...options.values()], autoplay: !guest && native.preferences.get('player-autoplay') !== 'off', position: resume,
         })
       } catch (reason) {
+        stopLanMedia()
         stopTorrent()
         if (!abort.signal.aborted) setError(playbackError(reason))
       }
@@ -195,9 +214,10 @@ export function Player(props: PlayerProps) {
       }
       open?.close()
       if (controller.current === open) controller.current = undefined
+      stopLanMedia()
       stopTorrent()
     }
-  }, [repository, selection, room, guest, host, purpose, attempt, nextSequence, onCheckpoint])
+  }, [repository, selection, room, guest, host, lanHost, purpose, attempt, nextSequence, onCheckpoint])
 
   const follow = useCallback((snapshot: PlaybackSnapshot, force = false) => {
     const video = controller.current
@@ -248,7 +268,7 @@ export function Player(props: PlayerProps) {
         fileIdx: prepared.torrent?.fileIdx ?? 0,
         title: selection.title, poster: selection.poster,
         playing: view.playing, position: view.position, at: now, end: false,
-        streamUrl: roomSource.kind === 'direct' ? roomSource.url : undefined,
+        streamUrl: prepared.sharedUrl,
         filename: roomSource.kind === 'torrent' ? roomSource.request.filename : undefined,
         trackers: roomSource.kind === 'torrent' ? (roomSource.request.trackers ?? []) : [],
         buffering: view.buffering, seq: nextSequence(),

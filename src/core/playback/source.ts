@@ -86,3 +86,9 @@ export function isHls(url: string): boolean {
   const parsed = URL.parse(url)
   return parsed?.pathname.toLowerCase().endsWith('.m3u8') === true || parsed?.searchParams.get('type') === 'hls'
 }
+
+export function roomStreamError(url: string, local: boolean): string | undefined {
+  if (url.startsWith('https:')) return
+  if (!local) return 'Relay rooms need an HTTPS stream.'
+  if (isHls(url)) return 'Use an HTTPS URL to share an HLS playlist.'
+}

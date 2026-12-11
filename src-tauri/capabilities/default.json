@@ -5,6 +5,10 @@
   "windows": ["main"],
   "permissions": [
     "core:default",
+    "autostart:default",
+    "deep-link:default",
+    "updater:allow-check",
+    "window-state:default",
     "core:window:allow-set-fullscreen",
     "core:window:allow-set-always-on-top",
     "core:window:allow-set-min-size",
