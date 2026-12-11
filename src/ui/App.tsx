@@ -1,6 +1,6 @@
 import { isTauri } from '@tauri-apps/api/core'
 import {
-  ArrowLeft, Bookmark, ChevronDown, ChevronUp, Clock, Compass, Film, Layers,
+  Bookmark, ChevronDown, ChevronUp, Clock, Compass, Film, Layers,
   Search as SearchIcon, Settings as SettingsIcon, Tv, UserCircle2, Users, X,
 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -358,11 +358,9 @@ export function App() {
     searchItems = distinctTitles([...(activeSearch?.items ?? []), ...matches])
   }
 
-  const showDetailBar = route.page === 'detail'
-
   return (
     <>
-    <div className={`app-shell${showDetailBar ? ' app-shell--with-bar' : ''}`} inert={Boolean(visiblePlayer)}>
+    <div className="app-shell" inert={Boolean(visiblePlayer)}>
       <aside className="sidebar">
         <a className="brand" href="#discover" onClick={(event) => goToHash(event, '#discover', true)}>
           <img src="/tandem.png" alt="" width="24" height="24" />
@@ -487,14 +485,6 @@ export function App() {
         </div>
       </aside>
 
-      {showDetailBar && (
-        <header className="toolbar toolbar--back">
-          <button className="control back-button" type="button" onClick={back} aria-label="Back">
-            <ArrowLeft size={18} aria-hidden="true" /> Back
-          </button>
-        </header>
-      )}
-
       <main className="main" ref={main}>
         {route.page === 'discover' && (hasQuery
           ? <Search
@@ -525,7 +515,8 @@ export function App() {
             preview={previews.current.get(`${route.type}|${route.id}`)}
             library={{ saved: stremio.shelf.library.some((item) => item.id === route.id), watched: stremio.shelf.watched,
               progress: stremio.shelf.progress, onLoad: learnDetail, onSave: toggleLibrary, onWatch: toggleWatched }}
-            onSelectSource={guest ? undefined : screenSource} onRequestTitle={guest ? requestMovie : undefined} />
+            onSelectSource={guest ? undefined : screenSource} onRequestTitle={guest ? requestMovie : undefined}
+            onBack={back} />
         )}
         {route.page === 'together' && <Together room={room} session={session} supportsLan={native.supportsLanRooms}
           invite={incomingInvite} onInviteUsed={() => setIncomingInvite(undefined)}

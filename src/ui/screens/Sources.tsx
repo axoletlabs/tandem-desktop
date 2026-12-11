@@ -1,9 +1,13 @@
-import { Check, Link2, Magnet, X } from 'lucide-react'
+import { Check, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { MediaType, StreamSource } from '../../core/models/stremio'
 import type { SourceEntry } from '../../core/sources/sourceRanking'
 import type { CatalogRepository } from '../../core/stremio/catalogRepository'
 import { Feedback } from '../components/Feedback'
+import {
+  NO_FILTER, buildChips, formatCount, isChipSelected, matchesFilter, selectChip, shouldShowFilterRow,
+} from './sourceFilter'
+import type { SourceFilter } from './sourceFilter'
 
 type SourceState =
   | { status: 'loading' }
@@ -23,6 +27,7 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
   const [attempt, setAttempt] = useState(0)
   const [selectedKey, setSelectedKey] = useState<string>()
   const [selectionError, setSelectionError] = useState<string>()
+  const [filter, setFilter] = useState<SourceFilter>(NO_FILTER)
 
   useEffect(() => {
     const element = dialog.current
@@ -44,8 +49,12 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
     setSelectionError(onSelectSource?.(entry.source) || undefined)
   }
 
+  const entries = state.status === 'ready' ? state.entries : []
+  const chips = buildChips(entries.map((entry) => entry.info))
+  const visible = entries.filter((entry) => matchesFilter(entry.info, filter))
+
   return (
-    <dialog className="sheet" ref={dialog} aria-labelledby="sources-heading"
+    <dialog className="sheet sources-sheet" ref={dialog} aria-labelledby="sources-heading"
       onCancel={(event) => { event.preventDefault(); onClose() }}
       onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
       <div className="sheet-content">
@@ -54,7 +63,9 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
             <h2 id="sources-heading">Sources</h2>
             <p>{title}</p>
           </div>
-          <button type="button" className="icon-button" aria-label="Close sources" onClick={onClose}><X size={20} aria-hidden="true" /></button>
+          <button type="button" className="icon-button" aria-label="Close sources" onClick={onClose}>
+            <X size={20} aria-hidden="true" />
+          </button>
         </div>
         {selectionError && <p className="source-note" role="alert">{selectionError}</p>}
         {state.status === 'loading' && <p className="screen-status" role="status">Finding sources…</p>}
@@ -63,32 +74,71 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
             setState({ status: 'loading' })
             setAttempt((value) => value + 1)
           } }} />}
-        {state.status === 'ready' && (state.entries.length > 0
+        {state.status === 'ready' && (entries.length > 0
           ? <>
-              <p className="source-note">Direct streams first, then cached torrents, seed count, quality and size</p>
-              <ul className="source-list">
-                {state.entries.map((entry) => {
-                  const { key, info, source } = entry
-                  const selected = selectedKey === key
-                  return (
-                    <li key={key}>
-                      <button type="button" className="source-row" aria-pressed={selected} onClick={() => choose(entry)}>
-                        {source.url ? <Link2 size={18} aria-hidden="true" /> : <Magnet size={18} aria-hidden="true" />}
-                        <span className="source-info">
-                          <strong>{info.title}</strong>
-                          <span>{[source.name.split('\n')[0], source.url ? 'Direct stream' : 'Torrent',
-                            info.quality, info.size, info.seeders === undefined ? undefined : `${info.seeders} seeds`]
-                            .filter(Boolean).join(' · ')}</span>
-                        </span>
-                        {selected && <Check className="source-check" size={16} aria-hidden="true" />}
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
+              {shouldShowFilterRow(chips) && (
+                <div className="source-filters" role="group" aria-label="Filter sources">
+                  {chips.map((chip) => (
+                    <button key={`${chip.kind}|${chip.label}`} type="button" className="source-filter"
+                      aria-pressed={isChipSelected(filter, chip)} onClick={() => setFilter(selectChip(filter, chip))}>
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {visible.length === 0
+                ? <p className="source-empty">No source matches these filters.</p>
+                : <ul className="source-list">
+                    {visible.map((entry) => {
+                      const selected = selectedKey === entry.key
+                      return (
+                        <li key={entry.key}>
+                          <button type="button" className="source-row" aria-pressed={selected} onClick={() => choose(entry)}>
+                            <span className="source-info">
+                              <span className="source-top">
+                                <span className="source-heading">{releaseHeading(entry)}</span>
+                                <span className="source-size">{entry.info.size ?? '—'}</span>
+                              </span>
+                              <span className="source-badges">
+                                {entry.info.quality && <span className="source-badge source-badge--quality">{entry.info.quality}</span>}
+                                {entry.info.vision && <span className="source-badge">{entry.info.vision}</span>}
+                                {entry.info.languages.slice(0, 2).map((language) => (
+                                  <span className="source-badge" key={language}>{language}</span>
+                                ))}
+                                {entry.info.seeders !== undefined && (
+                                  <span className="source-seeds">{formatCount(entry.info.seeders)} seeds</span>
+                                )}
+                              </span>
+                              <span className="source-detail">{releaseDetail(entry)}</span>
+                            </span>
+                            {selected && <Check className="source-check" size={16} aria-hidden="true" />}
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>}
             </>
           : <Feedback title="No sources found" message="Your addons have no sources for this title." />)}
       </div>
     </dialog>
   )
+}
+
+/** `title · year`, then the release detail, then the addon's first name line. */
+function releaseHeading(entry: SourceEntry): string {
+  const { info, source } = entry
+  return [info.title, info.year].filter(Boolean).join(' · ')
+    || info.detail
+    || source.name.split('\n')[0]?.trim()
+    || 'Unknown release'
+}
+
+/** audio · codec · source · provider, ending in how the source plays. */
+function releaseDetail(entry: SourceEntry): string {
+  const { info, source } = entry
+  const parts = [info.audio, info.codec, info.source].filter((part): part is string => Boolean(part))
+  const provider = info.provider ?? source.name.split('\n')[0]?.trim()
+  if (provider && !parts.includes(provider)) parts.push(provider)
+  parts.push(source.url ? 'Direct stream' : 'Torrent')
+  return [...new Set(parts)].join(' · ')
 }
