@@ -14,7 +14,9 @@ Run `pnpm typecheck`, `pnpm lint`, `pnpm test`, and `pnpm build` for the fronten
 
 ## Windows video runtime
 
-For native video, place a matching-architecture LGPL build of `libmpv-2.dll` beside Tandem's executable or set `TANDEM_LIBMPV_PATH` to the DLL's absolute path. Builds from source must exclude GPL-only files and dependencies. See the [mpv copyright notice](src-tauri/vendor/libmpv/COPYRIGHT). Tandem uses the WebView player when the DLL is unavailable.
+The Windows x64 CI installer includes an LGPL build of libmpv and FFmpeg. The installed `lib` folder contains the licence notices, build information, and a link to the corresponding source. A local x64 installer can include the same runtime by running `pwsh -File src-tauri/prepare-libmpv.ps1` before the Tauri build and passing `--config src-tauri/tauri.libmpv-x64.conf.json` to the build. [Corresponding source](https://github.com/peschuster/libmpv-build/releases/download/build-20261004-3/libmpv-e470f8986e-windows-x64-sources.tar.gz)
+
+To use a different LGPL build for your architecture, replace `lib/libmpv-2.dll` beside Tandem's executable or set `TANDEM_LIBMPV_PATH` to the DLL's absolute path. Tandem uses the WebView player when the DLL is unavailable.
 
 ## Check Android interoperability
 

@@ -66,8 +66,23 @@ jobs:
           cache-bin: true
           cache-on-failure: true
       - run: pnpm install --frozen-lockfile
+      - name: Prepare the x64 LGPL libmpv runtime
+        shell: pwsh
+        run: ./src-tauri/prepare-libmpv.ps1
       - name: Build the Windows debug app and NSIS installer
-        run: pnpm exec tauri build --debug --bundles nsis
+        run: pnpm exec tauri build --debug --bundles nsis --config src-tauri/tauri.libmpv-x64.conf.json
+      - name: Check the libmpv files in the installer
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem 'src-tauri/target/debug/bundle/nsis/*.exe' | Select-Object -First 1
+          $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
+          $files = & $sevenZip l -slt $installer.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read the NSIS installer.' }
+          foreach ($file in 'libmpv-2.dll', 'libmpv-notice.txt', 'LICENSE.LGPL', 'COPYING.LGPLv2.1', 'MPL-2.0.txt') {
+            if (-not ($files -match "^Path = .*[/\\]$([regex]::Escape($file))$")) {
+              throw "The installer is missing $file."
+            }
+          }
       - name: Build the WebDriver copy
         shell: pwsh
         run: |
@@ -219,6 +234,8 @@ jobs:
             await until(() => evaluate('return document.querySelector("main h1")?.textContent === "Discover"'),
               'Tandem did not show Discover')
             assert.equal(await evaluate('return Boolean(window.__TAURI_INTERNALS__)'), true)
+            assert.equal(await evaluate("return window.__TAURI_INTERNALS__.invoke('mpv_available')"), true,
+              'Tandem can load its LGPL libmpv runtime')
             await capture('discover')
             const element = await request('/element', 'POST', { using: 'css selector', value: 'nav a[href="#together"]' })
             await request(`/element/${element['element-6066-11e4-a52e-4f735466cecf']}/click`, 'POST', {})
@@ -275,4 +292,4 @@ jobs:
         shell: bash
         run: |
           echo 'WebDriver opens the Windows debug app in WebView2, checks Discover and Together, and captures both screens.' >> "$GITHUB_STEP_SUMMARY"
-          echo 'mpv video output is outside the smoke test because this runner has no GPU for verification.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'WebDriver checks that Tandem can load the shipped libmpv runtime. mpv video output requires a GPU and is outside this smoke test.' >> "$GITHUB_STEP_SUMMARY"

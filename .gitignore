@@ -4,6 +4,7 @@ dist/
 dist-ssr/
 src-tauri/target/
 src-tauri/gen/schemas/
+src-tauri/lib/
 
 # Local only
 .env
