@@ -526,7 +526,9 @@ export function App() {
         {route.page === 'library' && <Library snapshot={stremio.shelf} section={route.section}
           connected={Boolean(stremio.account)} syncing={stremio.syncing} error={stremio.libraryError}
           onSignIn={() => setAccountSheet(true)} onSync={() => { void stremio.syncLibrary() }}
-          onOpen={openTitle} onResume={resumeTitle} />}
+          onOpen={openTitle} onResume={resumeTitle} onRemove={(item) => toggleLibrary(item)}
+          onBrowseDiscover={() => navigate('#discover')}
+          onSectionChange={(section) => navigate(section === 'all' ? '#library' : '#library/' + section)} />}
         {route.page === 'addons' && <Addons addons={stremio.addonList.addons} syncError={stremio.addonError}
           onSync={() => { void stremio.mirrorAddons() }}
           onInstall={async (url, signal) => {
