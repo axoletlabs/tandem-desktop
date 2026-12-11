@@ -344,7 +344,7 @@ async fn engine(
 
     // Read-only keeps add/delete off the loopback API; the app drives the session directly.
     let api = HttpApi::new(
-        Api::new(session.clone(), None),
+        Api::new(session.clone(), None, None),
         Some(HttpApiOptions {
             read_only: true,
             allow_create: false,

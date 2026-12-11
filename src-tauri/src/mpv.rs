@@ -44,12 +44,8 @@ fn check_runtime() -> bool {
                 if api >= libmpv2::MPV_CLIENT_API_VERSION
                     && api >> 16 == libmpv2::MPV_CLIENT_API_MAJOR
                 {
-                    // libmpv2's imports are delay-loaded by base name, so make
-                    // the directory the probe found the DLL in part of the
-                    // process search path before the first mpv call.
-                    if let Some(directory) = path.parent() {
-                        windows::add_dll_directory(directory);
-                    }
+                    // The loader resolves delay-loaded imports against the
+                    // module already loaded under this base name.
                     return Some(library);
                 }
             }
@@ -230,11 +226,7 @@ impl MpvInstance {
 
         let subtitles = self.pending_subtitles.clone();
         for subtitle in &subtitles {
-            let mut args = vec![
-                "sub-add",
-                subtitle.url.as_str(),
-                "auto",
-            ];
+            let mut args = vec![subtitle.url.as_str(), "auto"];
             let label = if subtitle.label.is_empty() {
                 subtitle.id.as_str()
             } else {
@@ -901,22 +893,6 @@ mod windows {
         enable: i32,
         region: *mut c_void,
         transition_on_maximized: i32,
-    }
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn SetDllDirectoryW(path: *const u16) -> i32;
-    }
-
-    /// Adds a directory to the DLL search path used by delay-loaded imports.
-    pub fn add_dll_directory(directory: &std::path::Path) {
-        use std::os::windows::ffi::OsStrExt;
-
-        let mut wide: Vec<u16> = directory.as_os_str().encode_wide().collect();
-        wide.push(0);
-        unsafe {
-            let _ = SetDllDirectoryW(wide.as_ptr());
-        }
     }
 
     #[link(name = "user32")]
