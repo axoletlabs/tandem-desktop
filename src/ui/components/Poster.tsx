@@ -10,16 +10,15 @@ export function TitleFacts({ title }: { title: MetaPreview }) {
   )
 }
 
-export function Poster({ title, onOpen, spotlight = false, lazy = false }: {
+export function Poster({ title, onOpen, lazy = false }: {
   title: MetaPreview
   onOpen: (title: MetaPreview) => void
-  spotlight?: boolean
   lazy?: boolean
 }) {
   return (
-    <button className={spotlight ? 'poster poster--spotlight' : 'poster'} aria-label={title.name} onClick={() => onOpen(title)}>
+    <button className="poster" aria-label={title.name} onClick={() => onOpen(title)}>
       <span className="poster-image">
-        <Artwork url={spotlight ? title.background ?? title.poster : title.poster} lazy={lazy} />
+        <Artwork url={title.poster} lazy={lazy} />
       </span>
       <span className="poster-copy">
         <span className="poster-name">{title.name}</span>

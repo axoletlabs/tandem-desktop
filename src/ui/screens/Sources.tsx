@@ -1,6 +1,6 @@
-import { Link2, Magnet, X } from 'lucide-react'
+import { Check, Link2, Magnet, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import type { MediaType } from '../../core/models/stremio'
+import type { MediaType, StreamSource } from '../../core/models/stremio'
 import type { SourceEntry } from '../../core/sources/sourceRanking'
 import type { CatalogRepository } from '../../core/stremio/catalogRepository'
 import { Feedback } from '../components/Feedback'
@@ -10,16 +10,18 @@ type SourceState =
   | { status: 'ready'; entries: SourceEntry[] }
   | { status: 'error' }
 
-export function Sources({ repository, type, id, title, onClose }: {
+export function Sources({ repository, type, id, title, onClose, onSelectSource }: {
   repository: CatalogRepository
   type: MediaType
   id: string
   title: string
   onClose: () => void
+  onSelectSource?: (source: StreamSource) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [state, setState] = useState<SourceState>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
+  const [selectedKey, setSelectedKey] = useState<string>()
 
   useEffect(() => {
     const element = dialog.current
@@ -35,6 +37,11 @@ export function Sources({ repository, type, id, title, onClose }: {
     )
     return () => controller.abort()
   }, [repository, type, id, attempt])
+
+  function choose(entry: SourceEntry) {
+    setSelectedKey(entry.key)
+    onSelectSource?.(entry.source)
+  }
 
   return (
     <dialog className="sheet" ref={dialog} aria-labelledby="sources-heading"
@@ -55,19 +62,29 @@ export function Sources({ repository, type, id, title, onClose }: {
             setAttempt((value) => value + 1)
           } }} />}
         {state.status === 'ready' && (state.entries.length > 0
-          ? <ul className="source-list">
-              {state.entries.map(({ key, info, source }) => (
-                <li key={key}>
-                  {source.url ? <Link2 size={18} aria-hidden="true" /> : <Magnet size={18} aria-hidden="true" />}
-                  <span className="source-info">
-                    <strong>{info.title}</strong>
-                    <span>{[source.name.split('\n')[0], source.url ? 'Direct stream' : 'Torrent',
-                      info.quality, info.size, info.seeders === undefined ? undefined : `${info.seeders} seeds`]
-                      .filter(Boolean).join(' · ')}</span>
-                  </span>
-                </li>
-              ))}
-            </ul>
+          ? <>
+              <p className="source-note">Direct streams first, then cached torrents, seed count, quality and size</p>
+              <ul className="source-list">
+                {state.entries.map((entry) => {
+                  const { key, info, source } = entry
+                  const selected = selectedKey === key
+                  return (
+                    <li key={key}>
+                      <button type="button" className="source-row" aria-pressed={selected} onClick={() => choose(entry)}>
+                        {source.url ? <Link2 size={18} aria-hidden="true" /> : <Magnet size={18} aria-hidden="true" />}
+                        <span className="source-info">
+                          <strong>{info.title}</strong>
+                          <span>{[source.name.split('\n')[0], source.url ? 'Direct stream' : 'Torrent',
+                            info.quality, info.size, info.seeders === undefined ? undefined : `${info.seeders} seeds`]
+                            .filter(Boolean).join(' · ')}</span>
+                        </span>
+                        {selected && <Check className="source-check" size={16} aria-hidden="true" />}
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            </>
           : <Feedback title="No sources found" message="Your addons have no sources for this title." />)}
       </div>
     </dialog>

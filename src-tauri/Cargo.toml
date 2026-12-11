@@ -15,3 +15,6 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "~2.13.0", features = [] }
 tauri-plugin-http = "2"
+if-addrs = "0.14"
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "sync", "time"] }

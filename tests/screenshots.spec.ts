@@ -613,6 +613,10 @@ test('Play opens the Sources dialog with fixture streams', async ({ page }, test
   await expect(dialog).toBeVisible()
   await expect(dialog.getByText('Fixture 1080p', { exact: false })).toBeVisible()
   await expect(dialog.getByText('Fixture 720p', { exact: false })).toBeVisible()
+  const source = dialog.getByRole('button', { name: /Fixture 1080p/ })
+  await source.focus()
+  await source.press('Enter')
+  await expect(source).toHaveAttribute('aria-pressed', 'true')
   await capture(page, testInfo, 'sources', { fullPage: false })
 
   await page.keyboard.press('Escape')

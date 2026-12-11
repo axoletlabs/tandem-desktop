@@ -1,6 +1,6 @@
 import { ChevronDown, Play, Star } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import type { Episode, MediaType, MetaDetail, MetaPreview } from '../../core/models/stremio'
+import type { Episode, MediaType, MetaDetail, MetaPreview, StreamSource } from '../../core/models/stremio'
 import type { CatalogRepository } from '../../core/stremio/catalogRepository'
 import { Artwork } from '../components/Artwork'
 import { Feedback } from '../components/Feedback'
@@ -11,11 +11,13 @@ type DetailState =
   | { status: 'ready'; detail: MetaDetail | null }
   | { status: 'error' }
 
-export function Detail({ type, id, preview, repository }: {
+export function Detail({ type, id, preview, repository, onSelectSource, onRequestTitle }: {
   type: MediaType
   id: string
   preview?: MetaPreview
   repository: CatalogRepository
+  onSelectSource?: (source: StreamSource, title: string, poster?: string) => void
+  onRequestTitle?: (item: MetaPreview) => void
 }) {
   const [state, setState] = useState<DetailState>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
@@ -36,7 +38,10 @@ export function Detail({ type, id, preview, repository }: {
 
   return (
     <section className="screen detail">
-      {state.status === 'ready' && state.detail && <DetailContent detail={state.detail} repository={repository} />}
+      {state.status === 'ready' && state.detail && (
+        <DetailContent detail={state.detail} repository={repository} onSelectSource={onSelectSource}
+          onRequestTitle={onRequestTitle} />
+      )}
       {state.status === 'ready' && !state.detail && (
         <Feedback title="Title unavailable" message="The addon has no details for this title." />
       )}
@@ -51,7 +56,12 @@ export function Detail({ type, id, preview, repository }: {
   )
 }
 
-function DetailContent({ detail, repository }: { detail: MetaDetail; repository: CatalogRepository }) {
+function DetailContent({ detail, repository, onSelectSource, onRequestTitle }: {
+  detail: MetaDetail
+  repository: CatalogRepository
+  onSelectSource?: (source: StreamSource, title: string, poster?: string) => void
+  onRequestTitle?: (item: MetaPreview) => void
+}) {
   const seasons = [...new Set(detail.videos.map((episode) => episode.season))].sort((a, b) => a - b)
   const [season, setSeason] = useState(seasons[0])
   const [episodeId, setEpisodeId] = useState<string>()
@@ -63,9 +73,10 @@ function DetailContent({ detail, repository }: { detail: MetaDetail; repository:
   return (
     <>
       <DetailHero title={detail}>
-        <button className="control control--primary play" type="button" onClick={() => setShowSources(true)} disabled={!canPlay}>
+        <button className="control control--primary play" type="button"
+          onClick={() => { if (onRequestTitle) onRequestTitle(detail); else setShowSources(true) }} disabled={!canPlay}>
           <Play size={16} fill="currentColor" aria-hidden="true" />
-          Play
+          {onRequestTitle ? 'Ask host to play' : 'Play'}
         </button>
         {selected && <span className="episode-position">S{selected.season} E{selected.episode}</span>}
       </DetailHero>
@@ -103,7 +114,10 @@ function DetailContent({ detail, repository }: { detail: MetaDetail; repository:
         </section>
       )}
       {showSources && <Sources repository={repository} type={detail.type} id={selected?.id ?? detail.id}
-        title={selected?.title ?? detail.name} onClose={() => setShowSources(false)} />}
+        title={selected?.title ?? detail.name} onClose={() => setShowSources(false)}
+        onSelectSource={onSelectSource
+          ? (source) => onSelectSource(source, selected?.title ?? detail.name, detail.poster ?? undefined)
+          : undefined} />}
     </>
   )
 }
@@ -111,18 +125,24 @@ function DetailContent({ detail, repository }: { detail: MetaDetail; repository:
 function DetailHero({ title, children }: { title: MetaPreview; children: React.ReactNode }) {
   return (
     <header className="detail-hero">
-      <div className="detail-copy">
-        <h1>{title.name}</h1>
-        <div className="detail-facts">
-          {title.releaseInfo && <span>{title.releaseInfo}</span>}
-          {title.runtime && <span>{title.runtime}</span>}
-          {title.imdbRating && <span className="rating"><Star size={14} aria-hidden="true" />{title.imdbRating} IMDb</span>}
-        </div>
-        {title.genres.length > 0 && <p className="detail-genres">{title.genres.join(', ')}</p>}
-        {title.description && <p className="synopsis">{title.description}</p>}
-        <div className="detail-actions">{children}</div>
-      </div>
       <div className="detail-art"><Artwork url={title.background ?? title.poster} /></div>
+      <div className="detail-scrim" aria-hidden="true" />
+      <div className="detail-lead">
+        {title.poster && title.background && (
+          <div className="detail-poster" aria-hidden="true"><Artwork url={title.poster} /></div>
+        )}
+        <div className="detail-copy">
+          <h1>{title.name}</h1>
+          <div className="detail-facts">
+            {title.releaseInfo && <span>{title.releaseInfo}</span>}
+            {title.runtime && <span>{title.runtime}</span>}
+            {title.imdbRating && <span className="rating"><Star size={13} aria-hidden="true" />{title.imdbRating} IMDb</span>}
+          </div>
+          {title.genres.length > 0 && <p className="detail-genres">{title.genres.join(', ')}</p>}
+          {title.description && <p className="synopsis">{title.description}</p>}
+          <div className="detail-actions">{children}</div>
+        </div>
+      </div>
     </header>
   )
 }

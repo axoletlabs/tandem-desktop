@@ -1,8 +1,11 @@
 import { ArrowLeft, Bookmark, Compass, Link2, Puzzle, Search as SearchIcon, Settings, X } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { MouseEvent } from 'react'
 import appPackage from '../../package.json' with { type: 'json' }
-import type { MediaType, MetaPreview } from '../core/models/stremio'
+import type { MediaType, MetaPreview, StreamSource } from '../core/models/stremio'
+import type { MovieRequest } from '../core/room/roomModels'
+import { WatchRoom } from '../core/room/watchRoom'
+import { native } from '../native'
 import type { CatalogRail, CatalogRepository, TypeFilter as Filter } from '../core/stremio/catalogRepository'
 import { CatalogSearch, cleanSearchInput, distinctTitles } from '../core/stremio/catalogSearch'
 import { Feedback } from './components/Feedback'
@@ -10,7 +13,10 @@ import { TypeFilter } from './components/TypeFilter'
 import { Detail } from './screens/Detail'
 import { Discover } from './screens/Discover'
 import type { RailState } from './screens/Discover'
+import { mediaUrl } from './screens/RoomVideo'
+import type { Screening } from './screens/RoomVideo'
 import { Search } from './screens/Search'
+import { Together } from './screens/Together'
 
 const destinations = [
   { id: 'discover', label: 'Discover', Icon: Compass },
@@ -36,6 +42,14 @@ type SearchResult = { key: string; items: MetaPreview[]; error: boolean }
 
 export function App({ repository }: { repository: CatalogRepository }) {
   const [route, setRoute] = useState(readRoute)
+  const [room] = useState(() => new WatchRoom(native.room))
+  const [screening, setScreening] = useState<Screening>()
+  const subscribe = useCallback((listener: () => void) => room.subscribe(listener), [room])
+  const getSession = useCallback(() => room.getSession(), [room])
+  const session = useSyncExternalStore(subscribe, getSession)
+  const roomConnected = ['connecting', 'live', 'reconnecting'].includes(session.phase)
+  const guest = roomConnected && session.role === 'guest'
+  const host = session.role === 'host' && session.phase === 'live'
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [rails, setRails] = useState<Record<string, RailState>>({})
@@ -95,6 +109,15 @@ export function App({ repository }: { repository: CatalogRepository }) {
   }, [term, filter, repository, searchKey])
 
   useEffect(() => {
+    const leave = () => room.leave()
+    window.addEventListener('pagehide', leave)
+    return () => {
+      window.removeEventListener('pagehide', leave)
+      leave()
+    }
+  }, [room])
+
+  useEffect(() => {
     const routeChanged = () => setRoute(readRoute())
     window.addEventListener('hashchange', routeChanged)
     window.addEventListener('popstate', routeChanged)
@@ -143,6 +166,24 @@ export function App({ repository }: { repository: CatalogRepository }) {
   function openTitle(item: MetaPreview) {
     previews.current.set(`${item.type}|${item.id}`, item)
     navigate(`#detail/${item.type}/${encodeURIComponent(item.id)}`, true)
+  }
+
+  function screenSource(source: StreamSource, title: string, poster?: string) {
+    const url = mediaUrl(source.url ?? undefined)
+    if (!host || !url || (!session.local && !url.startsWith('https:'))) return
+    setScreening({ url, title, poster })
+    navigate('#together')
+  }
+
+  function requestMovie(item: MetaPreview) {
+    room.request('movie', { imdbId: item.id, title: item.name, poster: item.poster ?? undefined })
+    navigate('#together')
+  }
+
+  function lookUpRequest(movie: MovieRequest) {
+    setFilter('all')
+    setSearchQuery(movie.query || movie.title)
+    navigate('#discover')
   }
 
   function back() {
@@ -221,21 +262,24 @@ export function App({ repository }: { repository: CatalogRepository }) {
               retry={(rail) => loadRails(rail ? [rail] : repository.rails)} />)}
         {route.page === 'detail' && (
           <Detail key={`${route.type}|${route.id}`} type={route.type} id={route.id} repository={repository}
-            preview={previews.current.get(`${route.type}|${route.id}`)} />
+            preview={previews.current.get(`${route.type}|${route.id}`)}
+            onSelectSource={host ? screenSource : undefined} onRequestTitle={guest ? requestMovie : undefined} />
         )}
-        {route.page !== 'discover' && route.page !== 'detail' && <RailPage page={route.page} repository={repository} />}
+        {route.page === 'together' && <Together room={room} session={session} supportsLan={native.supportsLanRooms}
+          screening={screening} onScreening={setScreening} onRequestTitle={lookUpRequest} />}
+        {route.page !== 'discover' && route.page !== 'detail' && route.page !== 'together'
+          && <RailPage page={route.page} repository={repository} />}
       </main>
     </div>
   )
 }
 
-function RailPage({ page, repository }: { page: Exclude<Page, 'discover'>; repository: CatalogRepository }) {
+function RailPage({ page, repository }: { page: Exclude<Page, 'discover' | 'together'>; repository: CatalogRepository }) {
   const title = destinations.find(({ id }) => id === page)?.label
   return (
     <section className="screen rail-page" aria-labelledby="page-title">
       <h1 id="page-title">{title}</h1>
       {page === 'library' && <Feedback title="Your library is empty" />}
-      {page === 'together' && <Feedback title="No active room" />}
       {page === 'addons' && (
         <ul className="addon-list inset" aria-label="Installed addons">
           {repository.manifests.map((addon) => (

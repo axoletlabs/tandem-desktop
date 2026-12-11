@@ -1,10 +1,13 @@
 import { addonOrigins } from '../core/stremio/defaultAddons'
 import { artworkOrigins } from './artworkOrigins'
 import type { NativeAdapter } from './types'
+import { browserRoomTransport } from './roomTransport'
 import { fetchTransport } from './fetchTransport'
 
 export function browserAdapter(useProxy: boolean): NativeAdapter {
   return {
+    room: browserRoomTransport,
+    supportsLanRooms: false,
     artworkUrl: useProxy ? proxyArtworkUrl : (url) => url,
     http: fetchTransport((url, init) => globalThis.fetch(url, init), useProxy ? proxyAddonUrl : undefined),
   }

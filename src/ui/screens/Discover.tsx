@@ -38,10 +38,10 @@ export function Discover({ rails, states, filter, onOpen, retry }: {
         ? <Feedback title="Catalogs could not load" message="Check your connection and try again." kind="error" action={{ label: 'Retry catalogs', run: () => retry() }} />
         : <Feedback title="No titles to show" message="Your installed addons returned no titles." />)}
       {trending.length > 0 && (
-        <TitleRail id="trending" label="Trending now" items={trending} spotlight onOpen={onOpen} eager />
+        <TitleRail id="trending" label="Trending now" items={trending} onOpen={onOpen} eager />
       )}
       {!trending.length && waiting && filter === 'all' && (
-        <TitleRail id="trending" label="Trending now" onOpen={onOpen} spotlight />
+        <TitleRail id="trending" label="Trending now" onOpen={onOpen} />
       )}
       {(hasTitles || waiting) && visible.map((rail, index) => {
         const state = states[rail.id]
@@ -56,13 +56,12 @@ export function Discover({ rails, states, filter, onOpen, retry }: {
   )
 }
 
-function TitleRail({ id, label, items, onOpen, retry, spotlight = false, eager = false }: {
+function TitleRail({ id, label, items, onOpen, retry, eager = false }: {
   id: string
   label: string
   items?: MetaPreview[]
   onOpen: (title: MetaPreview) => void
   retry?: () => void
-  spotlight?: boolean
   eager?: boolean
 }) {
   const row = useRef<HTMLDivElement>(null)
@@ -99,10 +98,10 @@ function TitleRail({ id, label, items, onOpen, retry, spotlight = false, eager =
         <h2 id={`rail-${id}`}>{label}</h2>
         {items && (overflow.previous || overflow.next) && (
           <div className="rail-actions">
-            <button className="icon-button" aria-label={`Previous ${label.toLowerCase()} titles`}
-              disabled={!overflow.previous} onClick={() => scroll(-1)}><ArrowLeft size={17} aria-hidden="true" /></button>
-            <button className="icon-button" aria-label={`Next ${label.toLowerCase()} titles`}
-              disabled={!overflow.next} onClick={() => scroll(1)}><ArrowRight size={17} aria-hidden="true" /></button>
+            <button className="icon-button rail-arrow" aria-label={`Previous ${label.toLowerCase()} titles`}
+              disabled={!overflow.previous} onClick={() => scroll(-1)}><ArrowLeft size={18} aria-hidden="true" /></button>
+            <button className="icon-button rail-arrow" aria-label={`Next ${label.toLowerCase()} titles`}
+              disabled={!overflow.next} onClick={() => scroll(1)}><ArrowRight size={18} aria-hidden="true" /></button>
           </div>
         )}
       </div>
@@ -115,13 +114,13 @@ function TitleRail({ id, label, items, onOpen, retry, spotlight = false, eager =
         <div className="poster-row" ref={row}>
           {items.map((title, index) => (
             <Poster title={title} key={`${title.type}|${title.id}`} onOpen={onOpen}
-              spotlight={spotlight && index === 0} lazy={!eager || index > 6} />
+              lazy={!eager || index > 6} />
           ))}
         </div>
       ) : (
         <div className="poster-row" role="status" aria-label={`Loading ${label.toLowerCase()}`}>
-          {Array.from({ length: spotlight ? 6 : 7 }, (_, index) => (
-            <div className={`poster skeleton${spotlight && index === 0 ? ' poster--spotlight' : ''}`} key={index}>
+          {Array.from({ length: 7 }, (_, index) => (
+            <div className="poster skeleton" key={index}>
               <span className="poster-image" />
               <span className="skeleton-line" />
             </div>

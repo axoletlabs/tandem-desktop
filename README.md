@@ -11,3 +11,9 @@ MIT licensed, will be open sourced.
 With Node.js 22.12 or later and pnpm, run `pnpm install --frozen-lockfile` and `pnpm dev`. Vite serves Tandem at `http://127.0.0.1:1420`.
 
 Run `pnpm typecheck`, `pnpm lint`, `pnpm test`, and `pnpm build` for the frontend checks. With Vite running and Google Chrome installed, `pnpm shots` captures the app at 1280×800 and 1440×900 in `captures/`.
+
+## Check Android interoperability
+
+- Host in Tandem on Windows. Open its HTTPS invite on Android, confirm both members appear, then play, pause and seek a direct stream. The Android guest should follow the host.
+- Swap roles. Join the Android room in Tandem with its code or invite, and confirm the desktop guest follows playback and can request play or pause.
+- Repeat over the relay and over the local network with both devices on the same network. Confirm the guest view keeps the room code, share controls and source picker hidden.
