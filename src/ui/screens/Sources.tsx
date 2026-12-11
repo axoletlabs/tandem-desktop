@@ -16,12 +16,13 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
   id: string
   title: string
   onClose: () => void
-  onSelectSource?: (source: StreamSource) => void
+  onSelectSource?: (source: StreamSource) => string | void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [state, setState] = useState<SourceState>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
   const [selectedKey, setSelectedKey] = useState<string>()
+  const [selectionError, setSelectionError] = useState<string>()
 
   useEffect(() => {
     const element = dialog.current
@@ -40,7 +41,7 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
 
   function choose(entry: SourceEntry) {
     setSelectedKey(entry.key)
-    onSelectSource?.(entry.source)
+    setSelectionError(onSelectSource?.(entry.source) || undefined)
   }
 
   return (
@@ -55,6 +56,7 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
           </div>
           <button type="button" className="icon-button" aria-label="Close sources" onClick={onClose}><X size={20} aria-hidden="true" /></button>
         </div>
+        {selectionError && <p className="source-note" role="alert">{selectionError}</p>}
         {state.status === 'loading' && <p className="screen-status" role="status">Finding sources…</p>}
         {state.status === 'error' && <Feedback title="Sources could not load" message="Check your connection and try again."
           kind="error" action={{ label: 'Retry sources', run: () => {

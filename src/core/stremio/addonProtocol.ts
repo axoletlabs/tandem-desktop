@@ -181,6 +181,7 @@ export function parseStreams(body: string): StreamSource[] {
       url,
       sources: stringListAt(element, 'sources'),
       behaviorHints: isObject(element['behaviorHints']) ? element['behaviorHints'] : null,
+      ...(Array.isArray(element['subtitles']) ? { subtitles: subtitleList(element['subtitles']) } : {}),
     })
   }
   return out
@@ -189,7 +190,10 @@ export function parseStreams(body: string): StreamSource[] {
 /** `{ subtitles: [{ id, url, lang }] }`; inline-`data` subtitles are not supported. */
 export function parseSubtitles(body: string): SubtitleOption[] {
   const root = parseJsonObject(body, 'The addon sent an unreadable subtitle list.')
-  const list = Array.isArray(root['subtitles']) ? root['subtitles'] : []
+  return subtitleList(Array.isArray(root['subtitles']) ? root['subtitles'] : [])
+}
+
+function subtitleList(list: readonly unknown[]): SubtitleOption[] {
   const seen = new Set<string>()
   const out: SubtitleOption[] = []
   for (const element of list) {

@@ -7,21 +7,20 @@ import { lanRoomPort } from '../../core/room/roomModels'
 import type { GuestRequest, MovieRequest, RoomSession } from '../../core/room/roomModels'
 import type { WatchRoom } from '../../core/room/watchRoom'
 import { Feedback } from '../components/Feedback'
-import { mediaUrl, RoomVideo } from './RoomVideo'
-import type { Screening } from './RoomVideo'
+import { mediaUrl } from '../../core/playback/source'
 import './together.css'
 
 interface TogetherProps {
   room: WatchRoom
   session: RoomSession
   supportsLan: boolean
-  screening?: Screening
-  onScreening: (screening?: Screening) => void
+  screening?: string
+  onScreening: (screening?: { title: string; url: string }) => void
+  onWatchScreening: () => void
   onRequestTitle: (movie: MovieRequest) => void
 }
 
-export function Together({ room, session, supportsLan, screening, onScreening, onRequestTitle }: TogetherProps) {
-  const video = useRef<HTMLVideoElement>(null)
+export function Together({ room, session, supportsLan, screening, onScreening, onWatchScreening, onRequestTitle }: TogetherProps) {
   const active = session.phase === 'live' || session.phase === 'reconnecting'
   const inRoom = active || session.phase === 'connecting'
   const host = session.role === 'host'
@@ -39,8 +38,7 @@ export function Together({ room, session, supportsLan, screening, onScreening, o
       return
     }
     if (request.kind === 'movie' && request.payload) onRequestTitle(request.payload)
-    if (request.kind === 'pause') video.current?.pause()
-    if (request.kind === 'play') void video.current?.play().catch(() => undefined)
+    if (request.kind === 'play' && screening) onWatchScreening()
     room.resolve(request.id, true, 'The host accepted your request.')
   }
 
@@ -120,7 +118,14 @@ export function Together({ room, session, supportsLan, screening, onScreening, o
             </section>
           )}
           {!host && session.lastResult?.message && <p role="status" className="room-message">{session.lastResult.message}</p>}
-          {active && <RoomVideo room={room} session={session} screening={host ? screening : undefined} playerRef={video} />}
+          {active && screening && (
+            <section className="room-screening" aria-label="Current screening">
+              <div className="section-heading">
+                <h2>{screening}</h2>
+                <button className="control" type="button" onClick={onWatchScreening}>Open player</button>
+              </div>
+            </section>
+          )}
         </>
       )}
       {showQr && share && target && (
@@ -191,7 +196,7 @@ function Lobby({ room, supportsLan, session }: { room: WatchRoom; supportsLan: b
   )
 }
 
-function StreamForm({ onScreening, screening, local }: { onScreening: TogetherProps['onScreening']; screening?: Screening; local: boolean }) {
+function StreamForm({ onScreening, screening, local }: { onScreening: TogetherProps['onScreening']; screening?: string; local: boolean }) {
   const [value, setValue] = useState('')
   const [invalid, setInvalid] = useState(false)
 

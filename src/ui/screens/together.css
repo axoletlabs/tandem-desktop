@@ -72,10 +72,6 @@
 .room-requests, .room-screening { margin-top: 24px; }
 .room-requests li { align-items: center; }
 .room-overview + .room-message { margin-top: 16px; }
-.room-video { position: relative; background: black; border-radius: var(--radius-group); overflow: hidden; }
-.room-video video { display: block; width: 100%; max-height: clamp(240px, calc(100dvh - 420px), 540px); aspect-ratio: 16 / 9; }
-.room-video-message { position: absolute; inset: 0; display: grid; place-items: center; background: var(--scrim); }
-.room-video-message .feedback { min-height: 0; }
 .sheet.room-qr { width: min(284px, calc(100% - 48px)); }
 .room-qr canvas { display: block; max-width: 100%; height: auto; margin: 0 auto; border-radius: var(--radius-control); }
 .room-qr-caption { margin-top: 12px; color: var(--secondary); text-align: center; overflow-wrap: anywhere; }

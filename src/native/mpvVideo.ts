@@ -1,0 +1,340 @@
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import type { SubtitleStyle } from '../core/playback/subtitles'
+import { initialVideoState } from '../core/playback/video'
+import type {
+  TrackKind,
+  VideoController,
+  VideoLoad,
+  VideoState,
+  VideoTrack,
+} from '../core/playback/video'
+
+interface NativeMpvState {
+  ready: boolean
+  playing: boolean
+  buffering: boolean
+  ended: boolean
+  position: number
+  duration: number
+  buffered: Array<{ start: number; end: number }>
+  volume: number
+  muted: boolean
+  tracks: VideoTrack[]
+  error?: string
+}
+
+const POLL_INTERVAL = 250
+const MAX_POLL_FAILURES = 5
+let commandQueue: Promise<unknown> = Promise.resolve()
+
+function command<T = void>(name: string, args?: Record<string, unknown>): Promise<T> {
+  const result = commandQueue.then(() => invoke<T>(name, args))
+  commandQueue = result.catch(() => undefined)
+  return result
+}
+
+function errorText(error: unknown): string {
+  if (typeof error === 'string') return error
+  if (error instanceof Error) return error.message
+  return 'Native playback failed.'
+}
+
+function finite(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
+}
+
+/** Probe the native bridge without creating a player. */
+export async function mpvAvailable(): Promise<boolean> {
+  if (!isTauri()) return false
+  try {
+    return await invoke<boolean>('mpv_available')
+  } catch {
+    return false
+  }
+}
+
+
+/**
+ * Native libmpv controller for the Windows desktop build. The video is drawn
+ * by mpv in a child HWND below the transparent WebView, so React keeps the
+ * controls, sheets and title bar while mpv owns decoding and presentation.
+ */
+export function createMpvVideo(): VideoController {
+  const listeners = new Set<() => void>()
+  let state: VideoState = { ...initialVideoState }
+  let lastSerialized = ''
+  let timer: number | undefined
+  let generation = 0
+  let pollFailures = 0
+  let initializing: Promise<void> | undefined
+  let initialized = false
+  let closed = false
+  let hasSource = false
+  let subtitleStyle: SubtitleStyle | undefined
+  // Settings applied before the native context exists are replayed once
+  // mpv_init finishes instead of failing as "not initialized" commands.
+  let pendingVolume = 1
+  let pendingMuted = false
+
+  function commit(next: VideoState) {
+    if (closed) return
+    const serialized = JSON.stringify(next)
+    if (serialized === lastSerialized) return
+    state = next
+    lastSerialized = serialized
+    for (const listener of listeners) listener()
+  }
+
+  function fail(error: unknown) {
+    commit({ ...state, buffering: false, playing: false, error: errorText(error) })
+  }
+
+  function readTrack(track: VideoTrack): VideoTrack | undefined {
+    if (track.kind !== 'audio' && track.kind !== 'subtitle') return undefined
+    if (typeof track.id !== 'string' || !track.id) return undefined
+    return {
+      id: track.id,
+      kind: track.kind,
+      label: typeof track.label === 'string' && track.label ? track.label : track.id,
+      language: typeof track.language === 'string' && track.language ? track.language : undefined,
+      selected: Boolean(track.selected),
+    }
+  }
+
+  function fromNative(native: NativeMpvState): VideoState {
+    const duration = Math.max(0, finite(native.duration))
+    const buffered = Array.isArray(native.buffered)
+      ? native.buffered
+          .map((range) => ({
+            start: Math.max(0, finite(range?.start)),
+            end: Math.max(0, finite(range?.end)),
+          }))
+          .filter((range) => range.end > range.start)
+      : []
+    const tracks = Array.isArray(native.tracks)
+      ? native.tracks.map(readTrack).filter((track): track is VideoTrack => track !== undefined)
+      : []
+
+    return {
+      ready: Boolean(native.ready),
+      playing: Boolean(native.playing),
+      buffering: Boolean(native.buffering) || (hasSource && !native.ready),
+      ended: Boolean(native.ended),
+      position: clamp(finite(native.position), 0, duration > 0 ? duration : Number.MAX_SAFE_INTEGER),
+      duration,
+      buffered,
+      volume: clamp(finite(native.volume, 1), 0, 1),
+      muted: Boolean(native.muted),
+      tracks,
+      error: native.error || undefined,
+    }
+  }
+
+  async function poll() {
+    const current = generation
+    try {
+      const native = await command<NativeMpvState>('mpv_state')
+      if (closed || current !== generation) return
+      pollFailures = 0
+      commit(fromNative(native))
+    } catch (error) {
+      if (closed || current !== generation) return
+      pollFailures += 1
+      fail(error)
+      if (pollFailures >= MAX_POLL_FAILURES) {
+        stopPolling()
+        return
+      }
+    }
+    if (!closed && current === generation) {
+      timer = window.setTimeout(() => { void poll() }, POLL_INTERVAL)
+    }
+  }
+
+  function startPolling() {
+    if (closed) return
+    stopPolling()
+    generation += 1
+    void poll()
+  }
+
+  function stopPolling() {
+    generation += 1
+    pollFailures = 0
+    if (timer !== undefined) {
+      window.clearTimeout(timer)
+      timer = undefined
+    }
+  }
+
+  function ensureInit(): Promise<void> {
+    if (closed) return Promise.reject(new Error('The native player is closed.'))
+    if (!isTauri()) {
+      return Promise.reject(new Error('Native mpv playback needs Tandem for Windows.'))
+    }
+    if (!initializing) {
+      const label = getCurrentWindow().label
+      initializing = command('mpv_init', { windowLabel: label }).then(
+        () => {
+          if (closed) return
+          initialized = true
+          void command('mpv_set_volume', { volume: pendingVolume }).catch(() => undefined)
+          void command('mpv_set_muted', { muted: pendingMuted }).catch(() => undefined)
+          if (subtitleStyle) {
+            void command('mpv_set_subtitle_style', { style: subtitleStyle }).catch(() => undefined)
+          }
+        },
+        (error) => {
+          initializing = undefined
+          throw new Error(errorText(error))
+        },
+      )
+    }
+    return initializing
+  }
+
+  async function load(source: VideoLoad) {
+    if (closed) return
+    hasSource = true
+    stopPolling()
+    commit({
+      ...state,
+      ready: false,
+      playing: false,
+      buffering: true,
+      ended: false,
+      position: Math.max(0, finite(source.position)),
+      duration: 0,
+      buffered: [],
+      tracks: [],
+      error: undefined,
+    })
+
+    try {
+      await ensureInit()
+      if (closed) return
+      await command('mpv_load', {
+        request: {
+          url: source.url,
+          headers: source.headers ?? {},
+          autoplay: source.autoplay ?? true,
+          position: source.position ?? null,
+          subtitles: source.subtitles ?? [],
+        },
+      })
+      startPolling()
+    } catch (error) {
+      hasSource = false
+      fail(error)
+      throw new Error(errorText(error))
+    }
+  }
+
+  async function play() {
+    if (closed) return
+    try {
+      await ensureInit()
+      if (closed) return
+      await command('mpv_play')
+      commit({ ...state, playing: true, ended: false })
+      startPolling()
+    } catch (error) {
+      fail(error)
+      throw new Error(errorText(error))
+    }
+  }
+
+  function pause() {
+    if (!initialized || closed) return
+    commit({ ...state, playing: false })
+    if (!initialized) return
+    void command('mpv_pause').catch(fail)
+  }
+
+  function seek(seconds: number) {
+    if (!initialized || closed || !Number.isFinite(seconds)) return
+    const position = Math.max(0, seconds)
+    commit({
+      ...state,
+      position: state.duration > 0 ? clamp(position, 0, state.duration) : position,
+    })
+    if (!initialized) return
+    void command('mpv_seek', { seconds: position }).catch(fail)
+  }
+
+  function setRate(rate: number) {
+    if (!initialized || closed || !Number.isFinite(rate) || rate <= 0 || !initialized) return
+    void command('mpv_set_rate', { rate }).catch(fail)
+  }
+
+  function setVolume(volume: number) {
+    if (closed || !Number.isFinite(volume)) return
+    const next = clamp(volume, 0, 1)
+    pendingVolume = next
+    commit({ ...state, volume: next })
+    if (!initialized) return
+    void command('mpv_set_volume', { volume: next }).catch(fail)
+  }
+
+  function setMuted(muted: boolean) {
+    if (closed) return
+    pendingMuted = muted
+    commit({ ...state, muted })
+    if (!initialized) return
+    void command('mpv_set_muted', { muted }).catch(fail)
+  }
+
+  function selectTrack(kind: TrackKind, id: string | null) {
+    if (!initialized || closed) return
+    commit({
+      ...state,
+      tracks: state.tracks.map((track) => track.kind === kind
+        ? { ...track, selected: track.id === id }
+        : track),
+    })
+    if (!initialized) return
+    void command('mpv_select_track', { kind, id }).catch(fail)
+  }
+
+  function setSubtitleStyle(style: SubtitleStyle) {
+    if (closed) return
+    subtitleStyle = style
+    if (!initialized) return
+    void command('mpv_set_subtitle_style', { style }).catch(fail)
+  }
+
+  function close() {
+    if (closed) return
+    closed = true
+    stopPolling()
+    listeners.clear()
+    state = { ...initialVideoState }
+    lastSerialized = ''
+    hasSource = false
+    if (initializing) void command('mpv_close').catch(() => undefined)
+  }
+
+  return {
+    load,
+    subscribe(listener) {
+      if (closed) return () => undefined
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    getState: () => state,
+    play,
+    pause,
+    seek,
+    setRate,
+    setVolume,
+    setMuted,
+    selectTrack,
+    setSubtitleStyle,
+    close,
+  }
+}

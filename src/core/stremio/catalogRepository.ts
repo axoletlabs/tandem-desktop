@@ -1,8 +1,8 @@
-import type { AddonCatalog, AddonManifest, MediaType, MetaDetail, MetaPreview } from '../models/stremio'
+import type { AddonCatalog, AddonManifest, MediaType, MetaDetail, MetaPreview, SubtitleOption } from '../models/stremio'
 import { indexSources } from '../sources/sourceRanking'
 import {
   buildAddonUrl, catalogSupportsSearch, findCatalog, isPlainCatalog, parseCatalog,
-  parseManifest, parseMeta, parseStreams, supportsResource,
+  parseManifest, parseMeta, parseStreams, parseSubtitles, supportsResource,
 } from './addonProtocol'
 import { CatalogSearch, cleanSearchInput, distinctTitles } from './catalogSearch'
 import { defaultAddons } from './defaultAddons'
@@ -171,7 +171,21 @@ export class CatalogRepository {
     return indexSources(loaded.flat())
   }
 
-  private providers(resource: 'meta' | 'stream', type: MediaType, id: string): AddonManifest[] {
+  async subtitles(type: MediaType, id: string, signal: AbortSignal): Promise<SubtitleOption[]> {
+    const results = await Promise.allSettled(this.providers('subtitles', type, id).map(async (manifest) => {
+      const url = buildAddonUrl(manifest.baseUrl, 'subtitles', type, id)
+      return parseSubtitles(await this.read(url, metaTimeoutMs, signal)).map((track) => ({ ...track, addon: manifest.name }))
+    }))
+    signal.throwIfAborted()
+    const seen = new Set<string>()
+    return results.flatMap((result) => result.status === 'fulfilled' ? result.value : []).filter((track) => {
+      if (seen.has(track.url)) return false
+      seen.add(track.url)
+      return true
+    })
+  }
+
+  private providers(resource: 'meta' | 'stream' | 'subtitles', type: MediaType, id: string): AddonManifest[] {
     return this.manifests.filter((manifest) => supportsResource(manifest, resource, type, id.split(':')[0]))
   }
 

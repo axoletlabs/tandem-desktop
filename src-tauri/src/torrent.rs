@@ -1,0 +1,375 @@
+//! Torrent playback for Tandem desktop.
+//!
+//! One librqbit [`Session`] owns the downloads, and one read-only librqbit HTTP API on
+//! `127.0.0.1:<ephemeral>` serves `/torrents/{id}/stream/{file_idx}`. That route answers GET,
+//! HEAD and one `Range: bytes=` exactly as a media element needs.
+//!
+//! The frontend calls `torrent_start` twice per source. The first call resolves metadata and
+//! leaves the torrent paused, so the TypeScript `FileSelection` port can pick the file; the
+//! second call selects that file (`update_only_files`) and unpauses it. `torrent_status` and
+//! `torrent_stop` complete the contract. `torrent_start` therefore takes `fileIdx: number | null`
+//! and `id: string | null`.
+//!
+//! Stream URLs are loopback-only and carry no credentials. Never relay them to a room guest:
+//! the relay shares the magnet parameters (info hash and trackers) instead.
+
+use std::{
+    collections::{HashMap, HashSet},
+    net::{Ipv4Addr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
+
+use librqbit::{
+    AddTorrent, AddTorrentOptions, AddTorrentResponse, Api, DhtSessionConfig, ListenerOptions,
+    Magnet, ManagedTorrent, Session, SessionOptions, TorrentStatsState,
+    api::TorrentIdOrHash,
+    http_api::{HttpApi, HttpApiOptions},
+};
+use librqbit_dualstack_sockets::{BindOpts, TcpListener};
+use serde::Serialize;
+use tauri::{AppHandle, Manager, State};
+
+/// Mirrors `DHT_ROUTERS` in `src/core/sources/defaultTrackers.ts`.
+const DHT_ROUTERS: [&str; 4] = [
+    "router.bittorrent.com:6881",
+    "dht.transmissionbt.com:6881",
+    "router.utorrent.com:6881",
+    "dht.libtorrent.org:25401",
+];
+
+const METADATA_TIMEOUT: Duration = Duration::from_secs(120);
+const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+pub struct TorrentEngineState {
+    runtime: tokio::sync::Mutex<Option<Arc<TorrentRuntime>>>,
+}
+
+struct TorrentRuntime {
+    session: Arc<Session>,
+    leases: tokio::sync::Mutex<TorrentLeases>,
+    /// `http://127.0.0.1:<port>/torrents`, the librqbit stream API prefix.
+    endpoint: String,
+}
+
+#[derive(Default)]
+struct TorrentLeases {
+    next: u64,
+    torrents: HashMap<u64, usize>,
+}
+
+impl TorrentLeases {
+    fn register(&mut self, id: usize) -> u64 {
+        self.next += 1;
+        self.torrents.insert(self.next, id);
+        self.next
+    }
+
+    fn torrent(&self, id: u64) -> Result<usize, String> {
+        self.torrents.get(&id).copied()
+            .ok_or_else(|| "The torrent session ended. Play the source again.".to_string())
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentSessionResponse {
+    id: String,
+    base_url: String,
+    info_hash: String,
+    name: Option<String>,
+    files: Vec<TorrentFileResponse>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentFileResponse {
+    index: usize,
+    name: String,
+    path: String,
+    length: u64,
+    is_pad: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentStatusResponse {
+    phase: &'static str,
+    progress: f32,
+    download_bytes_per_second: u64,
+    peers: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+}
+
+#[tauri::command]
+pub async fn torrent_start(
+    app: AppHandle,
+    state: State<'_, TorrentEngineState>,
+    magnet: String,
+    file_idx: Option<usize>,
+    id: Option<String>,
+) -> Result<TorrentSessionResponse, String> {
+    let runtime = engine(&app, &state).await?;
+
+    if let Some(file_idx) = file_idx {
+        return activate(&runtime, file_idx, id.as_deref()).await;
+    }
+
+    let hash = Magnet::parse(&magnet)
+        .map_err(|_| "That source has an invalid info hash.".to_string())?
+        .as_id20()
+        .ok_or_else(|| "That source has an invalid info hash.".to_string())?;
+
+    if let Some(handle) = runtime.session.get(TorrentIdOrHash::Hash(hash)) {
+        let mut leases = runtime.leases.lock().await;
+        if runtime.session.get(TorrentIdOrHash::Id(handle.id())).is_some() {
+            return describe(&runtime, leases.register(handle.id()), &handle);
+        }
+    }
+
+    let options = AddTorrentOptions {
+        paused: true,
+        overwrite: true,
+        ..Default::default()
+    };
+    let added = tokio::time::timeout(
+        METADATA_TIMEOUT,
+        runtime
+            .session
+            .add_torrent(AddTorrent::from_url(magnet.as_str()), Some(options)),
+    )
+    .await
+    .map_err(|_| "The torrent took too long to find peers. Try another source.".to_string())?
+    .map_err(|_| "The torrent could not start. Try another source.".to_string())?;
+
+    match added {
+        AddTorrentResponse::Added(id, handle) | AddTorrentResponse::AlreadyManaged(id, handle) => {
+            let mut leases = runtime.leases.lock().await;
+            if runtime.session.get(TorrentIdOrHash::Id(id)).is_none() {
+                return Err("The torrent session ended. Play the source again.".to_string());
+            }
+            describe(&runtime, leases.register(id), &handle)
+        }
+        AddTorrentResponse::ListOnly(_) => Err("The torrent did not start.".to_string()),
+    }
+}
+
+#[tauri::command]
+pub async fn torrent_status(
+    state: State<'_, TorrentEngineState>,
+    id: String,
+) -> Result<TorrentStatusResponse, String> {
+    let runtime = current(&state).await?;
+    let lease: u64 = id
+        .parse()
+        .map_err(|_| "The torrent session is invalid.".to_string())?;
+    let id = runtime.leases.lock().await.torrent(lease)?;
+    let handle = runtime
+        .session
+        .get(TorrentIdOrHash::Id(id))
+        .ok_or_else(|| "The torrent session ended. Play the source again.".to_string())?;
+    let stats = handle.stats();
+
+    let (download_bytes_per_second, peers): (u64, u32) = stats
+        .live
+        .as_ref()
+        .map(|live| (live.download_speed.as_bytes(), live.snapshot.peer_stats.live))
+        .unwrap_or((0, 0));
+    let progress = if stats.total_bytes == 0 {
+        0.0
+    } else {
+        (stats.progress_bytes as f32 / stats.total_bytes as f32).clamp(0.0, 1.0)
+    };
+    let phase = match stats.state {
+        TorrentStatsState::Initializing { .. } => "metadata",
+        TorrentStatsState::Live => "ready",
+        TorrentStatsState::Paused => "paused",
+        TorrentStatsState::Error => "error",
+    };
+
+    Ok(TorrentStatusResponse {
+        phase,
+        progress,
+        download_bytes_per_second,
+        peers,
+        message: stats.error,
+    })
+}
+
+#[tauri::command]
+pub async fn torrent_stop(
+    state: State<'_, TorrentEngineState>,
+    id: String,
+) -> Result<(), String> {
+    let Some(runtime) = current(&state).await.ok() else {
+        return Ok(());
+    };
+    let Ok(lease) = id.parse::<u64>() else {
+        return Ok(());
+    };
+    let mut leases = runtime.leases.lock().await;
+    let Some(id) = leases.torrents.remove(&lease) else {
+        return Ok(());
+    };
+    if leases.torrents.values().any(|other| *other == id) {
+        return Ok(());
+    }
+    // Forget the torrent and keep the cached bytes, so replaying it is fast. Stopping is
+    // idempotent: a room switch can race the start it cancels.
+    let _ = runtime
+        .session
+        .delete(TorrentIdOrHash::Id(id), false)
+        .await;
+    Ok(())
+}
+
+async fn activate(
+    runtime: &Arc<TorrentRuntime>,
+    file_idx: usize,
+    id: Option<&str>,
+) -> Result<TorrentSessionResponse, String> {
+    let lease: u64 = id
+        .ok_or_else(|| "The torrent session is invalid.".to_string())?
+        .parse()
+        .map_err(|_| "The torrent session is invalid.".to_string())?;
+    let leases = runtime.leases.lock().await;
+    let id = leases.torrent(lease)?;
+    let handle = runtime
+        .session
+        .get(TorrentIdOrHash::Id(id))
+        .ok_or_else(|| "The torrent session ended. Play the source again.".to_string())?;
+
+    tokio::time::timeout(INITIALIZE_TIMEOUT, handle.wait_until_initialized())
+        .await
+        .map_err(|_| "The torrent took too long to start. Try another source.".to_string())?
+        .map_err(|_| "The torrent could not start. Try another source.".to_string())?;
+
+    let file_count = handle
+        .with_metadata(|metadata| metadata.file_infos.len())
+        .map_err(|_| "The torrent did not report its files. Try another source.".to_string())?;
+    if file_idx >= file_count {
+        return Err("The torrent does not have that file.".to_string());
+    }
+
+    runtime
+        .session
+        .update_only_files(&handle, &HashSet::from([file_idx]))
+        .await
+        .map_err(|_| "The torrent could not open that file.".to_string())?;
+    if matches!(handle.stats().state, TorrentStatsState::Paused) {
+        runtime
+            .session
+            .unpause(&handle)
+            .await
+            .map_err(|_| "The torrent could not start.".to_string())?;
+    }
+
+    describe(runtime, lease, &handle)
+}
+
+fn describe(
+    runtime: &TorrentRuntime,
+    lease: u64,
+    handle: &ManagedTorrent,
+) -> Result<TorrentSessionResponse, String> {
+    let files = handle
+        .with_metadata(|metadata| {
+            metadata
+                .file_infos
+                .iter()
+                .enumerate()
+                .map(|(index, file)| TorrentFileResponse {
+                    index,
+                    name: file
+                        .relative_filename
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    path: file.relative_filename.to_string_lossy().replace('\\', "/"),
+                    length: file.len,
+                    is_pad: file.attrs.padding,
+                })
+                .collect::<Vec<_>>()
+        })
+        .map_err(|_| "The torrent did not report its files. Try another source.".to_string())?;
+
+    Ok(TorrentSessionResponse {
+        id: lease.to_string(),
+        base_url: format!("{}/{}", runtime.endpoint, handle.id()),
+        info_hash: handle.info_hash().as_string(),
+        name: handle.name(),
+        files,
+    })
+}
+
+async fn engine(
+    app: &AppHandle,
+    state: &TorrentEngineState,
+) -> Result<Arc<TorrentRuntime>, String> {
+    let mut slot = state.runtime.lock().await;
+    if let Some(runtime) = slot.as_ref() {
+        return Ok(runtime.clone());
+    }
+
+    let cache = app
+        .path()
+        .app_cache_dir()
+        .map_err(|_| "Tandem could not find its cache folder.".to_string())?
+        .join("torrents");
+    std::fs::create_dir_all(&cache)
+        .map_err(|_| "Tandem could not create its torrent cache.".to_string())?;
+
+    let options = SessionOptions {
+        dht: Some(DhtSessionConfig {
+            bootstrap_addrs: Some(DHT_ROUTERS.iter().map(|router| router.to_string()).collect()),
+            persistence: None,
+            port: None,
+        }),
+        listen: Some(ListenerOptions::default()),
+        client_name_and_version: Some("Tandem/0.1 (Desktop)".to_string()),
+        ..Default::default()
+    };
+    let session = Session::new_with_opts(cache, options)
+        .await
+        .map_err(|_| "The torrent engine could not start.".to_string())?;
+
+    let listener = TcpListener::bind_tcp(
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        BindOpts::default(),
+    )
+    .map_err(|_| "The torrent engine could not open its local stream port.".to_string())?;
+    let port = listener.bind_addr().port();
+
+    // Read-only keeps add/delete off the loopback API; the app drives the session directly.
+    let api = HttpApi::new(
+        Api::new(session.clone(), None),
+        Some(HttpApiOptions {
+            read_only: true,
+            allow_create: false,
+            ..Default::default()
+        }),
+    );
+    tauri::async_runtime::spawn(async move {
+        let _ = api.make_http_api_and_run(listener, None).await;
+    });
+
+    let runtime = Arc::new(TorrentRuntime {
+        session,
+        leases: tokio::sync::Mutex::default(),
+        endpoint: format!("http://127.0.0.1:{port}/torrents"),
+    });
+    *slot = Some(runtime.clone());
+    Ok(runtime)
+}
+
+async fn current(state: &TorrentEngineState) -> Result<Arc<TorrentRuntime>, String> {
+    state
+        .runtime
+        .lock()
+        .await
+        .as_ref()
+        .cloned()
+        .ok_or_else(|| "The torrent engine is not running.".to_string())
+}

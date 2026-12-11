@@ -19,7 +19,7 @@
       "minHeight": 600
     }],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost wss://tandem.axolet.com; media-src 'self' http: https: blob:; img-src 'self' https:; style-src 'self'; font-src 'self'"
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost wss://tandem.axolet.com http: https: blob:; media-src 'self' http: https: blob:; worker-src 'self' blob:; img-src 'self' https:; style-src 'self' 'unsafe-inline'; font-src 'self'"
     }
   },
   "bundle": {

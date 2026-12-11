@@ -1,0 +1,85 @@
+import type { StreamSource, SubtitleOption } from '../models/stremio'
+import type { PlaybackSnapshot, RoomSession } from '../room/roomModels'
+import type { TorrentRequest } from '../sources/torrentEngine'
+import { isObject } from '../stremio/json'
+import type { VideoSubtitle } from './video'
+
+export type PlaybackSource =
+  | { kind: 'direct'; url: string; headers?: Record<string, string> }
+  | { kind: 'torrent'; request: TorrentRequest }
+
+export interface PlayableTitle {
+  source: PlaybackSource
+  title: string
+  poster?: string
+  media?: { type: 'movie' | 'series'; id: string }
+  episode?: { season: number; episode: number }
+  subtitles?: VideoSubtitle[]
+}
+
+export function mediaUrl(raw?: string | null): string | undefined {
+  if (!raw) return
+  const url = URL.parse(raw.trim())
+  if (url && (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password) return url.href
+}
+
+function requestHeaders(hints: StreamSource['behaviorHints']): Record<string, string> | undefined {
+  const proxy = hints?.proxyHeaders
+  if (!isObject(proxy) || !isObject(proxy.request)) return
+  const headers = Object.entries(proxy.request).filter((entry): entry is [string, string] => {
+    const [name, value] = entry
+    return /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name) && typeof value === 'string' && !/[\r\n\0]/.test(value)
+  })
+  return headers.length > 0 ? Object.fromEntries(headers) : undefined
+}
+
+export function sourceForStream(stream: StreamSource, episode?: PlayableTitle['episode']): PlaybackSource | undefined {
+  const url = mediaUrl(stream.url)
+  if (url) return { kind: 'direct', url, headers: requestHeaders(stream.behaviorHints) }
+  const infoHash = stream.infoHash?.trim()
+  if (!infoHash || !/^[0-9a-f]{40}$/i.test(infoHash)) return
+  return {
+    kind: 'torrent',
+    request: {
+      infoHash,
+      fileIdx: stream.fileIdx ?? undefined,
+      filename: typeof stream.behaviorHints?.filename === 'string' ? stream.behaviorHints.filename : undefined,
+      trackers: stream.sources,
+      episode,
+    },
+  }
+}
+
+export function sourceForRoom(snapshot: PlaybackSnapshot, session: RoomSession): PlaybackSource | undefined {
+  if (snapshot.end) return
+  const direct = mediaUrl(snapshot.streamUrl)
+  if (direct && (direct.startsWith('https:') || session.local)) {
+    const url = new URL(direct)
+    if (url.protocol === 'http:' && session.local && session.hostAddress) url.hostname = session.hostAddress
+    return { kind: 'direct', url: url.href }
+  }
+  if (!/^[0-9a-f]{40}$/i.test(snapshot.infoHash)) return
+  return {
+    kind: 'torrent',
+    request: { infoHash: snapshot.infoHash, fileIdx: snapshot.fileIdx, filename: snapshot.filename, trackers: snapshot.trackers },
+  }
+}
+
+export function videoSubtitles(options: readonly SubtitleOption[]): VideoSubtitle[] {
+  const languages = new Intl.DisplayNames(['en'], { type: 'language' })
+  return options.map((track) => {
+    let label = track.lang || 'Subtitles'
+    try { label = languages.of(track.lang) ?? label } catch { /* The addon can supply a display name. */ }
+    if (track.addon) label = `${label} · ${track.addon}`
+    return { id: track.id, label, url: track.url, language: track.lang }
+  })
+}
+
+export function playbackSourceKey(source: PlaybackSource): string {
+  return source.kind === 'direct' ? source.url : `${source.request.infoHash}/${source.request.fileIdx ?? -1}`
+}
+
+export function isHls(url: string): boolean {
+  const parsed = URL.parse(url)
+  return parsed?.pathname.toLowerCase().endsWith('.m3u8') === true || parsed?.searchParams.get('type') === 'hls'
+}

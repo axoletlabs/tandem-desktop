@@ -3,6 +3,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import type { MouseEvent } from 'react'
 import appPackage from '../../package.json' with { type: 'json' }
 import type { MediaType, MetaPreview, StreamSource } from '../core/models/stremio'
+import { mediaUrl, playbackSourceKey, sourceForRoom, sourceForStream, videoSubtitles } from '../core/playback/source'
+import type { PlayableTitle } from '../core/playback/source'
 import type { MovieRequest } from '../core/room/roomModels'
 import { WatchRoom } from '../core/room/watchRoom'
 import { native } from '../native'
@@ -13,8 +15,8 @@ import { TypeFilter } from './components/TypeFilter'
 import { Detail } from './screens/Detail'
 import { Discover } from './screens/Discover'
 import type { RailState } from './screens/Discover'
-import { mediaUrl } from './screens/RoomVideo'
-import type { Screening } from './screens/RoomVideo'
+import { Player, playerKey } from './player/Player'
+import type { PlaybackPurpose } from './player/Player'
 import { Search } from './screens/Search'
 import { Together } from './screens/Together'
 
@@ -43,13 +45,25 @@ type SearchResult = { key: string; items: MetaPreview[]; error: boolean }
 export function App({ repository }: { repository: CatalogRepository }) {
   const [route, setRoute] = useState(readRoute)
   const [room] = useState(() => new WatchRoom(native.room))
-  const [screening, setScreening] = useState<Screening>()
+  const [roomScreening, setRoomScreening] = useState<PlayableTitle>()
+  const [opened, setOpened] = useState<{ selection: PlayableTitle; purpose: PlaybackPurpose; nonce: number }>()
+  const [dismissed, setDismissed] = useState<string>()
+  const playbackNonce = useRef(0)
   const subscribe = useCallback((listener: () => void) => room.subscribe(listener), [room])
   const getSession = useCallback(() => room.getSession(), [room])
   const session = useSyncExternalStore(subscribe, getSession)
   const roomConnected = ['connecting', 'live', 'reconnecting'].includes(session.phase)
   const guest = roomConnected && session.role === 'guest'
   const host = session.role === 'host' && session.phase === 'live'
+  const snapshot = guest ? session.lastState : undefined
+  const guestSource = snapshot ? sourceForRoom(snapshot, session) : undefined
+  const guestScreening = guestSource && snapshot ? {
+    source: guestSource, title: snapshot.title, poster: snapshot.poster,
+  } satisfies PlayableTitle : undefined
+  const guestKey = guestSource ? `${session.code}|${playbackSourceKey(guestSource)}` : undefined
+  const visiblePlayer = guestScreening && guestKey !== dismissed
+    ? { selection: guestScreening, purpose: 'guest' as const, nonce: 0 }
+    : opened
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [rails, setRails] = useState<Record<string, RailState>>({})
@@ -168,11 +182,42 @@ export function App({ repository }: { repository: CatalogRepository }) {
     navigate(`#detail/${item.type}/${encodeURIComponent(item.id)}`, true)
   }
 
-  function screenSource(source: StreamSource, title: string, poster?: string) {
-    const url = mediaUrl(source.url ?? undefined)
-    if (!host || !url || (!session.local && !url.startsWith('https:'))) return
-    setScreening({ url, title, poster })
-    navigate('#together')
+  function openPlayer(selection: PlayableTitle, purpose: PlaybackPurpose) {
+    playbackNonce.current += 1
+    setOpened({ selection, purpose, nonce: playbackNonce.current })
+    if (purpose === 'host') setRoomScreening(selection)
+  }
+
+  function screenSource(source: StreamSource, title: Omit<PlayableTitle, 'source'>) {
+    const playback = sourceForStream(source, title.episode)
+    if (!playback) return 'This source has no playable stream.'
+    const purpose = visiblePlayer?.purpose === 'solo' ? 'solo' : host ? 'host' : 'solo'
+    if (purpose === 'host' && playback.kind === 'direct') {
+      if (playback.headers) return 'This stream requires private headers. Choose a shareable source.'
+      if (!session.local && !playback.url.startsWith('https:')) return 'Relay rooms need an HTTPS stream.'
+    }
+    openPlayer({ ...title, source: playback, subtitles: videoSubtitles(source.subtitles ?? []) }, purpose)
+  }
+
+  function screenRoomStream(stream?: { title: string; url: string }) {
+    if (!stream) {
+      setRoomScreening(undefined)
+      setOpened(undefined)
+      setDismissed(undefined)
+      return
+    }
+    const url = mediaUrl(stream.url)
+    if (url) openPlayer({ title: stream.title, source: { kind: 'direct', url } }, 'host')
+  }
+
+  function dismissPlayer() {
+    if (visiblePlayer?.purpose === 'guest') setDismissed(guestKey)
+    setOpened(undefined)
+  }
+
+  function watchRoomScreening() {
+    if (guest) setDismissed(undefined)
+    else if (roomScreening) openPlayer(roomScreening, 'host')
   }
 
   function requestMovie(item: MetaPreview) {
@@ -209,7 +254,8 @@ export function App({ repository }: { repository: CatalogRepository }) {
   }
 
   return (
-    <div className="app-shell">
+    <>
+    <div className="app-shell" inert={Boolean(visiblePlayer)}>
       <aside className="sidebar">
         <a className="brand" href="#discover" onClick={(event) => goTo(event, 'discover')}>
           <img src="/tandem.png" alt="" width="32" height="32" />
@@ -263,14 +309,20 @@ export function App({ repository }: { repository: CatalogRepository }) {
         {route.page === 'detail' && (
           <Detail key={`${route.type}|${route.id}`} type={route.type} id={route.id} repository={repository}
             preview={previews.current.get(`${route.type}|${route.id}`)}
-            onSelectSource={host ? screenSource : undefined} onRequestTitle={guest ? requestMovie : undefined} />
+            onSelectSource={guest ? undefined : screenSource} onRequestTitle={guest ? requestMovie : undefined} />
         )}
         {route.page === 'together' && <Together room={room} session={session} supportsLan={native.supportsLanRooms}
-          screening={screening} onScreening={setScreening} onRequestTitle={lookUpRequest} />}
+          screening={guestScreening?.title ?? roomScreening?.title} onScreening={screenRoomStream}
+          onWatchScreening={watchRoomScreening} onRequestTitle={lookUpRequest} />}
         {route.page !== 'discover' && route.page !== 'detail' && route.page !== 'together'
           && <RailPage page={route.page} repository={repository} />}
       </main>
     </div>
+    {visiblePlayer && <Player key={`${playerKey(visiblePlayer.selection, visiblePlayer.purpose)}|${visiblePlayer.nonce}`}
+      selection={visiblePlayer.selection} purpose={visiblePlayer.purpose} room={room} session={session} repository={repository}
+      onBack={dismissPlayer} onRoom={() => { dismissPlayer(); navigate('#together') }}
+      onBrowseRequest={(movie) => { dismissPlayer(); lookUpRequest(movie) }} onSource={screenSource} />}
+    </>
   )
 }
 

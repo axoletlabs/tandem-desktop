@@ -1,0 +1,98 @@
+.player-surface {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  container-type: size;
+  background: #000;
+  outline: none;
+  isolation: isolate;
+}
+
+.player-surface .player-media,
+.player-surface .player-poster {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.player-surface .player-media { object-fit: contain; }
+.player-surface .player-poster { pointer-events: none; }
+.player-poster img { width: 100%; height: 100%; object-fit: contain; opacity: .48; }
+.player-surface--embedded,
+html:has(.player-surface--embedded),
+body:has(.player-surface--embedded) { background: transparent; }
+#root:has(.player-surface--embedded) > .app-shell,
+.player-surface--embedded .player-media { visibility: hidden; }
+
+.player-media::cue {
+  color: var(--video-caption-color, white);
+  background: var(--video-caption-background, transparent);
+}
+
+.player-feedback, .player-working, .player-start-viewing {
+  position: absolute;
+  z-index: 4;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.player-feedback {
+  width: min(440px, calc(100% - 48px));
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-group);
+  background: var(--group);
+}
+.player-feedback .feedback { min-height: 180px; }
+.player-working {
+  color: var(--label);
+  border-radius: var(--radius-control);
+  background: var(--group);
+  padding: 10px 16px;
+  pointer-events: none;
+  font-size: var(--size-sub);
+}
+.player-notice {
+  position: absolute;
+  z-index: 4;
+  top: 72px;
+  max-width: calc(100% - 48px);
+  padding: 10px 16px;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-control);
+  background: var(--group);
+  color: var(--label);
+  font-size: var(--size-sub);
+}
+.player-captions {
+  position: absolute;
+  z-index: 1;
+  width: min(78%, 1080px);
+  top: min(var(--caption-position), calc(100% - var(--caption-clearance, 40px)));
+  translate: 0 -50%;
+  line-height: 1.3;
+  pointer-events: none;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.player-surface:has(.player-chrome.is-visible, .player-chrome :focus-visible):not(:has(.sheet[open])) {
+  --caption-clearance: 128px;
+}
+.player-captions span {
+  display: table;
+  margin: 0 auto 2px;
+  padding-inline: 5px;
+  box-decoration-break: clone;
+}
+.player-captions--start span { margin-inline: 0 auto; }
+.player-captions--end span { margin-inline: auto 0; }
+.player-picture-back {
+  position: absolute;
+  z-index: 5;
+  top: 12px;
+  left: 12px;
+}

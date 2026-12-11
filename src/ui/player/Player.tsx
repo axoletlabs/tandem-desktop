@@ -1,0 +1,488 @@
+import { ArrowLeft } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
+import { playbackSourceKey, videoSubtitles } from '../../core/playback/source'
+import type { PlayableTitle } from '../../core/playback/source'
+import { readSubtitleStyle } from '../../core/playback/subtitles'
+import type { SubtitleStyle } from '../../core/playback/subtitles'
+import { playbackCorrection } from '../../core/playback/timeline'
+import { initialVideoState } from '../../core/playback/video'
+import type { VideoController, VideoState } from '../../core/playback/video'
+import type { StreamSource } from '../../core/models/stremio'
+import type { GuestRequest, MovieRequest, PlaybackSnapshot, RoomSession } from '../../core/room/roomModels'
+import type { WatchRoom } from '../../core/room/watchRoom'
+import type { TorrentHandle, TorrentStatus } from '../../core/sources/torrentEngine'
+import type { CatalogRepository } from '../../core/stremio/catalogRepository'
+import { native } from '../../native'
+import { Feedback } from '../components/Feedback'
+import { Sources } from '../screens/Sources'
+import { PlayerChrome } from './PlayerChrome'
+import { SubtitleAppearance } from './SubtitleAppearance'
+import { TogetherPanel } from './TogetherPanel'
+import { TrackSheet } from './TrackSheet'
+import './player.css'
+import './playerSurface.css'
+
+export type PlaybackPurpose = 'solo' | 'host' | 'guest'
+type Sheet = 'audio' | 'subtitle' | 'appearance' | 'together' | 'sources'
+
+interface PlayerProps {
+  selection: PlayableTitle
+  purpose: PlaybackPurpose
+  room: WatchRoom
+  session: RoomSession
+  repository: CatalogRepository
+  onBack: () => void
+  onRoom: () => void
+  onBrowseRequest: (movie: MovieRequest) => void
+  onSource: (source: StreamSource, title: PlayableTitle) => string | void
+}
+
+interface ReadySource {
+  torrent?: TorrentHandle
+}
+
+const controlDelayMs = 2_500
+const subtitlePreference = 'subtitle-appearance'
+const volumePreference = 'player-volume'
+
+function savedVolume(): number {
+  const saved = native.preferences.get(volumePreference)
+  return saved !== null && Number.isFinite(Number(saved)) ? Math.max(0, Math.min(1, Number(saved))) : 1
+}
+
+function playbackError(error: unknown): string {
+  if (typeof error === 'string') return error
+  return error instanceof Error ? error.message : 'The video could not load.'
+}
+
+export function Player(props: PlayerProps) {
+  // The caller keys this surface to a source. Later room clock frames update the session only.
+  const [selection] = useState(props.selection)
+  const { purpose, room, session, repository, onBack, onRoom, onBrowseRequest, onSource } = props
+  const guest = purpose === 'guest'
+  const host = purpose === 'host'
+  const live = session.phase === 'live'
+  const videoElement = useRef<HTMLVideoElement>(null)
+  const surface = useRef<HTMLElement>(null)
+  const controller = useRef<VideoController | undefined>(undefined)
+  const hostSeq = useRef(room.getSession().lastState?.seq ?? 0)
+  const nextSequence = useCallback(() => ++hostSeq.current, [])
+  const sendSnapshot = useRef<(() => void) | undefined>(undefined)
+  const loadedMedia = useRef<ReadySource | undefined>(undefined)
+  const initialSync = useRef(true)
+  const pendingControl = useRef(false)
+  const immersive = useRef({ fullscreen: false, picture: false })
+  const timer = useRef<number | undefined>(undefined)
+
+  const [state, setState] = useState<VideoState>(initialVideoState)
+  const [torrentStatus, setTorrentStatus] = useState<TorrentStatus>()
+  const [attached, setAttached] = useState(false)
+  const [embedded, setEmbedded] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const [error, setError] = useState<string>()
+  const [interactionError, setInteractionError] = useState<string>()
+  const [visible, setVisible] = useState(true)
+  const [sheet, setSheet] = useState<Sheet>()
+  const [fullscreen, setFullscreen] = useState(false)
+  const [picture, setPicture] = useState(false)
+  const [blocked, setBlocked] = useState(false)
+  const [shownResult, setShownResult] = useState<RoomSession['lastResult']>()
+  const [style, setStyle] = useState(() => readSubtitleStyle(native.preferences.get(subtitlePreference)))
+  const currentStyle = useRef(style)
+
+  useEffect(() => {
+    const mountedVideo = videoElement.current
+    if (!mountedVideo) return
+    const element = mountedVideo
+    const abort = new AbortController()
+    let open: VideoController | undefined
+    let torrent: TorrentHandle | undefined
+    let unsubscribe: (() => void) | undefined
+    let statusTimer: number | undefined
+    let prepared = false
+    initialSync.current = true
+    loadedMedia.current = undefined
+
+    function stopTorrent() {
+      window.clearTimeout(statusTimer)
+      if (!torrent) return
+      const { id } = torrent
+      torrent = undefined
+      void native.engine.stop(id).catch(() => undefined)
+    }
+
+    async function readTorrent(id: string) {
+      const status = await native.engine.status(id).catch(() => undefined)
+      if (abort.signal.aborted || torrent?.id !== id) return
+      setTorrentStatus(status)
+      statusTimer = window.setTimeout(() => { void readTorrent(id) }, 1_000)
+    }
+
+    async function prepare() {
+      try {
+        const { source } = selection
+        if (source.kind === 'torrent') {
+          torrent = await native.engine.start(source.request, abort.signal)
+          if (abort.signal.aborted) {
+            stopTorrent()
+            return
+          }
+          void readTorrent(torrent.id)
+        }
+        const href = source.kind === 'direct' ? source.url : torrent?.url
+        if (!href) throw new Error('The stream could not open.')
+        const { controller: next, embedded: nativeSurface } = await native.video(element)
+        if (abort.signal.aborted) {
+          next.close()
+          return
+        }
+        open = next
+        controller.current = next
+        setEmbedded(nativeSurface)
+        setAttached(true)
+        unsubscribe = next.subscribe(() => setState(next.getState()))
+        next.setVolume(savedVolume())
+        next.setSubtitleStyle(currentStyle.current)
+        const subtitleOptions = selection.media
+          ? await repository.subtitles(selection.media.type, selection.media.id, abort.signal)
+          : []
+        if (abort.signal.aborted) return
+        const options = new Map((selection.subtitles ?? []).map((track) => [track.url, track]))
+        for (const track of videoSubtitles(subtitleOptions)) options.set(track.url, options.get(track.url) ?? track)
+        const snapshot = room.getSession().lastState
+        const sameSource = snapshot && (source.kind === 'direct' ? snapshot.streamUrl === source.url : snapshot.infoHash === source.request.infoHash)
+        const resume = purpose !== 'solo' && sameSource ? room.targetPosition(snapshot) : undefined
+        loadedMedia.current = { torrent }
+        prepared = true
+        await next.load({
+          url: href, headers: source.kind === 'direct' ? source.headers : undefined,
+          subtitles: [...options.values()], autoplay: !guest, position: resume,
+        })
+      } catch (reason) {
+        stopTorrent()
+        if (!abort.signal.aborted) setError(playbackError(reason))
+      }
+    }
+
+    void prepare()
+    return () => {
+      abort.abort()
+      unsubscribe?.()
+      const previous = room.getSession().lastState
+      if (host && prepared && previous && open?.getState().playing) {
+        room.broadcast({ ...previous, position: open.getState().position, playing: false, seq: nextSequence() })
+      }
+      open?.close()
+      if (controller.current === open) controller.current = undefined
+      stopTorrent()
+    }
+  }, [repository, selection, room, guest, host, purpose, attempt, nextSequence])
+
+  const follow = useCallback((snapshot: PlaybackSnapshot, force = false) => {
+    const video = controller.current
+    if (!video || !loadedMedia.current) return
+    const view = video.getState()
+    if (!view.ready) return
+    const playing = snapshot.playing && !snapshot.buffering
+    const target = playing ? room.targetPosition(snapshot) : snapshot.position
+    const correction = playbackCorrection(target, view.position, view.duration, playing, force || initialSync.current)
+    if (correction.seek !== undefined) video.seek(correction.seek)
+    video.setRate(correction.rate)
+    initialSync.current = false
+    if (!playing) {
+      if (view.playing) video.pause()
+      setBlocked(false)
+    } else if (!view.playing) {
+      void video.play().then(() => setBlocked(false), () => setBlocked(true))
+    }
+  }, [room])
+
+  useEffect(() => {
+    if (!guest) return
+    if (!live || session.lastState?.end) {
+      if (controller.current?.getState().playing) controller.current.pause()
+      return
+    }
+    if (session.lastState) follow(session.lastState)
+  }, [guest, live, session.lastState, follow, state.ready])
+
+  useEffect(() => {
+    if (!host || !live || !attached) return
+    const video = controller.current
+    if (!video) return
+    let previous: PlaybackSnapshot | undefined
+
+    function broadcast(force: boolean) {
+      const prepared = loadedMedia.current
+      const view = video?.getState()
+      if (!prepared || !view?.ready) return
+      const roomSource = selection.source
+      const now = Date.now()
+      const expected = previous ? previous.position + (previous.playing ? (now - previous.at) / 1000 : 0) : 0
+      if (!force && previous && previous.playing === view.playing && previous.buffering === view.buffering
+        && Math.abs(expected - view.position) < (view.playing ? .65 : .02)) return
+
+      previous = {
+        infoHash: roomSource.kind === 'torrent' ? roomSource.request.infoHash : '',
+        fileIdx: prepared.torrent?.fileIdx ?? 0,
+        title: selection.title, poster: selection.poster,
+        playing: view.playing, position: view.position, at: now, end: false,
+        streamUrl: roomSource.kind === 'direct' ? roomSource.url : undefined,
+        filename: roomSource.kind === 'torrent' ? roomSource.request.filename : undefined,
+        trackers: roomSource.kind === 'torrent' ? (roomSource.request.trackers ?? []) : [],
+        buffering: view.buffering, seq: nextSequence(),
+      }
+      room.broadcast(previous)
+    }
+
+    const unsubscribe = video.subscribe(() => broadcast(false))
+    const interval = window.setInterval(() => broadcast(true), 2_000)
+    sendSnapshot.current = () => broadcast(true)
+    broadcast(true)
+    return () => {
+      unsubscribe()
+      sendSnapshot.current = undefined
+      window.clearInterval(interval)
+    }
+  }, [host, live, attached, attempt, selection, room, nextSequence])
+
+  const reveal = useCallback(() => {
+    window.clearTimeout(timer.current)
+    setVisible(true)
+    if (state.playing) timer.current = window.setTimeout(() => setVisible(false), controlDelayMs)
+  }, [state.playing])
+
+  useEffect(() => {
+    reveal()
+    return () => window.clearTimeout(timer.current)
+  }, [reveal])
+
+  useEffect(() => {
+    const element = surface.current
+    const mode = immersive.current
+    element?.focus()
+    const changed = () => {
+      const next = document.fullscreenElement === surface.current
+      if (!native.window.canPictureInPicture) {
+        immersive.current.fullscreen = next
+        setFullscreen(next)
+      }
+    }
+    document.addEventListener('fullscreenchange', changed)
+    return () => {
+      document.removeEventListener('fullscreenchange', changed)
+      const restore = mode.picture ? native.window.setPictureInPicture(false) : Promise.resolve()
+      if (element && mode.fullscreen) void restore.then(() => native.window.setFullscreen(element, false)).catch(() => undefined)
+      else void restore.catch(() => undefined)
+    }
+  }, [])
+
+  useEffect(() => {
+    currentStyle.current = style
+    native.preferences.set(subtitlePreference, JSON.stringify(style))
+    controller.current?.setSubtitleStyle(style)
+  }, [style])
+
+  useEffect(() => {
+    if (!guest || !session.lastResult) return
+    const show = window.setTimeout(() => setShownResult(session.lastResult), 0)
+    const hide = window.setTimeout(() => setShownResult(undefined), 4_000)
+    return () => { window.clearTimeout(show); window.clearTimeout(hide) }
+  }, [guest, session.lastResult])
+
+  function playing() {
+    const video = controller.current
+    if (!video) return
+    if (guest) {
+      if (blocked && session.lastState?.playing) {
+        follow(session.lastState, true)
+      } else {
+        room.request(session.lastState?.playing ? 'pause' : 'play')
+      }
+    } else if (video.getState().playing) {
+      video.pause()
+    } else {
+      void video.play().catch(() => setInteractionError('Playback could not start.'))
+    }
+  }
+
+  function seek(seconds: number) {
+    if (!guest) controller.current?.seek(seconds)
+  }
+
+  function mute() {
+    const video = controller.current
+    if (video) video.setMuted(!video.getState().muted)
+  }
+
+  function changeVolume(value: number) {
+    native.preferences.set(volumePreference, String(value))
+    controller.current?.setVolume(value)
+  }
+
+  async function changeWindow(kind: 'fullscreen' | 'picture') {
+    const element = surface.current
+    if (!element || pendingControl.current) return
+    pendingControl.current = true
+    try {
+      if (kind === 'fullscreen') {
+        const next = !immersive.current.fullscreen
+        await native.window.setFullscreen(element, next)
+        immersive.current.fullscreen = next
+        setFullscreen(next)
+      } else {
+        const next = !immersive.current.picture
+        await native.window.setPictureInPicture(next)
+        immersive.current.picture = next
+        setPicture(next)
+      }
+    } catch (reason) {
+      setInteractionError(playbackError(reason))
+    } finally {
+      pendingControl.current = false
+    }
+  }
+
+  async function close(leavePlayer: () => void) {
+    if (pendingControl.current) return
+    pendingControl.current = true
+    try {
+      if (immersive.current.picture) await native.window.setPictureInPicture(false)
+      if (surface.current && immersive.current.fullscreen) await native.window.setFullscreen(surface.current, false)
+      immersive.current.picture = false
+      immersive.current.fullscreen = false
+      leavePlayer()
+    } catch (reason) {
+      setInteractionError(playbackError(reason))
+    } finally {
+      pendingControl.current = false
+    }
+  }
+
+  async function answer(request: GuestRequest, accepted: boolean) {
+    if (!accepted) {
+      room.resolve(request.id, false, 'The host declined the request.')
+      return
+    }
+    try {
+      if (request.kind === 'pause') controller.current?.pause()
+      if (request.kind === 'play') await controller.current?.play()
+      room.resolve(request.id, true, 'The host accepted your request.')
+      const movie = request.payload
+      if (request.kind === 'movie' && movie) await close(() => onBrowseRequest(movie))
+    } catch {
+      room.resolve(request.id, false, 'The host could not start playback.')
+    }
+  }
+
+  function retry() {
+    setError(undefined)
+    setState(initialVideoState)
+    setAttached(false)
+    setTorrentStatus(undefined)
+    setAttempt((value) => value + 1)
+  }
+
+  return (
+    <section className={`player-surface${embedded ? ' player-surface--embedded' : ''}${picture ? ' player-surface--picture' : ''}`}
+      role="dialog" aria-modal="true" aria-label="Player" ref={surface} tabIndex={-1}
+      onPointerMove={reveal} onFocus={reveal}
+      onKeyDown={(event) => {
+        if (event.defaultPrevented || sheet || event.altKey || event.ctrlKey || event.metaKey) return
+        if (event.target instanceof HTMLElement && event.target.closest('input, button, select, textarea')) return
+        switch (event.key.toLowerCase()) {
+          case ' ': playing(); break
+          case 'arrowleft': seek(state.position - 10); break
+          case 'arrowright': seek(state.position + 10); break
+          case 'm': mute(); break
+          case 'f': void changeWindow('fullscreen'); break
+          case 'escape': if (fullscreen) void changeWindow('fullscreen'); else void close(onBack); break
+          default: return
+        }
+        event.preventDefault()
+        reveal()
+      }}>
+      <video ref={videoElement} className="player-media" aria-label={purpose === 'solo' ? 'Video' : 'Room video'}
+        playsInline preload="metadata" />
+      {(!state.ready || state.error || error) && selection.poster && (
+        <div className="player-poster" aria-hidden="true"><img src={native.artworkUrl(selection.poster)} alt="" /></div>
+      )}
+      {!embedded && Boolean(state.cues?.length) && <Captions cues={state.cues ?? []} style={style} />}
+      <PlayerChrome title={selection.title} state={state} guest={guest} hostPlaying={session.lastState?.playing}
+        visible={visible || Boolean(sheet) || !state.playing}
+        canPictureInPicture={native.window.canPictureInPicture} fullscreen={fullscreen} pictureInPicture={picture}
+        showSources={!guest && Boolean(selection.media)}
+        onBack={() => { void close(onBack) }} onPlayToggle={playing} onSeek={seek} onMute={mute} onVolume={changeVolume}
+        onFullscreen={() => { void changeWindow('fullscreen') }} onPictureInPicture={() => { void changeWindow('picture') }}
+        onTracks={setSheet} onTogether={() => setSheet('together')} onSources={() => setSheet('sources')} />
+      {!sheet && (error || state.error || interactionError) && (
+        <div className="player-feedback">
+          <Feedback kind="error" title="Video could not play" message={error || interactionError || state.error}
+            action={{ label: interactionError ? 'Dismiss' : 'Retry video', run: interactionError ? () => setInteractionError(undefined) : retry }} />
+        </div>
+      )}
+      {!sheet && !error && !state.error && !interactionError && (!state.ready || state.buffering) && (
+        <div className="player-working" role="status">
+          {torrentStatus ? `Buffering torrent · ${torrentStatus.peers} peers`
+            : state.ready ? 'Buffering…' : selection.source.kind === 'torrent' ? 'Preparing torrent…' : 'Opening video…'}
+        </div>
+      )}
+      {!sheet && guest && blocked && !error && <button className="control control--primary player-start-viewing" type="button" onClick={playing}>Start viewing</button>}
+      {!sheet && shownResult?.message && <p className="player-notice" role="status">{shownResult.message}</p>}
+      {(sheet === 'audio' || sheet === 'subtitle') && (
+        <TrackSheet kind={sheet} tracks={state.tracks} onClose={() => setSheet(undefined)}
+          onSelect={(id) => controller.current?.selectTrack(sheet, id)}
+          onAppearance={sheet === 'subtitle' ? () => setSheet('appearance') : undefined} />
+      )}
+      {sheet === 'appearance' && <SubtitleAppearance style={style} onChange={setStyle} onClose={() => setSheet('subtitle')} />}
+      {sheet === 'together' && (
+        <TogetherPanel session={session} onClose={() => setSheet(undefined)}
+          synced={guest && state.ready && session.lastState
+            ? !state.buffering && Math.abs(room.targetPosition(session.lastState) - state.position) < 2 : undefined}
+          onResync={() => {
+            if (guest && session.lastState) follow(session.lastState, true)
+            else sendSnapshot.current?.()
+          }}
+          onOpenRoom={() => { void close(onRoom) }}
+          onAnswerRequest={(request, accepted) => { void answer(request, accepted) }} />
+      )}
+      {sheet === 'sources' && !guest && selection.media && (
+        <Sources type={selection.media.type} id={selection.media.id} title={selection.title} repository={repository}
+          onClose={() => setSheet(undefined)} onSelectSource={(source) => onSource(source, selection)} />
+      )}
+      {picture && <button className="icon-button player-picture-back" type="button" aria-label="Close player"
+        onClick={() => { void close(onBack) }}><ArrowLeft size={18} aria-hidden="true" /></button>}
+    </section>
+  )
+}
+
+export function playerKey(title: PlayableTitle, purpose: PlaybackPurpose): string {
+  return `${purpose}|${playbackSourceKey(title.source)}`
+}
+
+function Captions({ cues, style }: { cues: string[]; style: SubtitleStyle }) {
+  const fontFamily = {
+    default: 'Inter, sans-serif', serif: 'Georgia, serif', mono: 'monospace', rounded: 'system-ui, sans-serif',
+  }[style.font]
+  const edgeSize = style.edgeSize
+  const shadow = {
+    none: 'none',
+    shadow: `0 ${edgeSize}px ${edgeSize * 2}px ${style.edgeColor}`,
+    outline: `${-edgeSize}px 0 ${style.edgeColor}, ${edgeSize}px 0 ${style.edgeColor}, 0 ${edgeSize}px ${style.edgeColor}, 0 ${-edgeSize}px ${style.edgeColor}`,
+    raised: `0 ${edgeSize}px ${style.edgeColor}, 0 ${edgeSize * 2}px ${edgeSize * 2}px #0009`,
+  }[style.edge]
+  const placement = {
+    '--caption-position': `${Math.min(89, Math.max(10, style.position))}%`,
+    textAlign: style.alignment,
+    fontFamily,
+    fontWeight: { normal: 400, medium: 500, bold: 700 }[style.weight],
+    fontSize: `calc(clamp(16px, 2.45cqh, 32px) * ${style.scale})`,
+    color: style.foreground,
+    textShadow: shadow,
+  } as CSSProperties
+  return <div className={`player-captions player-captions--${style.alignment}`} style={placement} aria-hidden="true">
+    {cues.map((cue, index) => <span key={index}
+      style={{ backgroundColor: `color-mix(in srgb, ${style.backgroundColor} ${style.backgroundOpacity * 100}%, transparent)` }}>{cue}</span>)}
+  </div>
+}

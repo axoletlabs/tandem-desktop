@@ -1,0 +1,310 @@
+import type Hls from 'hls.js'
+import { isHls } from '../core/playback/source'
+import { webVtt } from '../core/playback/subtitles'
+import type { SubtitleStyle } from '../core/playback/subtitles'
+import { bufferedRanges, clampTime } from '../core/playback/timeline'
+import { initialVideoState } from '../core/playback/video'
+import type { TrackKind, VideoController, VideoLoad, VideoSubtitle, VideoTrack } from '../core/playback/video'
+
+interface BrowserAudioTrack {
+  id: string
+  label: string
+  language: string
+  enabled: boolean
+}
+
+type AudioTrackList = EventTarget & ArrayLike<BrowserAudioTrack>
+type VideoFetcher = (url: string, init?: RequestInit) => Promise<Response>
+
+export function createHtmlVideo(video: HTMLVideoElement, fetcher: VideoFetcher = fetch): VideoController {
+  const listeners = new Set<() => void>()
+  const audio = (video as HTMLVideoElement & { audioTracks?: AudioTrackList }).audioTracks
+  const tracks = video.textTracks
+  const mediaEvents = [
+    'loadedmetadata', 'loadeddata', 'durationchange', 'canplay', 'play', 'playing', 'pause', 'timeupdate',
+    'progress', 'waiting', 'stalled', 'seeking', 'seeked', 'ended', 'volumechange', 'ratechange', 'error',
+  ]
+  let state = initialVideoState
+  let source: VideoLoad | undefined
+  let hls: Hls | undefined
+  let request: AbortController | undefined
+  let mediaBlob: string | undefined
+  let captionRequest: AbortController | undefined
+  let captionBlob: string | undefined
+  let captionElement: HTMLTrackElement | undefined
+  let sidecar: string | undefined
+  let shownTrack: TextTrack | undefined
+  let selectedEmbedded: string | undefined
+  let mediaError: string | undefined
+  let started = false
+  let closed = false
+
+  const hasHlsAudio = () => hls !== undefined && hls.audioTracks.length > 0
+  const hasHlsSubtitles = () => hls !== undefined && hls.subtitleTracks.length > 0
+  const embeddedTracks = () => Array.from(tracks).filter((track) => track.kind !== 'metadata' && track !== captionElement?.track)
+
+  function listTracks(): VideoTrack[] {
+    const player = hls
+    const audioTracks = player && hasHlsAudio()
+      ? player.audioTracks.map((track, index): VideoTrack => ({
+          id: `hls-audio:${index}`, kind: 'audio', label: track.name, language: track.lang, selected: player.audioTrack === index,
+        }))
+      : Array.from(audio ?? []).map((track, index): VideoTrack => ({
+          id: `audio:${index}`, kind: 'audio', label: track.label || track.language || `Track ${index + 1}`,
+          language: track.language, selected: track.enabled,
+        }))
+
+    const embedded = player && hasHlsSubtitles()
+      ? player.subtitleTracks.map((track, index): VideoTrack => ({
+          id: `hls-subtitle:${index}`, kind: 'subtitle', label: track.name, language: track.lang,
+          selected: !sidecar && player.subtitleTrack === index,
+        }))
+      : embeddedTracks().map((track, index): VideoTrack => ({
+          id: `subtitle:${index}`, kind: 'subtitle', label: track.label || track.language || `Track ${index + 1}`,
+          language: track.language, selected: !sidecar && selectedEmbedded === `subtitle:${index}`,
+        }))
+
+    return [...audioTracks, ...embedded, ...(source?.subtitles ?? []).map((track): VideoTrack => ({
+      ...track, id: `external:${track.id}`, kind: 'subtitle', selected: sidecar === track.id,
+    }))]
+  }
+
+  function activeTrack(): TextTrack | undefined {
+    if (sidecar) return captionElement?.track
+    const player = hls
+    if (player && player.subtitleTrack >= 0) {
+      const current = player.subtitleTracks[player.subtitleTrack]
+      return embeddedTracks().find((track) => track.label === current?.name && track.language === (current?.lang ?? ''))
+        ?? embeddedTracks()[player.subtitleTrack]
+    }
+    const index = Number(selectedEmbedded?.split(':')[1] ?? -1)
+    return embeddedTracks()[index]
+  }
+
+  function updateCueListener() {
+    const track = activeTrack()
+    if (shownTrack === track) return
+    shownTrack?.removeEventListener('cuechange', publish)
+    shownTrack = track
+    shownTrack?.addEventListener('cuechange', publish)
+  }
+
+  function cueText(): string[] {
+    return Array.from(shownTrack?.activeCues ?? []).flatMap((cue) => {
+      if (!(cue instanceof VTTCue)) return []
+      const text = cue.getCueAsHTML().textContent?.trim() || ''
+      return text ? [text] : []
+    })
+  }
+
+  function publish() {
+    if (closed) return
+    updateCueListener()
+    const ready = video.readyState >= HTMLMediaElement.HAVE_METADATA
+    const duration = Number.isFinite(video.duration) ? video.duration : 0
+    state = {
+      ready,
+      playing: !video.paused && !video.ended,
+      buffering: Boolean(source) && (!ready || (!video.paused && (video.seeking || video.readyState < 3))),
+      ended: video.ended,
+      position: clampTime(video.currentTime, duration),
+      duration,
+      buffered: bufferedRanges(Array.from({ length: video.buffered.length }, (_, index) => ({
+        start: video.buffered.start(index), end: video.buffered.end(index),
+      })), duration),
+      volume: video.volume,
+      muted: video.muted,
+      tracks: listTracks(),
+      cues: cueText(),
+      error: mediaError,
+    }
+    for (const listener of listeners) listener()
+  }
+
+  function onMediaEvent(event: Event) {
+    if (event.type === 'error' && !mediaError && video.error) {
+      mediaError = 'Video could not load. Check the stream URL and try again.'
+    }
+    if (event.type === 'loadedmetadata' && source && !started) {
+      started = true
+      if (source.position) video.currentTime = clampTime(source.position, video.duration)
+      if (source.autoplay) void video.play().catch(() => undefined)
+    }
+    publish()
+  }
+
+  function clearCaption() {
+    captionRequest?.abort()
+    captionRequest = undefined
+    captionElement?.remove()
+    captionElement = undefined
+    if (captionBlob) URL.revokeObjectURL(captionBlob)
+    captionBlob = undefined
+    sidecar = undefined
+  }
+
+  function reset() {
+    request?.abort()
+    request = undefined
+    source = undefined
+    hls?.destroy()
+    hls = undefined
+    clearCaption()
+    shownTrack?.removeEventListener('cuechange', publish)
+    shownTrack = undefined
+    selectedEmbedded = undefined
+    video.pause()
+    video.removeAttribute('src')
+    video.load()
+    if (mediaBlob) URL.revokeObjectURL(mediaBlob)
+    mediaBlob = undefined
+    mediaError = undefined
+    started = false
+  }
+
+  function setHls(source: VideoLoad, Hls: typeof import('hls.js').default) {
+    const origin = new URL(source.url).origin
+    const player = new Hls(source.headers ? {
+      xhrSetup(xhr, url) {
+        if (new URL(url, source.url).origin !== origin) return
+        for (const [name, value] of Object.entries(source.headers ?? {})) xhr.setRequestHeader(name, value)
+      },
+    } : {})
+    hls = player
+    player.subtitleDisplay = false
+    const events = [Hls.Events.MANIFEST_PARSED, Hls.Events.AUDIO_TRACKS_UPDATED, Hls.Events.AUDIO_TRACK_SWITCHED,
+      Hls.Events.SUBTITLE_TRACKS_UPDATED, Hls.Events.SUBTITLE_TRACK_SWITCH]
+    for (const event of events) player.on(event, publish)
+    player.on(Hls.Events.ERROR, (_event, error) => {
+      if (!error.fatal) return
+      mediaError = 'Video could not load. Check the stream URL and try again.'
+      publish()
+    })
+    player.loadSource(source.url)
+    player.attachMedia(video)
+  }
+
+  async function load(next: VideoLoad) {
+    if (closed) return
+    reset()
+    source = next
+    video.poster = next.poster ?? ''
+    const controller = new AbortController()
+    request = controller
+    publish()
+    try {
+      if (isHls(next.url)) {
+        const { default: Hls } = await import('hls.js')
+        if (controller.signal.aborted) return
+        if (Hls.isSupported()) {
+          setHls(next, Hls)
+          return
+        }
+      }
+      if (!next.headers || Object.keys(next.headers).length === 0) {
+        video.src = next.url
+        return
+      }
+      const result = await fetcher(next.url, { headers: next.headers, signal: controller.signal, credentials: 'omit' })
+      if (!result.ok) throw new Error(`HTTP ${result.status}`)
+      const blob = await result.blob()
+      if (controller.signal.aborted) return
+      mediaBlob = URL.createObjectURL(blob)
+      video.src = mediaBlob
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        mediaError = 'Video could not load. Check the stream URL and try again.'
+        publish()
+        throw error
+      }
+    }
+  }
+
+  async function openCaption(track: VideoSubtitle) {
+    const controller = new AbortController()
+    captionRequest = controller
+    try {
+      const response = await fetcher(track.url, { signal: controller.signal, credentials: 'omit' })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const content = webVtt(await response.text())
+      if (controller.signal.aborted) return
+      captionBlob = URL.createObjectURL(new Blob([content], { type: 'text/vtt' }))
+      const element = document.createElement('track')
+      element.kind = 'subtitles'
+      element.label = track.label
+      element.srclang = track.language || 'und'
+      element.src = captionBlob
+      captionElement = element
+      video.append(element)
+      element.track.mode = 'hidden'
+      publish()
+    } catch {
+      if (!controller.signal.aborted) {
+        sidecar = undefined
+        publish()
+      }
+    }
+  }
+
+  function selectTrack(kind: TrackKind, id: string | null) {
+    if (kind === 'audio') {
+      if (id?.startsWith('hls-audio:') && hls) hls.audioTrack = Number(id.split(':')[1])
+      else for (const [index, track] of Array.from(audio ?? []).entries()) track.enabled = id === `audio:${index}`
+      publish()
+      return
+    }
+    clearCaption()
+    selectedEmbedded = undefined
+    if (hls) hls.subtitleTrack = id?.startsWith('hls-subtitle:') ? Number(id.split(':')[1]) : -1
+    for (const [index, track] of embeddedTracks().entries()) {
+      track.mode = id === `subtitle:${index}` ? 'hidden' : 'disabled'
+    }
+    const external = source?.subtitles?.find((track) => id === `external:${track.id}`)
+    if (external) {
+      sidecar = external.id
+      void openCaption(external)
+    } else if (id?.startsWith('subtitle:')) {
+      selectedEmbedded = id
+    }
+    publish()
+  }
+
+  function setSubtitleStyle(style: SubtitleStyle) {
+    video.style.setProperty('--video-caption-color', style.foreground)
+    video.style.setProperty('--video-caption-background',
+      `color-mix(in srgb, ${style.backgroundColor} ${style.backgroundOpacity * 100}%, transparent)`)
+  }
+
+  for (const event of mediaEvents) video.addEventListener(event, onMediaEvent)
+  for (const event of ['change', 'addtrack', 'removetrack']) {
+    audio?.addEventListener(event, publish)
+    tracks.addEventListener(event, publish)
+  }
+
+  return {
+    load,
+    subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
+    getState: () => state,
+    play: () => video.play(),
+    pause: () => { video.pause() },
+    seek(seconds) {
+      if (video.readyState >= 1) video.currentTime = clampTime(seconds, video.duration)
+    },
+    setRate(rate) { video.playbackRate = rate },
+    setVolume(volume) { video.volume = Math.min(1, Math.max(0, volume)) },
+    setMuted(muted) { video.muted = muted },
+    selectTrack,
+    setSubtitleStyle,
+    close() {
+      if (closed) return
+      closed = true
+      for (const event of mediaEvents) video.removeEventListener(event, onMediaEvent)
+      for (const event of ['change', 'addtrack', 'removetrack']) {
+        audio?.removeEventListener(event, publish)
+        tracks.removeEventListener(event, publish)
+      }
+      reset()
+      listeners.clear()
+    },
+  }
+}

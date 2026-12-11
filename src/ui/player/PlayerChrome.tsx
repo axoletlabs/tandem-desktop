@@ -1,0 +1,204 @@
+import {
+  ArrowLeft, AudioLines, Layers, Maximize, Minimize, Pause, PictureInPicture2, Play,
+  RotateCcw, RotateCw, Subtitles, Users, Volume2, VolumeX,
+} from 'lucide-react'
+import { useState } from 'react'
+import { displayTime } from '../../core/playback/timeline'
+import type { VideoState } from '../../core/playback/video'
+import './player.css'
+
+export interface PlayerChromeProps {
+  title: string
+  state: VideoState
+  guest: boolean
+  hostPlaying?: boolean
+  visible: boolean
+  canPictureInPicture: boolean
+  fullscreen: boolean
+  pictureInPicture: boolean
+  showSources: boolean
+  onBack: () => void
+  onPlayToggle: () => void
+  onSeek: (seconds: number) => void
+  onMute: () => void
+  onVolume: (volume: number) => void
+  onFullscreen: () => void
+  onPictureInPicture: () => void
+  onTracks: (kind: 'audio' | 'subtitle') => void
+  onTogether: () => void
+  onSources: () => void
+}
+
+const seekKeys = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
+
+export function PlayerChrome({
+  title, state, guest, hostPlaying, visible, canPictureInPicture, fullscreen, pictureInPicture, showSources,
+  onBack, onPlayToggle, onSeek, onMute, onVolume, onFullscreen, onPictureInPicture, onTracks, onTogether, onSources,
+}: PlayerChromeProps) {
+  const [scrub, setScrub] = useState<number | null>(null)
+  const duration = Math.max(0, state.duration)
+  const position = duration > 0
+    ? Math.min(Math.max(0, state.position), duration)
+    : Math.max(0, state.position)
+  const shown = duration > 0 ? Math.min(scrub ?? position, duration) : scrub ?? position
+  const played = duration > 0 ? shown / duration : 0
+  const silent = state.muted || state.volume === 0
+  const playLabel = guest
+    ? hostPlaying ? 'Ask the host to pause' : 'Ask the host to play'
+    : state.playing ? 'Pause' : 'Play'
+
+  const commitSeek = (seconds: number) => {
+    setScrub(null)
+    onSeek(seconds)
+  }
+
+  return (
+    <div className={`player-chrome${visible ? ' is-visible' : ''}`} role="group" aria-label="Player controls">
+      <header className="player-bar player-top">
+        <button type="button" className="player-icon player-back" aria-label="Back" title="Back" onClick={onBack}>
+          <ArrowLeft size={22} aria-hidden="true" />
+        </button>
+        <div className="player-heading">
+          <h1 className="player-title" title={title}>{title}</h1>
+          {guest && <span className="player-guest">Guest</span>}
+        </div>
+        <div className="player-top-actions">
+          <button type="button" className="player-together" aria-label="Watch together" onClick={onTogether}>
+            <Users size={18} aria-hidden="true" />
+            <span>Together</span>
+          </button>
+          {showSources && !guest && (
+            <button type="button" className="player-icon" aria-label="Sources" title="Sources" onClick={onSources}>
+              <Layers size={20} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </header>
+
+      <div className="player-bar player-bottom">
+        <div className="player-progress">
+          <span className="player-time">{displayTime(shown)}</span>
+          <div className="player-rail">
+            {duration > 0 && state.buffered.map(({ start, end }) => (
+              <span className="player-rail-buffer" key={start}
+                style={{ left: `${start / duration * 100}%`, width: `${(end - start) / duration * 100}%` }} />
+            ))}
+            <span className="player-rail-played" style={{ width: `${played * 100}%` }} />
+            <input
+              type="range"
+              min={0}
+              max={duration}
+              step={1}
+              value={shown}
+              disabled={guest || duration <= 0}
+              aria-label="Seek"
+              aria-valuetext={`${displayTime(shown)} of ${displayTime(duration)}`}
+              onChange={(event) => setScrub(Number(event.currentTarget.value))}
+              onPointerUp={() => { if (scrub !== null) commitSeek(scrub) }}
+              onKeyUp={(event) => { if (seekKeys.has(event.key) && scrub !== null) commitSeek(scrub) }}
+              onBlur={() => { if (scrub !== null) commitSeek(scrub) }}
+            />
+          </div>
+          <span className="player-time player-time--end">{displayTime(duration)}</span>
+        </div>
+
+        <div className="player-controls">
+          {!guest && <button
+            type="button"
+            className="player-icon player-skip"
+            aria-label="Back 10 seconds"
+            title="Back 10 seconds"
+            onClick={() => onSeek(Math.max(0, position - 10))}
+          >
+            <RotateCcw size={24} aria-hidden="true" />
+            <span aria-hidden="true">10</span>
+          </button>}
+          <button
+            type="button"
+            className="player-play"
+            aria-label={playLabel}
+            title={playLabel}
+            onClick={onPlayToggle}
+          >
+            {state.buffering
+              ? <span className="player-spinner" aria-hidden="true" />
+              : state.playing
+                ? <Pause size={22} aria-hidden="true" />
+                : <Play size={22} aria-hidden="true" fill="currentColor" />}
+          </button>
+          {!guest && <button
+            type="button"
+            className="player-icon player-skip"
+            aria-label="Forward 10 seconds"
+            title="Forward 10 seconds"
+            onClick={() => onSeek(duration > 0 ? Math.min(duration, position + 10) : position + 10)}
+          >
+            <RotateCw size={24} aria-hidden="true" />
+            <span aria-hidden="true">10</span>
+          </button>}
+
+          <div className="player-volume">
+            <button
+              type="button"
+              className="player-icon"
+              aria-label={silent ? 'Unmute' : 'Mute'}
+              title={silent ? 'Unmute' : 'Mute'}
+              onClick={onMute}
+            >
+              {silent ? <VolumeX size={20} aria-hidden="true" /> : <Volume2 size={20} aria-hidden="true" />}
+            </button>
+            <input
+              className="player-volume-slider"
+              type="range"
+              min={0}
+              max={1}
+              step={.05}
+              value={silent ? 0 : state.volume}
+              aria-label="Volume"
+              aria-valuetext={`${Math.round(state.volume * 100)}%`}
+              onChange={(event) => {
+                const volume = Number(event.currentTarget.value)
+                if (state.muted && volume > 0) onMute()
+                onVolume(volume)
+              }}
+            />
+          </div>
+
+          <div className="player-controls-end">
+            <button type="button" className="player-tab" onClick={() => onTracks('subtitle')}>
+              <Subtitles size={18} aria-hidden="true" />
+              <span>Subtitles</span>
+            </button>
+            <button type="button" className="player-tab" onClick={() => onTracks('audio')}>
+              <AudioLines size={18} aria-hidden="true" />
+              <span>Audio</span>
+            </button>
+            <span className="player-divider" aria-hidden="true" />
+            {canPictureInPicture && (
+              <button
+                type="button"
+                className="player-icon"
+                aria-label={pictureInPicture ? 'Exit picture in picture' : 'Picture in picture'}
+                aria-pressed={pictureInPicture}
+                title={pictureInPicture ? 'Exit picture in picture' : 'Picture in picture'}
+                onClick={onPictureInPicture}
+              >
+                <PictureInPicture2 size={20} aria-hidden="true" />
+              </button>
+            )}
+            <button
+              type="button"
+              className="player-icon"
+              aria-label={fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+              aria-pressed={fullscreen}
+              title={fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+              onClick={onFullscreen}
+            >
+              {fullscreen ? <Minimize size={20} aria-hidden="true" /> : <Maximize size={20} aria-hidden="true" />}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

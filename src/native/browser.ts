@@ -2,12 +2,20 @@ import { addonOrigins } from '../core/stremio/defaultAddons'
 import { artworkOrigins } from './artworkOrigins'
 import type { NativeAdapter } from './types'
 import { browserRoomTransport } from './roomTransport'
+import { createHtmlVideo } from './htmlVideo'
+import { localPreferences } from './preferences'
+import { browserTorrentEngine } from './torrentEngine'
+import { browserPlaybackWindow } from './windowPlayback'
 import { fetchTransport } from './fetchTransport'
 
 export function browserAdapter(useProxy: boolean): NativeAdapter {
   return {
     room: browserRoomTransport,
     supportsLanRooms: false,
+    preferences: localPreferences,
+    engine: browserTorrentEngine,
+    window: browserPlaybackWindow,
+    video: (element) => Promise.resolve({ controller: createHtmlVideo(element), embedded: false }),
     artworkUrl: useProxy ? proxyArtworkUrl : (url) => url,
     http: fetchTransport((url, init) => globalThis.fetch(url, init), useProxy ? proxyAddonUrl : undefined),
   }

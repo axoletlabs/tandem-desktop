@@ -22,7 +22,7 @@ const APP_ORIGIN = new URL(process.env.TANDEM_URL ?? 'http://127.0.0.1:1420').or
 
 type CatalogMode = 'ok' | 'empty' | 'error'
 type MetaMode = 'ok' | 'unavailable' | 'error'
-type StreamMode = 'ok' | 'empty' | 'error'
+type StreamMode = 'ok' | 'empty' | 'error' | 'direct' | 'broken' | 'hls' | 'headers'
 
 type FixtureOptions = {
   catalogs?: CatalogMode
@@ -150,6 +150,11 @@ const STREAMS = [
     fileIdx: 0,
   },
 ]
+
+const trailer = 'https://media.w3.org/2010/05/bunny/trailer.mp4'
+const hlsTrailer = 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8'
+const protectedTrailer = `${APP_ORIGIN}/__fixtures__/protected.mp4`
+const caption = `${APP_ORIGIN}/__fixtures__/trailer.srt`
 
 const CINEMETA_MANIFEST = {
   id: 'com.linvo.cinemeta',
@@ -299,7 +304,12 @@ async function installFixtures(page: Page, options: FixtureOptions = {}): Promis
         await fulfillJson(route, [])
         return
       }
-      await fulfillJson(route, { streams: mode === 'empty' ? [] : STREAMS })
+      const playable = { direct: trailer, broken: `${APP_ORIGIN}/__fixtures__/broken.mp4`, hls: hlsTrailer, headers: protectedTrailer }
+      const streams = mode in playable
+        ? [{ title: 'Big Buck Bunny trailer', url: playable[mode as keyof typeof playable], subtitles: [{ url: caption, lang: 'eng' }],
+            behaviorHints: mode === 'headers' ? { proxyHeaders: { request: { 'X-Fixture-Video': 'play' } } } : undefined }]
+        : mode === 'empty' ? [] : STREAMS
+      await fulfillJson(route, { streams })
       return
     }
 
@@ -615,12 +625,14 @@ test('Play opens the Sources dialog with fixture streams', async ({ page }, test
   await expect(dialog.getByText('Fixture 720p', { exact: false })).toBeVisible()
   const source = dialog.getByRole('button', { name: /Fixture 1080p/ })
   await source.focus()
-  await source.press('Enter')
-  await expect(source).toHaveAttribute('aria-pressed', 'true')
   await capture(page, testInfo, 'sources', { fullPage: false })
 
-  await page.keyboard.press('Escape')
+  await source.press('Enter')
   await expect(dialog).toBeHidden()
+  await expect(page.getByText('Torrent sources need the desktop app.')).toBeVisible()
+  await capture(page, testInfo, 'player-torrent-error', { fullPage: false })
+  await page.getByRole('dialog', { name: 'Player', exact: true }).getByRole('button', { name: 'Back', exact: true }).click()
+  await expect(heading(page, 1, 'Fixture Movie One')).toBeVisible()
 })
 
 test('Sources dialog shows the empty state', async ({ page }, testInfo) => {
@@ -639,6 +651,112 @@ test('Sources dialog shows the error state', async ({ page }, testInfo) => {
   await expect(page.getByRole('dialog', { name: 'Sources', exact: true })).toBeVisible()
   await expect(page.getByText('Sources could not load', { exact: false })).toBeVisible()
   await capture(page, testInfo, 'sources-error', { fullPage: false })
+})
+
+test('the direct player responds to shortcuts and keeps its picture behind sheets', async ({ page }, testInfo) => {
+  await openDetail(page, 'Fixture Movie One', { streams: 'direct' })
+  await page.route(caption, (route) => route.fulfill({
+    contentType: 'text/plain',
+    body: '1\n00:00:00,000 --> 00:00:30,000\nA quiet morning in the forest.\n',
+  }))
+  await page.getByRole('button', { name: 'Play', exact: true }).click()
+  await page.getByRole('button', { name: /Big Buck Bunny trailer/ }).click()
+  const player = page.getByRole('dialog', { name: 'Player', exact: true })
+  const video = player.locator('video')
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState)).toBeGreaterThanOrEqual(2)
+  await player.focus()
+  await player.press('m')
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.muted)).toBe(true)
+  if (await video.evaluate((element: HTMLVideoElement) => element.paused)) await player.press('Space')
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeGreaterThan(.1)
+  await expect(player.locator('.player-top')).toHaveCSS('opacity', '0')
+  await capture(page, testInfo, 'player-immersive')
+
+  await player.press('Space')
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.paused)).toBe(true)
+  const current = await video.evaluate((element: HTMLVideoElement) => element.currentTime)
+  await player.press('ArrowRight')
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeGreaterThan(current + 9)
+  await player.press('f')
+  await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(true)
+  await player.press('f')
+  await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(false)
+  await capture(page, testInfo, 'player-controls')
+
+  await player.getByRole('button', { name: 'Audio', exact: true }).click()
+  const audio = page.getByRole('dialog', { name: 'Audio tracks' })
+  await expect(audio).toBeVisible()
+  await capture(page, testInfo, 'player-audio')
+  await audio.getByRole('button', { name: 'Close', exact: true }).click()
+
+  await player.getByRole('button', { name: 'Subtitles', exact: true }).click()
+  const subtitles = page.getByRole('dialog', { name: 'Subtitles', exact: true })
+  await subtitles.getByRole('button', { name: /^English/ }).click()
+  await expect(subtitles.getByRole('button', { name: /^English/ })).toHaveAttribute('aria-pressed', 'true')
+  await capture(page, testInfo, 'player-subtitles')
+  await subtitles.getByRole('button', { name: 'Subtitle appearance' }).click()
+  const appearance = page.getByRole('dialog', { name: 'Subtitle appearance' })
+  const presets = appearance.getByRole('group', { name: 'Subtitle preset' }).getByRole('button')
+  await expect(presets).toHaveText(['Default', 'Cinema', 'High contrast', 'Minimal'])
+  const preview = appearance.locator('.subtitle-preview')
+  const initialY = (await preview.boundingBox())?.y
+  await appearance.locator('.subtitle-settings').evaluate((element) => { element.scrollTop = element.scrollHeight })
+  await expect.poll(async () => (await preview.boundingBox())?.y).toBe(initialY)
+  await expect.poll(async () => new Set(await presets.evaluateAll((row) => row.map((button) => button.getBoundingClientRect().top))).size).toBe(1)
+  await presets.getByText('High contrast', { exact: true }).click()
+  await expect(presets.filter({ hasText: 'High contrast' })).toHaveAttribute('aria-pressed', 'true')
+  await appearance.locator('.subtitle-settings').evaluate((element) => { element.scrollTop = 0 })
+  await capture(page, testInfo, 'player-subtitle-appearance')
+  await appearance.getByRole('button', { name: 'Close', exact: true }).click()
+  await subtitles.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page.locator('.player-captions')).toContainText('A quiet morning in the forest.')
+  const captionBounds = await page.locator('.player-captions').boundingBox()
+  const timelineBounds = await player.locator('.player-progress').boundingBox()
+  expect(captionBounds && timelineBounds && captionBounds.y + captionBounds.height < timelineBounds.y).toBe(true)
+  await capture(page, testInfo, 'player-captions')
+
+  await player.getByRole('button', { name: 'Watch together' }).click()
+  const together = page.getByRole('dialog', { name: 'Watch together' })
+  await expect(together.getByText('Not in a room', { exact: true })).toBeVisible()
+  await capture(page, testInfo, 'player-together-idle')
+})
+
+test('an unreadable direct stream shows retry and back', async ({ page }, testInfo) => {
+  await openDetail(page, 'Fixture Movie One', { streams: 'broken' })
+  await page.route('**/broken.mp4', (route) => route.fulfill({ contentType: 'video/mp4', body: 'invalid' }))
+  await page.getByRole('button', { name: 'Play', exact: true }).click()
+  await page.getByRole('button', { name: /Big Buck Bunny trailer/ }).click()
+  await expect(page.getByRole('heading', { name: 'Video could not play' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Retry video' })).toBeVisible()
+  await capture(page, testInfo, 'player-direct-error')
+})
+
+test('the player opens a direct stream with addon request headers', async ({ page }) => {
+  await openDetail(page, 'Fixture Movie One', { streams: 'headers' })
+  await page.route(protectedTrailer, async (route) => {
+    expect(route.request().headers()['x-fixture-video']).toBe('play')
+    const response = await route.fetch({ url: trailer, headers: { accept: 'video/mp4' } })
+    await route.fulfill({ contentType: 'video/mp4', body: await response.body() })
+  })
+  await page.getByRole('button', { name: 'Play', exact: true }).click()
+  await page.getByRole('button', { name: /Big Buck Bunny trailer/ }).click()
+  await expect(page.locator('video')).toHaveAttribute('src', /^blob:/)
+  await expect.poll(() => page.locator('video').evaluate((element: HTMLVideoElement) => element.videoWidth)).toBeGreaterThan(1)
+})
+
+test('the player opens an HLS playlist and fills the buffer', async ({ page }, testInfo) => {
+  await openDetail(page, 'Fixture Movie One', { streams: 'hls' })
+  await page.getByRole('button', { name: 'Play', exact: true }).click()
+  await page.getByRole('button', { name: /Big Buck Bunny trailer/ }).click()
+  const video = page.locator('video')
+  await expect(video).toHaveAttribute('src', /^blob:/)
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) =>
+    element.videoWidth > 1 && element.buffered.length > 0), { timeout: 25_000 }).toBe(true)
+  await video.evaluate((element: HTMLVideoElement) => { element.pause(); element.currentTime = 20 })
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) =>
+    !element.seeking && element.readyState >= 2 && Math.abs(element.currentTime - 20) < .75),
+  { timeout: 25_000 }).toBe(true)
+  await capture(page, testInfo, 'player-hls')
 })
 
 // ---------------------------------------------------------------------------------------------

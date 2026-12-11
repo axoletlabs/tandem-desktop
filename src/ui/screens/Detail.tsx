@@ -1,6 +1,7 @@
 import { ChevronDown, Play, Star } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { Episode, MediaType, MetaDetail, MetaPreview, StreamSource } from '../../core/models/stremio'
+import type { PlayableTitle } from '../../core/playback/source'
 import type { CatalogRepository } from '../../core/stremio/catalogRepository'
 import { Artwork } from '../components/Artwork'
 import { Feedback } from '../components/Feedback'
@@ -16,7 +17,7 @@ export function Detail({ type, id, preview, repository, onSelectSource, onReques
   id: string
   preview?: MetaPreview
   repository: CatalogRepository
-  onSelectSource?: (source: StreamSource, title: string, poster?: string) => void
+  onSelectSource?: (source: StreamSource, selection: Omit<PlayableTitle, 'source'>) => string | void
   onRequestTitle?: (item: MetaPreview) => void
 }) {
   const [state, setState] = useState<DetailState>({ status: 'loading' })
@@ -59,7 +60,7 @@ export function Detail({ type, id, preview, repository, onSelectSource, onReques
 function DetailContent({ detail, repository, onSelectSource, onRequestTitle }: {
   detail: MetaDetail
   repository: CatalogRepository
-  onSelectSource?: (source: StreamSource, title: string, poster?: string) => void
+  onSelectSource?: (source: StreamSource, selection: Omit<PlayableTitle, 'source'>) => string | void
   onRequestTitle?: (item: MetaPreview) => void
 }) {
   const seasons = [...new Set(detail.videos.map((episode) => episode.season))].sort((a, b) => a - b)
@@ -115,9 +116,16 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle }: {
       )}
       {showSources && <Sources repository={repository} type={detail.type} id={selected?.id ?? detail.id}
         title={selected?.title ?? detail.name} onClose={() => setShowSources(false)}
-        onSelectSource={onSelectSource
-          ? (source) => onSelectSource(source, selected?.title ?? detail.name, detail.poster ?? undefined)
-          : undefined} />}
+        onSelectSource={onSelectSource ? (source) => {
+          const error = onSelectSource(source, {
+            title: selected ? `${detail.name} · ${selected.title}` : detail.name,
+            poster: selected?.thumbnail ?? detail.poster ?? undefined,
+            media: { type: detail.type, id: selected?.id ?? detail.id },
+            episode: selected ? { season: selected.season, episode: selected.episode } : undefined,
+          })
+          if (!error) setShowSources(false)
+          return error
+        } : undefined} />}
     </>
   )
 }

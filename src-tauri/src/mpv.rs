@@ -1,0 +1,987 @@
+//! Native libmpv playback for Windows.
+//!
+//! libmpv renders into its own child HWND inside the Tauri window. The window
+//! handle is passed to mpv as `wid` before initialization, then mpv's child is
+//! pushed to the bottom of the z-order so the transparent WebView2 surface (and
+//! the React UI it paints) stays above the video. This is the same embedding
+//! model documented by nini22P/tauri-plugin-libmpv; see
+//! `vendor/libmpv-plugin/` for the MPL-2.0 reference files.
+//!
+//! libmpv2 calls the LGPL build of libmpv through a delayed DLL import.
+//! Probe that DLL before creating a player so WebView playback remains available
+//! when the runtime is absent.
+
+use std::{
+    collections::HashMap,
+    ffi::{c_ulong, c_void},
+    path::PathBuf,
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
+    time::{Duration, Instant},
+};
+
+use libmpv2::Mpv;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, State};
+
+const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn check_runtime() -> bool {
+    static LIBRARY: OnceLock<Option<libloading::Library>> = OnceLock::new();
+    LIBRARY
+        .get_or_init(|| {
+            for path in library_candidates() {
+                let Ok(library) = (unsafe { libloading::Library::new(&path) }) else {
+                    continue;
+                };
+                // Read the client API version through the probe first, then
+                // let go of the symbol before the library handle is stored.
+                let api = match unsafe {
+                    library.get::<unsafe extern "C" fn() -> c_ulong>(b"mpv_client_api_version\0")
+                } {
+                    Ok(version) => unsafe { version() },
+                    Err(_) => continue,
+                };
+                if api >= libmpv2::MPV_CLIENT_API_VERSION
+                    && api >> 16 == libmpv2::MPV_CLIENT_API_MAJOR
+                {
+                    // libmpv2's imports are delay-loaded by base name, so make
+                    // the directory the probe found the DLL in part of the
+                    // process search path before the first mpv call.
+                    if let Some(directory) = path.parent() {
+                        windows::add_dll_directory(directory);
+                    }
+                    return Some(library);
+                }
+            }
+            None
+        })
+        .is_some()
+}
+
+fn library_candidates() -> Vec<PathBuf> {
+    const LIBRARY: &str = "libmpv-2.dll";
+    let mut paths = Vec::new();
+
+    if let Some(path) = std::env::var_os("TANDEM_LIBMPV_PATH") {
+        let path = PathBuf::from(path);
+        let name_matches = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case(LIBRARY));
+        if path.is_absolute() && name_matches {
+            paths.push(path);
+        }
+    }
+
+    if let Ok(executable) = std::env::current_exe() {
+        if let Some(directory) = executable.parent() {
+            paths.push(directory.join(LIBRARY));
+            paths.push(directory.join("lib").join(LIBRARY));
+            paths.push(directory.join("resources").join(LIBRARY));
+            paths.push(directory.join("resources").join("lib").join(LIBRARY));
+        }
+    }
+
+    // Dev builds run from target/debug or target/release; the checkout copy is
+    // the most convenient place to drop the DLL while developing.
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    paths.push(manifest.join("lib").join(LIBRARY));
+    paths.push(manifest.join("vendor").join("libmpv").join(LIBRARY));
+
+    paths
+}
+
+#[derive(Clone, Default)]
+pub struct MpvState(Arc<Mutex<Option<MpvInstance>>>);
+
+impl MpvState {
+    fn lock(&self) -> MutexGuard<'_, Option<MpvInstance>> {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+struct MpvInstance {
+    context: Mpv,
+    pending_url: Option<String>,
+    pending_position: Option<f64>,
+    pending_subtitles: Vec<VideoSubtitle>,
+    subtitles_for: Option<String>,
+    last_error: Option<String>,
+    load_started: Option<Instant>,
+    window_below: Option<i64>,
+}
+
+impl MpvInstance {
+    fn create(window_handle: i64) -> Result<Self, String> {
+        let context = Mpv::with_initializer(|options| {
+            options.set_option("wid", window_handle)?;
+            options.set_option("vo", "gpu")?;
+            for (name, value) in [
+                ("hwdec", "auto-safe"),
+                ("idle", "yes"),
+                ("keep-open", "yes"),
+                ("force-window", "yes"),
+                ("osc", "no"),
+                ("osd-level", "0"),
+                ("input-default-bindings", "no"),
+                ("input-vo-keyboard", "no"),
+                ("input-cursor", "no"),
+                ("input-media-keys", "no"),
+                ("focus-on", "never"),
+                ("cursor-autohide", "no"),
+                ("terminal", "no"),
+                ("config", "no"),
+                ("ytdl", "no"),
+                ("hr-seek", "yes"),
+                ("user-agent", "Tandem/0.1"),
+            ] {
+                let _ = options.set_option(name, value);
+            }
+            Ok(())
+        }).map_err(|error| error.to_string())?;
+        let _ = context.set_property("pause", true);
+        let mut instance = Self {
+            context,
+            pending_url: None,
+            pending_position: None,
+            pending_subtitles: Vec::new(),
+            subtitles_for: None,
+            last_error: None,
+            load_started: None,
+            window_below: None,
+        };
+        instance.try_attach_below();
+        Ok(instance)
+    }
+
+    fn load(&mut self, request: VideoLoad) -> Result<(), String> {
+        self.pending_url = Some(request.url.clone());
+        self.pending_position = request.position.filter(|position| *position > 0.0);
+        self.pending_subtitles = request.subtitles;
+        self.subtitles_for = None;
+        self.last_error = None;
+        self.load_started = Some(Instant::now());
+        // The video output can recreate its child window on load. Let the
+        // next snapshot put the new one back under the WebView.
+        self.window_below = None;
+
+        let _ = self.context.command("stop", &[]);
+        self.apply_headers(&request.headers);
+
+        match self.pending_position {
+            Some(position) => {
+                let _ = self.context.set_property("start", position.to_string().as_str());
+            }
+            None => {
+                let _ = self.context.set_property("start", "0");
+            }
+        }
+
+        let autoplay = request.autoplay.unwrap_or(true);
+        let _ = self.context.set_property("pause", if autoplay { "no" } else { "yes" });
+
+        self.context.command("loadfile", &[&request.url, "replace"]).map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    fn apply_headers(&self, headers: &HashMap<String, String>) {
+        let mut fields = Vec::new();
+        let mut user_agent = None;
+        let mut referrer = None;
+
+        // Clear values from the previous load first. Streams from different
+        // addons must not inherit each other's identity headers.
+        let _ = self.context.set_property("user-agent", "Tandem/0.1");
+        let _ = self.context.set_property("referrer", "");
+
+        for (name, value) in headers {
+            let name = name.trim();
+            if name.is_empty() {
+                continue;
+            }
+            let value = value.replace(['\r', '\n'], " ");
+            if name.eq_ignore_ascii_case("user-agent") {
+                user_agent = Some(value);
+            } else if name.eq_ignore_ascii_case("referer") || name.eq_ignore_ascii_case("referrer") {
+                referrer = Some(value);
+            } else {
+                // `http-header-fields` is a comma separated list option. A
+                // backslash before the comma keeps it inside the value.
+                fields.push(format!("{name}: {}", value.replace(',', "\\,")));
+            }
+        }
+
+        if let Some(value) = user_agent {
+            let _ = self.context.set_property("user-agent", value.as_str());
+        }
+        if let Some(value) = referrer {
+            let _ = self.context.set_property("referrer", value.as_str());
+        }
+        let _ = self.context.set_property("http-header-fields", fields.join(",").as_str());
+    }
+
+    fn apply_pending_subtitles(&mut self) {
+        if self.subtitles_for == self.pending_url {
+            return;
+        }
+        let Some(url) = self.pending_url.clone() else {
+            return;
+        };
+
+        let subtitles = self.pending_subtitles.clone();
+        for subtitle in &subtitles {
+            let mut args = vec![
+                "sub-add",
+                subtitle.url.as_str(),
+                "auto",
+            ];
+            let label = if subtitle.label.is_empty() {
+                subtitle.id.as_str()
+            } else {
+                subtitle.label.as_str()
+            };
+            if !label.is_empty() || subtitle.language.is_some() {
+                args.push(label);
+                if let Some(language) = subtitle.language.as_deref() {
+                    args.push(language);
+                }
+            }
+            let _ = self.context.command("sub-add", &args);
+        }
+
+        self.subtitles_for = Some(url);
+    }
+
+    fn try_attach_below(&mut self) {
+        let Some(window) = self.context.get_property::<i64>("window-id").ok().filter(|id| *id > 0) else {
+            return;
+        };
+        if self.window_below != Some(window) {
+            windows::set_bottom(window);
+            self.window_below = Some(window);
+        }
+    }
+
+    fn snapshot(&mut self) -> MpvSnapshot {
+        self.try_attach_below();
+        let context = &self.context;
+
+        let idle = context.get_property::<bool>("idle-active").ok().unwrap_or(true);
+        let path = context.get_property::<String>("path").ok().unwrap_or_default();
+        let duration = context.get_property::<f64>("duration").ok()
+            .filter(|duration| duration.is_finite() && *duration > 0.0)
+            .unwrap_or(0.0);
+        let ended = context.get_property::<bool>("eof-reached").ok().unwrap_or(false);
+        // mpv leaves idle-active false as soon as a file is being opened.
+        // Wait for real metadata, a decoded frame, or measurable progress so
+        // the UI does not show playback controls over an empty window.
+        let width = context.get_property::<i64>("video-params/w").ok().unwrap_or(0);
+        let mut position = context.get_property::<f64>("time-pos").ok()
+            .filter(|position| position.is_finite())
+            .unwrap_or(0.0)
+            .max(0.0);
+        let ready = !idle
+            && !path.is_empty()
+            && (duration > 0.0 || width > 0 || ended || position > 0.0);
+
+        if ready {
+            if let Some(target) = self.pending_position.take() {
+                if (position - target).abs() > 1.5 {
+                    let _ = context.command("seek", &[&target.to_string(), "absolute"]);
+                }
+            }
+            self.load_started = None;
+            self.apply_pending_subtitles();
+        } else if self.last_error.is_none() {
+            if let Some(started) = self.load_started {
+                if started.elapsed() > LOAD_TIMEOUT {
+                    self.last_error = Some(
+                        "mpv did not start playback within 30 seconds. Check the stream URL, \
+                         request headers, and the bundled libmpv build."
+                            .to_string(),
+                    );
+                }
+            }
+        }
+
+        if position == 0.0 && ended && duration > 0.0 {
+            position = duration;
+        }
+
+        let context = &self.context;
+        let paused = context.get_property::<bool>("pause").ok().unwrap_or(true);
+        let paused_for_cache = context.get_property::<bool>("paused-for-cache").ok().unwrap_or(false);
+        let buffering = paused_for_cache;
+        let playing = ready && !paused && !ended && !buffering;
+
+        let cache_end = context.get_property::<f64>("demuxer-cache-time").ok()
+            .filter(|time| time.is_finite() && *time > 0.0)
+            .unwrap_or(0.0);
+        let buffered = if ready && cache_end > 0.0 {
+            vec![TimeRange {
+                start: 0.0,
+                end: if duration > 0.0 {
+                    cache_end.min(duration)
+                } else {
+                    cache_end
+                },
+            }]
+        } else {
+            Vec::new()
+        };
+
+        let volume = context.get_property::<f64>("volume").ok()
+            .filter(|volume| volume.is_finite())
+            .unwrap_or(100.0)
+            .clamp(0.0, 100.0)
+            / 100.0;
+        let muted = context.get_property::<bool>("mute").ok().unwrap_or(false);
+
+        let tracks = if ready {
+            self.track_list()
+        } else {
+            Vec::new()
+        };
+
+        MpvSnapshot {
+            ready,
+            playing,
+            buffering,
+            ended,
+            position,
+            duration,
+            buffered,
+            volume,
+            muted,
+            tracks,
+            error: self.last_error.clone(),
+        }
+    }
+
+    fn track_list(&self) -> Vec<VideoTrack> {
+        let count = self.context.get_property::<i64>("track-list/count").ok()
+            .unwrap_or(0)
+            .clamp(0, 128);
+        let mut tracks = Vec::new();
+        let mut audio = 0;
+        let mut subtitle = 0;
+
+        for index in 0..count {
+            let prefix = format!("track-list/{index}");
+            let kind = self.context.get_property::<String>(&format!("{prefix}/type")).ok()
+                .unwrap_or_default();
+            let kind = match kind.as_str() {
+                "audio" => {
+                    audio += 1;
+                    "audio"
+                }
+                "sub" => {
+                    subtitle += 1;
+                    "subtitle"
+                }
+                _ => continue,
+            };
+
+            let id = self.context.get_property::<String>(&format!("{prefix}/id")).ok()
+                .unwrap_or_default();
+            if id.is_empty() {
+                continue;
+            }
+            let language = self.context.get_property::<String>(&format!("{prefix}/lang")).ok()
+                .filter(|language| !language.is_empty());
+            let title = self.context.get_property::<String>(&format!("{prefix}/title")).ok()
+                .filter(|title| !title.is_empty());
+            let label = title.unwrap_or_else(|| {
+                if kind == "audio" {
+                    format!("Audio {audio}")
+                } else {
+                    format!("Subtitle {subtitle}")
+                }
+            });
+            let selected = self.context.get_property::<bool>(&format!("{prefix}/selected")).ok()
+                .unwrap_or(false);
+
+            tracks.push(VideoTrack {
+                id,
+                kind: kind.to_string(),
+                label,
+                language,
+                selected,
+            });
+        }
+
+        tracks
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoLoad {
+    pub url: String,
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
+    #[serde(default)]
+    pub autoplay: Option<bool>,
+    #[serde(default)]
+    pub position: Option<f64>,
+    #[serde(default)]
+    pub subtitles: Vec<VideoSubtitle>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoSubtitle {
+    #[serde(default)]
+    pub id: String,
+    pub url: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub language: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimeRange {
+    pub start: f64,
+    pub end: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoTrack {
+    pub id: String,
+    pub kind: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MpvSnapshot {
+    pub ready: bool,
+    pub playing: bool,
+    pub buffering: bool,
+    pub ended: bool,
+    pub position: f64,
+    pub duration: f64,
+    pub buffered: Vec<TimeRange>,
+    pub volume: f64,
+    pub muted: bool,
+    pub tracks: Vec<VideoTrack>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl Default for MpvSnapshot {
+    fn default() -> Self {
+        Self {
+            ready: false,
+            playing: false,
+            buffering: false,
+            ended: false,
+            position: 0.0,
+            duration: 0.0,
+            buffered: Vec::new(),
+            volume: 1.0,
+            muted: false,
+            tracks: Vec::new(),
+            error: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubtitleStyleRequest {
+    #[serde(default)]
+    pub foreground: String,
+    #[serde(default)]
+    pub background_color: String,
+    #[serde(default)]
+    pub background_opacity: Option<f64>,
+    #[serde(default)]
+    pub font: String,
+    #[serde(default)]
+    pub weight: String,
+    #[serde(default)]
+    pub edge: String,
+    #[serde(default)]
+    pub scale: Option<f64>,
+    #[serde(default)]
+    pub position: Option<f64>,
+    #[serde(default)]
+    pub alignment: String,
+    #[serde(default)]
+    pub edge_color: String,
+    #[serde(default)]
+    pub edge_size: Option<f64>,
+}
+
+#[tauri::command]
+pub async fn mpv_available() -> bool {
+    check_runtime()
+}
+
+#[tauri::command]
+pub async fn mpv_init(
+    app: AppHandle,
+    state: State<'_, MpvState>,
+    window_label: String,
+) -> Result<(), String> {
+    let mut instance = state.lock();
+    if instance.is_some() {
+        return Ok(());
+    }
+
+    if !check_runtime() {
+        return Err("The Windows libmpv playback runtime is unavailable.".to_string());
+    }
+    let window = app
+        .get_webview_window(&window_label)
+        .ok_or_else(|| format!("Tandem window '{window_label}' was not found."))?;
+    let handle = window
+        .hwnd()
+        .map_err(|error| format!("Could not read the Tandem window handle: {error}"))?;
+    let window_handle = handle.0 as i64;
+    // Re-assert the transparent client area before the video output parents
+    // itself to the window; otherwise an opaque client area would cover mpv.
+    windows::ensure_transparent(window_handle);
+    *instance = Some(MpvInstance::create(window_handle)?);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn mpv_load(state: State<'_, MpvState>, request: VideoLoad) -> Result<(), String> {
+    let mut instance = state.lock();
+    let instance = instance
+        .as_mut()
+        .ok_or_else(|| "Native mpv is not initialized.".to_string())?;
+    instance.load(request)
+}
+
+#[tauri::command]
+pub async fn mpv_play(state: State<'_, MpvState>) -> Result<(), String> {
+    let mut instance = state.lock();
+    let instance = instance
+        .as_mut()
+        .ok_or_else(|| "Native mpv is not initialized.".to_string())?;
+
+    if instance.context.get_property::<bool>("eof-reached").ok().unwrap_or(false) {
+        let _ = instance.context.command("seek", &["0", "absolute"]);
+    }
+    instance.context.set_property("pause", "no").map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn mpv_pause(state: State<'_, MpvState>) -> Result<(), String> {
+    let mut instance = state.lock();
+    let instance = instance
+        .as_mut()
+        .ok_or_else(|| "Native mpv is not initialized.".to_string())?;
+    instance.context.set_property("pause", "yes").map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn mpv_seek(state: State<'_, MpvState>, seconds: f64) -> Result<(), String> {
+    if !seconds.is_finite() {
+        return Err("Seek position must be a finite number.".to_string());
+    }
+    let mut instance = state.lock();
+    let instance = instance
+        .as_mut()
+        .ok_or_else(|| "Native mpv is not initialized.".to_string())?;
+    instance.context.command("seek", &[&seconds.max(0.0).to_string(), "absolute"]).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn mpv_set_rate(state: State<'_, MpvState>, rate: f64) -> Result<(), String> {
+    if !rate.is_finite() || rate <= 0.0 {
+        return Err("Playback rate must be greater than zero.".to_string());
+    }
+    let mut instance = state.lock();
+    let instance = instance
+        .as_mut()
+        .ok_or_else(|| "Native mpv is not initialized.".to_string())?;
+    instance.context.set_property("speed", rate.clamp(0.01, 100.0).to_string().as_str()).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn mpv_set_volume(state: State<'_, MpvState>, volume: f64) -> Result<(), String> {
+    if !volume.is_finite() {
+        return Err("Volume must be a finite number.".to_string());
+    }
+    let mut instance = state.lock();
+    let instance = instance
+        .as_mut()
+        .ok_or_else(|| "Native mpv is not initialized.".to_string())?;
+    instance.context.set_property("volume",
+        volume.clamp(0.0, 1.0) * 100.0,
+    ).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn mpv_set_muted(state: State<'_, MpvState>, muted: bool) -> Result<(), String> {
+    let mut instance = state.lock();
+    let instance = instance
+        .as_mut()
+        .ok_or_else(|| "Native mpv is not initialized.".to_string())?;
+    instance.context.set_property("mute", if muted { "yes" } else { "no" }).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn mpv_select_track(
+    state: State<'_, MpvState>,
+    kind: String,
+    id: Option<String>,
+) -> Result<(), String> {
+    let property = match kind.as_str() {
+        "audio" => "aid",
+        "subtitle" => "sid",
+        _ => return Err(format!("Unknown track kind '{kind}'.")),
+    };
+    let mut instance = state.lock();
+    let instance = instance
+        .as_mut()
+        .ok_or_else(|| "Native mpv is not initialized.".to_string())?;
+    let value = id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && *value != "no")
+        .unwrap_or("no");
+    instance.context.set_property(property, value).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn mpv_set_subtitle_style(
+    state: State<'_, MpvState>,
+    style: SubtitleStyleRequest,
+) -> Result<(), String> {
+    let mut instance = state.lock();
+    let instance = instance
+        .as_mut()
+        .ok_or_else(|| "Native mpv is not initialized.".to_string())?;
+    apply_subtitle_style(&instance.context, &style)
+}
+
+#[tauri::command]
+pub async fn mpv_state(state: State<'_, MpvState>) -> Result<MpvSnapshot, String> {
+    let mut instance = state.lock();
+    let Some(instance) = instance.as_mut() else {
+        return Ok(MpvSnapshot::default());
+    };
+    Ok(instance.snapshot())
+}
+
+#[tauri::command]
+pub async fn mpv_close(state: State<'_, MpvState>) -> Result<(), String> {
+    let mut instance = state.lock();
+    let _ = instance.take();
+    Ok(())
+}
+
+fn apply_subtitle_style(
+    context: &Mpv,
+    style: &SubtitleStyleRequest,
+) -> Result<(), String> {
+    let edge_size = style.edge_size.unwrap_or(2.0).clamp(0.0, 20.0);
+    let scale = style.scale.unwrap_or(1.0).clamp(0.05, 10.0);
+    // SubtitleStyle.position is 0 at the top of the screen and 100 at the
+    // bottom. mpv's sub-pos uses the same direction: 0 is the top and 100 is
+    // its usual bottom margin, so the value maps directly.
+    let position = style.position.unwrap_or(91.0).clamp(0.0, 100.0);
+    let alignment = match style.alignment.as_str() {
+        "start" => "left",
+        "end" => "right",
+        _ => "center",
+    };
+    let font = match style.font.as_str() {
+        "serif" => "Georgia",
+        "mono" => "Consolas",
+        "rounded" => "Candara",
+        _ => "Segoe UI",
+    };
+    let (border_size, shadow_offset) = match style.edge.as_str() {
+        "none" => (0.0, 0.0),
+        "shadow" => (0.0, edge_size),
+        "raised" => (edge_size, edge_size * 0.8),
+        _ => (edge_size, 0.0),
+    };
+
+    let foreground = rgba_numeric(&style.foreground, (255, 255, 255), 1.0);
+    let outline = rgba_numeric(&style.edge_color, (0, 0, 0), 1.0);
+    let shadow = rgba_numeric(&style.edge_color, (0, 0, 0), 0.75);
+    let background = subtitle_background(style);
+
+    // mpv's sub-scale is a multiplier. It uses percentage positions and
+    // applies the style to ASS subtitles only when overriding is forced.
+    let mut properties = vec![
+        ("sub-color", foreground),
+        ("sub-outline-color", outline.clone()),
+        ("sub-font", font.to_string()),
+        ("sub-bold", if style.weight == "bold" { "yes" } else { "no" }.to_string()),
+        ("sub-scale", format!("{scale:.2}")),
+        ("sub-pos", format!("{position:.4}")),
+        ("sub-align-x", alignment.to_string()),
+        ("sub-align-y", "bottom".to_string()),
+        ("sub-ass-override", "force".to_string()),
+        ("sub-outline-size", format!("{border_size:.4}")),
+        ("sub-shadow-offset", format!("{shadow_offset:.4}")),
+    ];
+
+    // A visible subtitle background replaces the outline with a box. Without
+    // one, mpv's shadow slot carries the edge colour instead.
+    match background {
+        Some(color) => {
+            properties.push(("sub-back-color", color));
+            properties.push(("sub-border-style", "background-box".to_string()));
+        }
+        None => {
+            properties.push(("sub-back-color", shadow));
+            properties.push(("sub-border-style", "outline-and-shadow".to_string()));
+        }
+    }
+
+    // Legacy option names used by older libmpv builds. A build that does not
+    // know them ignores the individual assignments.
+    properties.push(("sub-border-color", outline));
+    properties.push(("sub-border-size", format!("{border_size:.4}")));
+
+    for (name, value) in properties {
+        let _ = context.set_property(name, value.as_str());
+    }
+    Ok(())
+}
+
+fn subtitle_background(style: &SubtitleStyleRequest) -> Option<String> {
+    let opacity = style.background_opacity.unwrap_or(0.0).clamp(0.0, 1.0);
+    if opacity <= 0.005 {
+        return None;
+    }
+    let (red, green, blue, _) = parse_css_color(&style.background_color)?;
+    Some(format!(
+        "{:.4}/{:.4}/{:.4}/{opacity:.4}",
+        red as f64 / 255.0,
+        green as f64 / 255.0,
+        blue as f64 / 255.0
+    ))
+}
+
+fn rgba_numeric(value: &str, fallback: (u8, u8, u8), alpha: f64) -> String {
+    let (red, green, blue, _) =
+        parse_css_color(value).unwrap_or((fallback.0, fallback.1, fallback.2, 255));
+    format!(
+        "{:.4}/{:.4}/{:.4}/{:.4}",
+        red as f64 / 255.0,
+        green as f64 / 255.0,
+        blue as f64 / 255.0,
+        alpha.clamp(0.0, 1.0)
+    )
+}
+
+fn parse_css_color(value: &str) -> Option<(u8, u8, u8, u8)> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if let Some(hex) = value.strip_prefix('#') {
+        if !hex.is_ascii() {
+            return None;
+        }
+        return match hex.len() {
+            3 => {
+                let red = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
+                let green = u8::from_str_radix(&hex[1..2], 16).ok()? * 17;
+                let blue = u8::from_str_radix(&hex[2..3], 16).ok()? * 17;
+                Some((red, green, blue, 255))
+            }
+            4 => {
+                let red = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
+                let green = u8::from_str_radix(&hex[1..2], 16).ok()? * 17;
+                let blue = u8::from_str_radix(&hex[2..3], 16).ok()? * 17;
+                let alpha = u8::from_str_radix(&hex[3..4], 16).ok()? * 17;
+                Some((red, green, blue, alpha))
+            }
+            6 => {
+                let red = u8::from_str_radix(&hex[0..2], 16).ok()?;
+                let green = u8::from_str_radix(&hex[2..4], 16).ok()?;
+                let blue = u8::from_str_radix(&hex[4..6], 16).ok()?;
+                Some((red, green, blue, 255))
+            }
+            8 => {
+                let red = u8::from_str_radix(&hex[0..2], 16).ok()?;
+                let green = u8::from_str_radix(&hex[2..4], 16).ok()?;
+                let blue = u8::from_str_radix(&hex[4..6], 16).ok()?;
+                let alpha = u8::from_str_radix(&hex[6..8], 16).ok()?;
+                Some((red, green, blue, alpha))
+            }
+            _ => None,
+        };
+    }
+
+    let lower = value.to_ascii_lowercase();
+    if lower == "transparent" {
+        return Some((0, 0, 0, 0));
+    }
+    if let Some(rgb) = lower.strip_prefix("rgb(").and_then(|value| value.strip_suffix(')')) {
+        return parse_rgb_components(rgb, 255);
+    }
+    if let Some(rgba) = lower.strip_prefix("rgba(").and_then(|value| value.strip_suffix(')')) {
+        return parse_rgb_components(rgba, 255);
+    }
+
+    let named = match lower.as_str() {
+        "black" => (0, 0, 0),
+        "white" => (255, 255, 255),
+        "red" => (255, 0, 0),
+        "green" => (0, 128, 0),
+        "lime" => (0, 255, 0),
+        "blue" => (0, 0, 255),
+        "yellow" => (255, 255, 0),
+        "cyan" | "aqua" => (0, 255, 255),
+        "magenta" | "fuchsia" => (255, 0, 255),
+        "gray" | "grey" => (128, 128, 128),
+        "silver" => (192, 192, 192),
+        "orange" => (255, 165, 0),
+        _ => return None,
+    };
+    Some((named.0, named.1, named.2, 255))
+}
+
+fn parse_rgb_components(value: &str, max: u16) -> Option<(u8, u8, u8, u8)> {
+    let normalized = value.replace(',', " ").replace('/', " ");
+    let parts: Vec<&str> = normalized.split_whitespace().collect();
+    if parts.len() < 3 {
+        return None;
+    }
+    let component = |part: &str| -> Option<u8> {
+        if let Some(percent) = part.strip_suffix('%') {
+            let percent: f64 = percent.parse().ok()?;
+            Some((percent.clamp(0.0, 100.0) * max as f64 / 100.0).round() as u8)
+        } else {
+            let number: f64 = part.parse().ok()?;
+            Some(number.clamp(0.0, max as f64).round() as u8)
+        }
+    };
+    let red = component(parts[0])?;
+    let green = component(parts[1])?;
+    let blue = component(parts[2])?;
+    let alpha = parts
+        .get(3)
+        .map(|part| {
+            if let Some(percent) = part.strip_suffix('%') {
+                percent
+                    .parse::<f64>()
+                    .map(|value| (value.clamp(0.0, 100.0) * 2.55).round() as u8)
+                    .unwrap_or(255)
+            } else {
+                part.parse::<f64>()
+                    .map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
+                    .unwrap_or(255)
+            }
+        })
+        .unwrap_or(255);
+    Some((red, green, blue, alpha))
+}
+
+mod windows {
+    use super::c_void;
+
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_ASYNCWINDOWPOS: u32 = 0x4000;
+    const HWND_BOTTOM: isize = 1;
+
+    #[repr(C)]
+    struct BlurBehind {
+        flags: u32,
+        enable: i32,
+        region: *mut c_void,
+        transition_on_maximized: i32,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetDllDirectoryW(path: *const u16) -> i32;
+    }
+
+    /// Adds a directory to the DLL search path used by delay-loaded imports.
+    pub fn add_dll_directory(directory: &std::path::Path) {
+        use std::os::windows::ffi::OsStrExt;
+
+        let mut wide: Vec<u16> = directory.as_os_str().encode_wide().collect();
+        wide.push(0);
+        unsafe {
+            let _ = SetDllDirectoryW(wide.as_ptr());
+        }
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SetWindowPos(
+            window: *mut c_void,
+            insert_after: *mut c_void,
+            x: i32,
+            y: i32,
+            width: i32,
+            height: i32,
+            flags: u32,
+        ) -> i32;
+    }
+
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmEnableBlurBehindWindow(window: *mut c_void, blur: *const BlurBehind) -> i32;
+    }
+
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> *mut c_void;
+        fn DeleteObject(object: *mut c_void) -> i32;
+    }
+
+    /// Re-asserts the transparent client area tao sets when the window is
+    /// created. Some Windows versions only start compositing the DWM blur
+    /// region after the window is shown or resized, which would leave the mpv
+    /// child hidden behind an opaque client area.
+    pub fn ensure_transparent(window: i64) {
+        if window <= 0 {
+            return;
+        }
+        const DWM_BB_ENABLE: u32 = 0x1;
+        const DWM_BB_BLURREGION: u32 = 0x2;
+        unsafe {
+            let region = CreateRectRgn(0, 0, -1, -1);
+            let blur = BlurBehind {
+                flags: DWM_BB_ENABLE | DWM_BB_BLURREGION,
+                enable: 1,
+                region,
+                transition_on_maximized: 0,
+            };
+            let _ = DwmEnableBlurBehindWindow(window as usize as *mut c_void, &blur);
+            if !region.is_null() {
+                let _ = DeleteObject(region);
+            }
+        }
+    }
+
+    pub fn set_bottom(window: i64) {
+        if window <= 0 {
+            return;
+        }
+        unsafe {
+            let _ = SetWindowPos(
+                window as usize as *mut c_void,
+                HWND_BOTTOM as usize as *mut c_void,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+            );
+        }
+    }
+}

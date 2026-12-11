@@ -54,6 +54,7 @@ export type StreamSource = {
   url: string | null
   sources: string[]
   behaviorHints: Record<string, unknown> | null
+  subtitles?: SubtitleOption[]
 }
 
 /** One subtitle track an addon offers. `id` is the URL, so a pick survives a re-prepare. */
