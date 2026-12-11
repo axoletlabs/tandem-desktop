@@ -79,7 +79,8 @@ export function normalizeAddonUrl(raw: string): string | null {
       base = base.slice(0, -suffix.length).replace(/\/+$/, '')
     }
   }
-  if (base.length <= 'https://'.length) return null
+  const parsed = URL.parse(base)
+  if (!parsed || parsed.username || parsed.password) return null
   return base
 }
 

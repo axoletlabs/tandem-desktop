@@ -36,6 +36,7 @@ interface PlayerProps {
   onRoom: () => void
   onBrowseRequest: (movie: MovieRequest) => void
   onSource: (source: StreamSource, title: PlayableTitle) => string | void
+  onCheckpoint?: (selection: PlayableTitle, state: VideoState) => void
 }
 
 interface ReadySource {
@@ -59,7 +60,7 @@ function playbackError(error: unknown): string {
 export function Player(props: PlayerProps) {
   // The caller keys this surface to a source. Later room clock frames update the session only.
   const [selection] = useState(props.selection)
-  const { purpose, room, session, repository, onBack, onRoom, onBrowseRequest, onSource } = props
+  const { purpose, room, session, repository, onBack, onRoom, onBrowseRequest, onSource, onCheckpoint } = props
   const guest = purpose === 'guest'
   const host = purpose === 'host'
   const live = session.phase === 'live'
@@ -100,6 +101,8 @@ export function Player(props: PlayerProps) {
     let torrent: TorrentHandle | undefined
     let unsubscribe: (() => void) | undefined
     let statusTimer: number | undefined
+    let checkpointTimer: number | undefined
+    let lastCheckpoint = ''
     let prepared = false
     initialSync.current = true
     loadedMedia.current = undefined
@@ -117,6 +120,16 @@ export function Player(props: PlayerProps) {
       if (abort.signal.aborted || torrent?.id !== id) return
       setTorrentStatus(status)
       statusTimer = window.setTimeout(() => { void readTorrent(id) }, 1_000)
+    }
+
+    function checkpoint() {
+      if (guest || !selection.library || !open || !onCheckpoint) return
+      const current = open.getState()
+      if (!current.ready || current.duration <= 0) return
+      const stamp = `${Math.floor(current.position)}|${current.ended}`
+      if (lastCheckpoint === stamp) return
+      lastCheckpoint = stamp
+      onCheckpoint(selection, current)
     }
 
     async function prepare() {
@@ -141,7 +154,12 @@ export function Player(props: PlayerProps) {
         controller.current = next
         setEmbedded(nativeSurface)
         setAttached(true)
-        unsubscribe = next.subscribe(() => setState(next.getState()))
+        unsubscribe = next.subscribe(() => {
+          const current = next.getState()
+          setState(current)
+          if (current.ended) checkpoint()
+        })
+        if (!guest && selection.library) checkpointTimer = window.setInterval(checkpoint, 15_000)
         next.setVolume(savedVolume())
         next.setSubtitleStyle(currentStyle.current)
         const subtitleOptions = selection.media
@@ -152,12 +170,12 @@ export function Player(props: PlayerProps) {
         for (const track of videoSubtitles(subtitleOptions)) options.set(track.url, options.get(track.url) ?? track)
         const snapshot = room.getSession().lastState
         const sameSource = snapshot && (source.kind === 'direct' ? snapshot.streamUrl === source.url : snapshot.infoHash === source.request.infoHash)
-        const resume = purpose !== 'solo' && sameSource ? room.targetPosition(snapshot) : undefined
+        const resume = purpose !== 'solo' && sameSource ? room.targetPosition(snapshot) : selection.resumeAt
         loadedMedia.current = { torrent }
         prepared = true
         await next.load({
           url: href, headers: source.kind === 'direct' ? source.headers : undefined,
-          subtitles: [...options.values()], autoplay: !guest, position: resume,
+          subtitles: [...options.values()], autoplay: !guest && native.preferences.get('player-autoplay') !== 'off', position: resume,
         })
       } catch (reason) {
         stopTorrent()
@@ -169,6 +187,8 @@ export function Player(props: PlayerProps) {
     return () => {
       abort.abort()
       unsubscribe?.()
+      window.clearInterval(checkpointTimer)
+      checkpoint()
       const previous = room.getSession().lastState
       if (host && prepared && previous && open?.getState().playing) {
         room.broadcast({ ...previous, position: open.getState().position, playing: false, seq: nextSequence() })
@@ -177,7 +197,7 @@ export function Player(props: PlayerProps) {
       if (controller.current === open) controller.current = undefined
       stopTorrent()
     }
-  }, [repository, selection, room, guest, host, purpose, attempt, nextSequence])
+  }, [repository, selection, room, guest, host, purpose, attempt, nextSequence, onCheckpoint])
 
   const follow = useCallback((snapshot: PlaybackSnapshot, force = false) => {
     const video = controller.current

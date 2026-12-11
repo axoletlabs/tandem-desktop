@@ -18,6 +18,7 @@ export function fetchTransport(fetcher: typeof fetch, mapUrl = (url: string) => 
           body: request.body,
           signal,
           credentials: 'omit',
+          redirect: request.redirect,
         })
         return {
           status: response.status,

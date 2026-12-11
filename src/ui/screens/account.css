@@ -1,0 +1,45 @@
+.sheet.account-sheet { width: min(394px, calc(100vw - 48px)); }
+.account-sheet .sheet-content { padding: 20px; }
+.account-sheet .sheet-header { align-items: center; }
+.account-qr {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  padding: 8px 8px 0;
+  text-align: center;
+}
+.account-qr canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-control);
+}
+.account-help, .account-status, .account-error {
+  margin: 0;
+  font-size: var(--size-sub);
+  line-height: var(--line-sub);
+  color: var(--secondary);
+}
+.account-status { text-align: center; margin: 12px 0 0; }
+.account-error { color: var(--danger); padding-block: 4px; }
+.account-actions { display: flex; justify-content: end; gap: 8px; padding-top: 16px; }
+.account-actions:empty { display: none; }
+.account-actions > .control { min-height: 40px; }
+.account-actions > .account-danger { color: var(--danger); }
+.account-identity { display: flex; gap: 12px; align-items: center; min-width: 0; }
+.account-avatar {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--raised);
+  color: var(--label);
+  font-size: var(--size-body);
+}
+.account-identity-copy { display: grid; gap: 4px; min-width: 0; }
+.account-identity-copy strong, .account-identity-copy span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.account-identity-copy strong { font-weight: 600; }
+.account-identity-copy span { color: var(--secondary); font-size: var(--size-sub); }

@@ -15,11 +15,15 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "~2.13.0", features = [] }
 tauri-plugin-http = "2"
+tauri-plugin-opener = "2"
 if-addrs = "0.14"
 librqbit = { version = "9.1", features = ["http-api", "tracing-subscriber-utils"] }
 librqbit-dualstack-sockets = { version = "0.7", features = ["axum"] }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "sync", "time"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
 
 [target.'cfg(all(windows, target_env = "msvc"))'.dependencies]
 libloading = "0.8"

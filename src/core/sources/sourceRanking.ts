@@ -1,25 +1,14 @@
 import type { StreamSource } from '../models/stremio'
+import type { ReleaseInfo } from './releaseInfo'
+import { parseReleaseInfo } from './releaseInfo'
 
 export interface SourceEntry {
   source: StreamSource
   key: string
-  info: {
-    title: string
-    quality?: string
-    size?: string
-    seeders?: number
-  }
+  info: ReleaseInfo
 }
 
 const sizePattern = /\b(\d+(?:\.\d+)?)\s*(Gi?B|Mi?B)\b/i
-const seederPattern = /(?:👤|👥|⬆|⇧|Seeds?)\s*[:·]?\s*(\d+)/iu
-const qualities: ReadonlyArray<readonly [string, RegExp]> = [
-  ['4K', /\b(?:4K|2160p|UHD)\b/i],
-  ['1080p', /\b1080p\b/i],
-  ['720p', /\b720p\b/i],
-  ['480p', /\b480p\b/i],
-  ['CAM', /\b(?:CAM|HDCAM|TS)\b/i],
-]
 const qualityScores: Record<string, number> = { '1080p': 5, '720p': 4, '480p': 2, '4K': 1, CAM: 0 }
 
 export function sourceKey(source: StreamSource): string | undefined {
@@ -53,28 +42,23 @@ export function indexSources(sources: readonly StreamSource[], preferred?: strin
   for (const source of sources) {
     const key = sourceKey(source) ?? `fallback:${source.name}|${source.title}`
     if (unique.has(key)) continue
-    const filename = source.behaviorHints?.filename
-    const [title, ...titleMeta] = source.title.split('\n').map((line) => line.trim()).filter(Boolean)
-    const description = source.description ?? ''
-    const label = title || (typeof filename === 'string' ? filename.split('/').at(-1)?.trim() : undefined)
-      || description.split('\n')[0].trim() || source.name.split('\n')[0]
-    const metadata = [label, ...titleMeta, description].join(' ')
-    const size = metadata.match(sizePattern)
-    const seeders = metadata.match(seederPattern)?.[1]
-      ?? [...titleMeta, ...description.split('\n')]
-        .map((line) => line.match(/^\s*(\d{1,6})\s+(?=[\d.]+\s*(?:GB|MB))/i)?.[1])
-        .find(Boolean)
-    const quality = qualities.find(([, pattern]) => pattern.test(label))?.[0]
-      ?? qualities.find(([, pattern]) => pattern.test(source.name))?.[0]
-    unique.set(key, {
-      source, key,
-      info: {
-        title: label,
-        quality,
-        size: size ? `${size[1]} ${size[2].toUpperCase().replace('I', '')}` : undefined,
-        seeders: seeders === undefined ? undefined : Number(seeders),
-      },
-    })
+    const fileName = sourceFileName(source)
+    const info = parseReleaseInfo(source.name, source.title, source.description, fileName)
+    const hasTitle = source.title.split('\n').some((line) => line.trim())
+    const hasDescription = (source.description ?? '').split('\n').some((line) => line.trim())
+    if (!hasTitle && !hasDescription && fileName) {
+      // A Comet row with no title or description only has its torrent name; keep it whole so
+      // the file stays distinguishable instead of shrinking to the movie title.
+      info.title = fileName.split('/').at(-1)?.trim() || info.title
+    } else if (!info.title) {
+      info.title = source.name.split('\n')[0].trim()
+    }
+    unique.set(key, { source, key, info })
   }
   return rankSources([...unique.values()], preferred)
+}
+
+function sourceFileName(source: StreamSource): string | undefined {
+  const value = source.behaviorHints?.filename
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
 }

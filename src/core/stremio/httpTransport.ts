@@ -4,6 +4,7 @@ export interface HttpRequest {
   headers?: Record<string, string>
   body?: string
   timeoutMs?: number
+  redirect?: 'error' | 'follow'
 }
 
 export interface HttpResult {

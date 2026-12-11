@@ -621,9 +621,9 @@ test('Play opens the Sources dialog with fixture streams', async ({ page }, test
 
   const dialog = page.getByRole('dialog', { name: 'Sources', exact: true })
   await expect(dialog).toBeVisible()
-  await expect(dialog.getByText('Fixture 1080p', { exact: false })).toBeVisible()
-  await expect(dialog.getByText('Fixture 720p', { exact: false })).toBeVisible()
-  const source = dialog.getByRole('button', { name: /Fixture 1080p/ })
+  const source = dialog.getByRole('button', { name: /Fixture.*1080p/ })
+  await expect(source).toBeVisible()
+  await expect(dialog.getByRole('button', { name: /Fixture.*720p/ })).toBeVisible()
   await source.focus()
   await capture(page, testInfo, 'sources', { fullPage: false })
 
@@ -791,6 +791,130 @@ test('rail entry pages render and capture', async ({ page }, testInfo) => {
   await page.getByRole('link', { name: 'Discover', exact: true }).click()
   await expect(heading(page, 1, 'Discover')).toBeVisible()
   await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBe(0)
+})
+
+test('a Stremio QR approval signs in and loads the library and mirrored addons', async ({ page }, testInfo) => {
+  let approved = false
+  let canPullLibrary = false
+  const approvalUrl = 'https://link.stremio.com/QALB'
+  const authKey = 'tandem-test-session'
+  const movie = MOVIES[0]
+  const addon = { id: 'fixture.subtitle', name: 'Fixture subtitles', version: '1.0.0', resources: ['subtitles'], types: ['movie'] }
+  await installFixtures(page)
+  await page.context().route(approvalUrl, (route) => route.fulfill({ contentType: 'text/html', body: '<title>Stremio approval</title>' }))
+  await page.route('https://link.stremio.com/api/v2/**', (route) => {
+    const url = new URL(route.request().url())
+    return fulfillJson(route, url.pathname.endsWith('/create')
+      ? { result: { code: 'QALB', link: approvalUrl } }
+      : approved ? { authKey } : { error: { code: 101, message: 'Invalid or expired token' } })
+  })
+  await page.route('https://api.strem.io/api/**', (route) => {
+    const operation = new URL(route.request().url()).pathname.split('/').at(-1)
+    if (operation === 'loginWithToken') return fulfillJson(route, {
+      result: { authKey, user: { _id: 'fixture-account', fullname: 'Tandem Tester', email: 'tester@example.test' } },
+    })
+    if (operation === 'datastoreGet') return fulfillJson(route, !canPullLibrary ? {
+      error: { code: 2, message: 'Library is temporarily unavailable' },
+    } : {
+      result: [{
+        _id: movie.id, type: movie.type, name: movie.name, poster: movie.poster, _mtime: '2026-04-04T00:00:00Z',
+        state: { timeOffset: 96_000, duration: 7_200_000, video_id: movie.id },
+      }],
+    })
+    if (operation === 'addonCollectionGet') return fulfillJson(route, {
+      result: { addons: [{ transportUrl: 'https://addon.example/manifest.json', manifest: addon }] },
+    })
+    return fulfillJson(route, { result: { success: true } })
+  })
+  await page.goto('/#settings')
+  await page.getByRole('button', { name: /Stremio account Sign in/ }).click()
+  await expect(page.getByRole('img', { name: 'Stremio sign-in QR code' })).toBeVisible()
+  await expect(page.getByText('Waiting for Stremio…')).toBeVisible()
+  await capture(page, testInfo, 'account-qr')
+  const newTab = page.context().waitForEvent('page')
+  await page.getByRole('button', { name: 'Open sign-in link' }).click()
+  const approval = await newTab
+  await expect(approval).toHaveURL(approvalUrl)
+  await approval.close()
+  approved = true
+  const account = page.getByRole('dialog', { name: 'Stremio account' })
+  await expect(account.getByText('Tandem Tester', { exact: true })).toBeVisible()
+  await capture(page, testInfo, 'account-signed-in')
+  expect(await page.evaluate(() => localStorage.getItem('tandem.stremio.auth-key'))).toBe(authKey)
+  expect(await page.evaluate(() => localStorage.getItem('tandem.stremio.profile'))).not.toContain(authKey)
+  await account.getByRole('button', { name: 'Close account' }).click()
+  await page.getByRole('link', { name: 'Library', exact: true }).click()
+  await expect(page.getByRole('alert')).toHaveText('Could not sync your Stremio library.')
+  await expect(page.getByRole('heading', { name: 'Your library is empty' })).toHaveCount(0)
+  await capture(page, testInfo, 'library-sync-error')
+  canPullLibrary = true
+  await page.getByRole('button', { name: 'Sync library', exact: true }).click()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Resume Fixture Movie One' })).toBeVisible()
+  await expect(page.getByRole('button', { name: movie.name, exact: true })).toBeVisible()
+  await capture(page, testInfo, 'library-synced')
+  await page.getByRole('button', { name: 'Resume Fixture Movie One' }).click()
+  await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Remove from library' })).toHaveAttribute('aria-pressed', 'true')
+
+  await page.getByRole('link', { name: 'Addons', exact: true }).click()
+  await expect(page.getByText(addon.name, { exact: true })).toBeVisible()
+  await capture(page, testInfo, 'addons-mirrored')
+  await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: /Stremio account Tandem Tester/ }).click()
+  await account.getByRole('button', { name: 'Sign out', exact: true }).click()
+  await expect(account.getByText('Sign out of Stremio on this device?')).toBeVisible()
+  await capture(page, testInfo, 'account-sign-out')
+  await account.getByRole('button', { name: 'Sign out', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Sign in to Stremio' })).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('tandem.stremio.auth-key'))).toBeNull()
+})
+
+test('account linking offers a retry when Stremio returns no link', async ({ page }, testInfo) => {
+  await installFixtures(page)
+  await page.route('https://link.stremio.com/api/v2/create?*', (route) => fulfillJson(route, { result: {} }))
+  await page.goto('/#library')
+  await page.getByRole('button', { name: 'Sign in to Stremio' }).click()
+  await expect(page.getByRole('button', { name: 'Get a new link' })).toBeVisible()
+  await capture(page, testInfo, 'account-link-error')
+})
+
+test('addons install from a URL, can be disabled, and can be removed', async ({ page }, testInfo) => {
+  await installFixtures(page)
+  await page.addInitScript(() => localStorage.setItem('tandem.addons', JSON.stringify({ addons: [] })))
+  await page.route('https://addon.example/manifest.json', (route) => fulfillJson(route, {
+    id: 'fixture.subtitle', name: 'Fixture subtitles', version: '1.0.0', resources: ['subtitles'], types: ['movie'],
+  }))
+  await page.goto('/#addons')
+  await expect(page.getByText('No addons installed')).toBeVisible()
+  await capture(page, testInfo, 'addons-empty')
+  await page.getByLabel('Install from a URL').fill('bad link')
+  await page.getByRole('button', { name: 'Install addon' }).click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await capture(page, testInfo, 'addons-install-error')
+  await page.getByLabel('Install from a URL').fill('https://addon.example/manifest.json')
+  await page.getByRole('button', { name: 'Install addon' }).click()
+  const enabled = page.getByRole('switch', { name: 'Enable Fixture subtitles' })
+  await expect(enabled).toBeChecked()
+  await enabled.uncheck()
+  await expect(enabled).not.toBeChecked()
+  await capture(page, testInfo, 'addons-installed')
+  await page.getByRole('button', { name: 'Remove Fixture subtitles' }).click()
+  await expect(page.getByRole('dialog', { name: 'Remove Fixture subtitles?' })).toBeVisible()
+  await capture(page, testInfo, 'addons-remove')
+  await page.getByRole('button', { name: 'Remove addon', exact: true }).click()
+  await expect(page.getByText('No addons installed')).toBeVisible()
+})
+
+test('a watched mark and a saved film appear in the local library', async ({ page }, testInfo) => {
+  await openDetail(page, 'Fixture Movie One')
+  await page.getByRole('button', { name: 'Save to library' }).click()
+  await page.getByRole('button', { name: 'Mark watched' }).click()
+  await expect(page.getByRole('button', { name: 'Watched', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await capture(page, testInfo, 'detail-library')
+  await page.getByRole('link', { name: 'Library', exact: true }).click()
+  await expect(titleCard(page, 'Fixture Movie One')).toBeVisible()
+  await capture(page, testInfo, 'library-local')
 })
 
 // ---------------------------------------------------------------------------------------------

@@ -1,16 +1,18 @@
-import { ArrowLeft, Bookmark, Compass, Link2, Puzzle, Search as SearchIcon, Settings, X } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { ArrowLeft, Bookmark, Compass, Link2, Puzzle, Search as SearchIcon, Settings as SettingsIcon, X } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { MouseEvent } from 'react'
-import appPackage from '../../package.json' with { type: 'json' }
-import type { MediaType, MetaPreview, StreamSource } from '../core/models/stremio'
+import type { Episode, MediaType, MetaDetail, MetaPreview, StreamSource } from '../core/models/stremio'
 import { mediaUrl, playbackSourceKey, sourceForRoom, sourceForStream, videoSubtitles } from '../core/playback/source'
 import type { PlayableTitle } from '../core/playback/source'
+import type { VideoState } from '../core/playback/video'
+import { mediaItemFromPreview, progressKey } from '../core/library/stremioLibrary'
+import type { ContinueItem, MediaItem } from '../core/library/stremioLibrary'
 import type { MovieRequest } from '../core/room/roomModels'
 import { WatchRoom } from '../core/room/watchRoom'
 import { native } from '../native'
-import type { CatalogRail, CatalogRepository, TypeFilter as Filter } from '../core/stremio/catalogRepository'
+import { CatalogRepository } from '../core/stremio/catalogRepository'
+import type { CatalogRail, TypeFilter as Filter } from '../core/stremio/catalogRepository'
 import { CatalogSearch, cleanSearchInput, distinctTitles } from '../core/stremio/catalogSearch'
-import { Feedback } from './components/Feedback'
 import { TypeFilter } from './components/TypeFilter'
 import { Detail } from './screens/Detail'
 import { Discover } from './screens/Discover'
@@ -19,22 +21,27 @@ import { Player, playerKey } from './player/Player'
 import type { PlaybackPurpose } from './player/Player'
 import { Search } from './screens/Search'
 import { Together } from './screens/Together'
+import { AccountSheet } from './screens/AccountSheet'
+import { Addons } from './screens/Addons'
+import { Library, libraryPreview } from './screens/Library'
+import { Settings } from './screens/Settings'
+import { useStremio } from './useStremio'
 
 const destinations = [
   { id: 'discover', label: 'Discover', Icon: Compass },
   { id: 'library', label: 'Library', Icon: Bookmark },
   { id: 'together', label: 'Together', Icon: Link2 },
   { id: 'addons', label: 'Addons', Icon: Puzzle },
-  { id: 'settings', label: 'Settings', Icon: Settings },
+  { id: 'settings', label: 'Settings', Icon: SettingsIcon },
 ] as const
 
 type Page = (typeof destinations)[number]['id']
-type Route = { page: Page } | { page: 'detail'; type: MediaType; id: string }
+type Route = { page: Page } | { page: 'detail'; type: MediaType; id: string; episodeId?: string }
 
 function readRoute(): Route {
-  const [path, type, id] = window.location.hash.slice(1).split('/')
+  const [path, type, id, episodeId] = window.location.hash.slice(1).split('/')
   if (path === 'detail' && (type === 'movie' || type === 'series') && id) {
-    try { return { page: 'detail', type, id: decodeURIComponent(id) } }
+    try { return { page: 'detail', type, id: decodeURIComponent(id), episodeId: episodeId ? decodeURIComponent(episodeId) : undefined } }
     catch { return { page: 'discover' } }
   }
   return { page: destinations.find((destination) => destination.id === path)?.id ?? 'discover' }
@@ -42,7 +49,12 @@ function readRoute(): Route {
 
 type SearchResult = { key: string; items: MetaPreview[]; error: boolean }
 
-export function App({ repository }: { repository: CatalogRepository }) {
+export function App() {
+  const stremio = useStremio()
+  const { services, pushItem } = stremio
+  const repository = useMemo(() => new CatalogRepository(native.http, stremio.addonList.manifests, native.catalogCache),
+    [stremio.addonList.manifests])
+  const [accountSheet, setAccountSheet] = useState(false)
   const [route, setRoute] = useState(readRoute)
   const [room] = useState(() => new WatchRoom(native.room))
   const [roomScreening, setRoomScreening] = useState<PlayableTitle>()
@@ -79,6 +91,33 @@ export function App({ repository }: { repository: CatalogRepository }) {
   const hasQuery = term.length > 0
   const searchKey = JSON.stringify([term, filter, searchAttempt])
   const activeSearch = search?.key === searchKey ? search : undefined
+
+  const learnDetail = useCallback((detail: MetaDetail) => {
+    const item = mediaItemFromPreview(detail, detail.videos)
+    services.library.remember(item)
+    if (item.videos.length) {
+      services.library.rememberEpisodes(item.id, item.videos)
+      const watched = services.sync.watchedFromRemote(item)
+      if (watched.size > 0) services.library.addWatched(watched)
+    }
+  }, [services])
+
+  const checkpoint = useCallback((title: PlayableTitle, state: VideoState) => {
+    if (!title.library) return
+    const { item, episode } = title.library
+    const key = progressKey(item.id, episode)
+    const previous = services.library.entryFor(item.id, episode)
+    const finished = state.ended || state.position / state.duration >= .95
+    if (finished) {
+      services.library.finishProgress(key)
+      services.library.markWatched(key)
+      pushItem(item, { clearProgress: true })
+      return
+    }
+    services.library.saveProgress(item, episode, Math.round(state.position * 1_000), Math.round(state.duration * 1_000))
+    const progress = services.library.entryFor(item.id, episode)
+    if (progress || previous) pushItem(item, { progress, clearProgress: !progress })
+  }, [pushItem, services])
 
   const loadRails = useCallback((targets: readonly CatalogRail[]) => {
     for (const rail of targets) {
@@ -180,6 +219,24 @@ export function App({ repository }: { repository: CatalogRepository }) {
   function openTitle(item: MetaPreview) {
     previews.current.set(`${item.type}|${item.id}`, item)
     navigate(`#detail/${item.type}/${encodeURIComponent(item.id)}`, true)
+  }
+
+  function resumeTitle(entry: ContinueItem) {
+    const item = libraryPreview(entry.item)
+    previews.current.set(`${item.type}|${item.id}`, item)
+    const episode = entry.episode ? `/${encodeURIComponent(entry.episode.id)}` : ''
+    navigate(`#detail/${item.type}/${encodeURIComponent(item.id)}${episode}`, true)
+  }
+
+  function toggleLibrary(item: MediaItem) {
+    const inLibrary = !services.library.isInLibrary(item.id)
+    services.library.changeLibraryMembership(item, inLibrary)
+    pushItem(item, { inLibrary, removed: !inLibrary })
+  }
+
+  function toggleWatched(item: MediaItem, episode: Episode | null) {
+    services.library.toggleWatched(progressKey(item.id, episode))
+    pushItem(item, {})
   }
 
   function openPlayer(selection: PlayableTitle, purpose: PlaybackPurpose) {
@@ -307,46 +364,37 @@ export function App({ repository }: { repository: CatalogRepository }) {
           : <Discover rails={repository.rails} states={rails} filter={filter} onOpen={openTitle}
               retry={(rail) => loadRails(rail ? [rail] : repository.rails)} />)}
         {route.page === 'detail' && (
-          <Detail key={`${route.type}|${route.id}`} type={route.type} id={route.id} repository={repository}
+          <Detail key={`${route.type}|${route.id}|${route.episodeId ?? ''}`} type={route.type} id={route.id}
+            episodeId={route.episodeId} repository={repository}
             preview={previews.current.get(`${route.type}|${route.id}`)}
+            library={{ saved: stremio.shelf.library.some((item) => item.id === route.id), watched: stremio.shelf.watched,
+              progress: stremio.shelf.progress, onLoad: learnDetail, onSave: toggleLibrary, onWatch: toggleWatched }}
             onSelectSource={guest ? undefined : screenSource} onRequestTitle={guest ? requestMovie : undefined} />
         )}
         {route.page === 'together' && <Together room={room} session={session} supportsLan={native.supportsLanRooms}
           screening={guestScreening?.title ?? roomScreening?.title} onScreening={screenRoomStream}
           onWatchScreening={watchRoomScreening} onRequestTitle={lookUpRequest} />}
-        {route.page !== 'discover' && route.page !== 'detail' && route.page !== 'together'
-          && <RailPage page={route.page} repository={repository} />}
+        {route.page === 'library' && <Library snapshot={stremio.shelf} connected={Boolean(stremio.account)}
+          syncing={stremio.syncing} error={stremio.libraryError} onSignIn={() => setAccountSheet(true)}
+          onSync={() => { void stremio.syncLibrary() }} onOpen={openTitle} onResume={resumeTitle} />}
+        {route.page === 'addons' && <Addons addons={stremio.addonList.addons} syncError={stremio.addonError}
+          onSync={() => { void stremio.mirrorAddons() }}
+          onInstall={async (url, signal) => {
+            const addon = await services.addons.install(url, signal)
+            void stremio.mirrorAddons()
+            return addon
+          }}
+          onRemove={(url) => { services.addons.remove(url); void stremio.mirrorAddons() }}
+          onEnable={(url, enabled) => services.addons.setEnabled(url, enabled)} />}
+        {route.page === 'settings' && <Settings account={stremio.account} onAccount={() => setAccountSheet(true)} />}
       </main>
     </div>
+    {accountSheet && <AccountSheet account={stremio.account} client={services.client} onSignIn={stremio.signIn}
+      onSignOut={stremio.signOut} onClose={() => setAccountSheet(false)} />}
     {visiblePlayer && <Player key={`${playerKey(visiblePlayer.selection, visiblePlayer.purpose)}|${visiblePlayer.nonce}`}
       selection={visiblePlayer.selection} purpose={visiblePlayer.purpose} room={room} session={session} repository={repository}
       onBack={dismissPlayer} onRoom={() => { dismissPlayer(); navigate('#together') }}
-      onBrowseRequest={(movie) => { dismissPlayer(); lookUpRequest(movie) }} onSource={screenSource} />}
+      onBrowseRequest={(movie) => { dismissPlayer(); lookUpRequest(movie) }} onSource={screenSource} onCheckpoint={checkpoint} />}
     </>
-  )
-}
-
-function RailPage({ page, repository }: { page: Exclude<Page, 'discover' | 'together'>; repository: CatalogRepository }) {
-  const title = destinations.find(({ id }) => id === page)?.label
-  return (
-    <section className="screen rail-page" aria-labelledby="page-title">
-      <h1 id="page-title">{title}</h1>
-      {page === 'library' && <Feedback title="Your library is empty" />}
-      {page === 'addons' && (
-        <ul className="addon-list inset" aria-label="Installed addons">
-          {repository.manifests.map((addon) => (
-            <li key={addon.baseUrl}>
-              <Puzzle size={20} strokeWidth={1.6} aria-hidden="true" />
-              <strong>{addon.name}</strong>
-              <span>{addon.resources.map(({ name }) => ({ catalog: 'Catalogs', meta: 'Details', stream: 'Sources', subtitles: 'Subtitles' })[name])
-                .filter(Boolean).join(', ')}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {page === 'settings' && (
-        <dl className="inset"><div><dt>Version</dt><dd>{appPackage.version}</dd></div></dl>
-      )}
-    </section>
   )
 }

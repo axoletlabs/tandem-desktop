@@ -7,12 +7,18 @@ import { localPreferences } from './preferences'
 import { browserTorrentEngine } from './torrentEngine'
 import { browserPlaybackWindow } from './windowPlayback'
 import { fetchTransport } from './fetchTransport'
+import { browserCredentials } from './credentials'
+import { browserLinks } from './externalLinks'
+import { catalogCache } from './catalogCache'
 
 export function browserAdapter(useProxy: boolean): NativeAdapter {
   return {
     room: browserRoomTransport,
     supportsLanRooms: false,
     preferences: localPreferences,
+    credentials: browserCredentials,
+    catalogCache,
+    links: browserLinks,
     engine: browserTorrentEngine,
     window: browserPlaybackWindow,
     video: (element) => Promise.resolve({ controller: createHtmlVideo(element), embedded: false }),

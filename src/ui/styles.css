@@ -533,6 +533,8 @@ h1, h2, p, dl, dd { margin: 0; }
 }
 .detail-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; margin-top: 24px; }
 .detail-actions .screen-status { padding: 0; }
+.detail-actions .detail-auxiliary { background: rgb(28 28 30 / 85%); }
+.detail-actions .detail-auxiliary[aria-pressed='true'] { color: var(--accent); }
 .play {
   min-width: 104px;
   min-height: 44px;

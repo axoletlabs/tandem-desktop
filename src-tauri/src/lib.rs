@@ -1,3 +1,4 @@
+mod credentials;
 mod lan;
 #[cfg(all(windows, target_env = "msvc"))]
 mod mpv;
@@ -12,12 +13,16 @@ fn mpv_available() -> bool {
 pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_http::init())
+        .plugin(tauri_plugin_opener::init())
         .manage(lan::LanSockets::default())
         .manage(torrent::TorrentEngineState::default());
     #[cfg(all(windows, target_env = "msvc"))]
     let builder = builder.manage(mpv::MpvState::default());
     builder
         .invoke_handler(tauri::generate_handler![
+            credentials::stremio_credential_read,
+            credentials::stremio_credential_save,
+            credentials::stremio_credential_clear,
             lan::room_socket_listen,
             lan::room_socket_stop_listener,
             lan::room_socket_connect,

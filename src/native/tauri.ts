@@ -5,16 +5,22 @@ import { localPreferences } from './preferences'
 import { tauriTorrentEngine } from './torrentEngine'
 import { desktopPlaybackWindow } from './windowPlayback'
 import { fetchTransport } from './fetchTransport'
+import { desktopCredentials } from './credentials'
+import { desktopLinks } from './externalLinks'
+import { catalogCache } from './catalogCache'
 
 export function tauriAdapter(): NativeAdapter {
   return {
     room: tauriRoomTransport,
     supportsLanRooms: true,
     preferences: localPreferences,
+    credentials: desktopCredentials,
+    catalogCache,
+    links: desktopLinks,
     engine: tauriTorrentEngine,
     window: desktopPlaybackWindow(),
     async video(element) {
-      if (/^Win/i.test(navigator.platform)) {
+      if (localPreferences.get('player-backend') !== 'webview' && /^Win/i.test(navigator.platform)) {
         const { createMpvVideo, mpvAvailable } = await import('./mpvVideo')
         if (await mpvAvailable()) return { controller: createMpvVideo(), embedded: true }
       }
@@ -25,7 +31,7 @@ export function tauriAdapter(): NativeAdapter {
       const { fetch } = await import('@tauri-apps/plugin-http')
       const headers = new Headers(init?.headers)
       headers.set('User-Agent', 'Tandem/0.1 (Desktop)')
-      return fetch(url, { ...init, headers })
+      return fetch(url, { ...init, headers, maxRedirections: init?.redirect === 'error' ? 0 : undefined })
     }),
   }
 }

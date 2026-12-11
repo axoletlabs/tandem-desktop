@@ -1,0 +1,38 @@
+.settings-page { display: grid; align-content: start; gap: 20px; }
+.settings-page > h1 { margin: 0 0 4px; }
+.settings-group { display: grid; gap: 8px; max-width: 720px; }
+.settings-group h2 {
+  margin: 0;
+  padding-inline: 8px;
+  color: var(--secondary);
+  font-size: var(--size-sub);
+  font-weight: 500;
+  line-height: var(--line-sub);
+}
+.settings-group .inset { padding: 0; }
+.settings-group .settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  width: 100%;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--label);
+  text-align: start;
+  font-size: var(--size-sub);
+  transition: background-color var(--state-change) var(--ease-out), transform var(--press-release) var(--ease-spring);
+}
+.settings-group .settings-row:first-child { border-start-start-radius: var(--radius-group); border-start-end-radius: var(--radius-group); }
+.settings-group .settings-row:last-child { border-end-start-radius: var(--radius-group); border-end-end-radius: var(--radius-group); }
+.settings-group .settings-row + .settings-row { border-top: 1px solid var(--separator); }
+.settings-value { display: inline-flex; gap: 8px; align-items: center; text-align: end; color: var(--secondary); }
+.settings-brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+.settings-note { padding-inline: 8px; margin: 0; color: var(--secondary); font-size: var(--size-caption); }
+
+@media (hover: hover) {
+  button.settings-row:hover { background: var(--raised); }
+}

@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Catalog access and player window controls",
+  "description": "Addon and account access, external links, and player window controls",
   "windows": ["main"],
   "permissions": [
     "core:default",
@@ -15,8 +15,15 @@
     {
       "identifier": "http:default",
       "allow": [
-        { "url": "https://v3-cinemeta.strem.io/**" },
-        { "url": "https://torrentio.strem.fun/**" }
+        { "url": "https://**" },
+        { "url": "http://**" }
+      ]
+    },
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        { "url": "https://**" },
+        { "url": "http://**" }
       ]
     }
   ]

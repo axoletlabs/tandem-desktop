@@ -1,5 +1,5 @@
 import { Check, Copy, QrCode, UserRound, UserRoundX, X } from 'lucide-react'
-import QRCode from 'qrcode'
+import { QrImage } from '../components/QrImage'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { describeJoinTarget, parseJoinLink, shareJoinLink } from '../../core/room/joinLinks'
@@ -259,17 +259,12 @@ function CopyLink({ link }: { link: string }) {
 
 function RoomQr({ link, caption, onClose }: { link: string; caption: string; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const canvas = useRef<HTMLCanvasElement>(null)
-  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     const element = dialog.current
     element?.showModal()
     return () => element?.close()
   }, [])
-  useEffect(() => {
-    if (canvas.current) void QRCode.toCanvas(canvas.current, link, { width: 220, margin: 3 }).catch(() => setFailed(true))
-  }, [link])
 
   return (
     <dialog className="sheet room-qr" ref={dialog} aria-labelledby="room-qr-title"
@@ -280,7 +275,7 @@ function RoomQr({ link, caption, onClose }: { link: string; caption: string; onC
           <h2 id="room-qr-title">Join this room</h2>
           <button type="button" className="icon-button" aria-label="Close QR" onClick={onClose}><X size={18} aria-hidden="true" /></button>
         </div>
-        {failed ? <p role="alert">QR code could not load.</p> : <canvas ref={canvas} role="img" aria-label="Room invite QR code" />}
+        <QrImage value={link} label="Room invite QR code" size={220} />
         <p className="room-qr-caption">{caption}</p>
       </div>
     </dialog>

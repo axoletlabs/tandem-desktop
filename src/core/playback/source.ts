@@ -1,4 +1,5 @@
-import type { StreamSource, SubtitleOption } from '../models/stremio'
+import type { Episode, StreamSource, SubtitleOption } from '../models/stremio'
+import type { MediaItem } from '../library/stremioLibrary'
 import type { PlaybackSnapshot, RoomSession } from '../room/roomModels'
 import type { TorrentRequest } from '../sources/torrentEngine'
 import { isObject } from '../stremio/json'
@@ -14,6 +15,8 @@ export interface PlayableTitle {
   poster?: string
   media?: { type: 'movie' | 'series'; id: string }
   episode?: { season: number; episode: number }
+  library?: { item: MediaItem; episode: Episode | null }
+  resumeAt?: number
   subtitles?: VideoSubtitle[]
 }
 

@@ -1,7 +1,9 @@
-import { ChevronDown, Play, Star } from 'lucide-react'
+import { Bookmark, Check, ChevronDown, Play, Star } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { Episode, MediaType, MetaDetail, MetaPreview, StreamSource } from '../../core/models/stremio'
 import type { PlayableTitle } from '../../core/playback/source'
+import { mediaItemFromPreview, progressKey } from '../../core/library/stremioLibrary'
+import type { ContinueItem, MediaItem } from '../../core/library/stremioLibrary'
 import type { CatalogRepository } from '../../core/stremio/catalogRepository'
 import { Artwork } from '../components/Artwork'
 import { Feedback } from '../components/Feedback'
@@ -12,25 +14,41 @@ type DetailState =
   | { status: 'ready'; detail: MetaDetail | null }
   | { status: 'error' }
 
-export function Detail({ type, id, preview, repository, onSelectSource, onRequestTitle }: {
+interface DetailLibrary {
+  saved: boolean
+  watched: ReadonlySet<string>
+  progress: readonly ContinueItem[]
+  onLoad: (detail: MetaDetail) => void
+  onSave: (item: MediaItem) => void
+  onWatch: (item: MediaItem, episode: Episode | null) => void
+}
+
+export function Detail({ type, id, preview, repository, onSelectSource, onRequestTitle, library, episodeId }: {
   type: MediaType
   id: string
   preview?: MetaPreview
   repository: CatalogRepository
   onSelectSource?: (source: StreamSource, selection: Omit<PlayableTitle, 'source'>) => string | void
   onRequestTitle?: (item: MetaPreview) => void
+  library: DetailLibrary
+  episodeId?: string
 }) {
   const [state, setState] = useState<DetailState>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
+  const onLoad = library.onLoad
 
   useEffect(() => {
     const controller = new AbortController()
     void repository.details(type, id, controller.signal).then(
-      (detail) => { if (!controller.signal.aborted) setState({ status: 'ready', detail }) },
+      (detail) => {
+        if (controller.signal.aborted) return
+        if (detail) onLoad(detail)
+        setState({ status: 'ready', detail })
+      },
       () => { if (!controller.signal.aborted) setState({ status: 'error' }) },
     )
     return () => controller.abort()
-  }, [repository, type, id, attempt])
+  }, [repository, type, id, attempt, onLoad])
 
   function retry() {
     setState({ status: 'loading' })
@@ -41,7 +59,7 @@ export function Detail({ type, id, preview, repository, onSelectSource, onReques
     <section className="screen detail">
       {state.status === 'ready' && state.detail && (
         <DetailContent detail={state.detail} repository={repository} onSelectSource={onSelectSource}
-          onRequestTitle={onRequestTitle} />
+          onRequestTitle={onRequestTitle} library={library} preferredEpisode={episodeId} />
       )}
       {state.status === 'ready' && !state.detail && (
         <Feedback title="Title unavailable" message="The addon has no details for this title." />
@@ -57,19 +75,26 @@ export function Detail({ type, id, preview, repository, onSelectSource, onReques
   )
 }
 
-function DetailContent({ detail, repository, onSelectSource, onRequestTitle }: {
+function DetailContent({ detail, repository, onSelectSource, onRequestTitle, library, preferredEpisode }: {
   detail: MetaDetail
   repository: CatalogRepository
   onSelectSource?: (source: StreamSource, selection: Omit<PlayableTitle, 'source'>) => string | void
   onRequestTitle?: (item: MetaPreview) => void
+  library: DetailLibrary
+  preferredEpisode?: string
 }) {
   const seasons = [...new Set(detail.videos.map((episode) => episode.season))].sort((a, b) => a - b)
-  const [season, setSeason] = useState(seasons[0])
-  const [episodeId, setEpisodeId] = useState<string>()
+  const initialEpisode = detail.videos.find((episode) => episode.id === preferredEpisode)
+  const [season, setSeason] = useState(initialEpisode?.season ?? seasons[0])
+  const [episodeId, setEpisodeId] = useState(preferredEpisode)
   const [showSources, setShowSources] = useState(false)
   const episodes = detail.videos.filter((episode) => episode.season === season)
   const selected = episodes.find((episode) => episode.id === episodeId) ?? episodes[0]
   const canPlay = detail.type === 'movie' || Boolean(selected)
+  const item = mediaItemFromPreview(detail, detail.videos)
+  const key = progressKey(detail.id, selected ?? null)
+  const watched = library.watched.has(key)
+  const resume = library.progress.find((entry) => progressKey(entry.item.id, entry.episode) === key)
 
   return (
     <>
@@ -77,8 +102,20 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle }: {
         <button className="control control--primary play" type="button"
           onClick={() => { if (onRequestTitle) onRequestTitle(detail); else setShowSources(true) }} disabled={!canPlay}>
           <Play size={16} fill="currentColor" aria-hidden="true" />
-          {onRequestTitle ? 'Ask host to play' : 'Play'}
+          {onRequestTitle ? 'Ask host to play' : resume ? 'Resume' : 'Play'}
         </button>
+        <button className="control detail-auxiliary" type="button" aria-pressed={library.saved}
+          aria-label={library.saved ? 'Remove from library' : 'Save to library'} onClick={() => library.onSave(item)}>
+          <Bookmark size={16} fill={library.saved ? 'currentColor' : 'none'} aria-hidden="true" />
+          {library.saved ? 'Saved' : 'Save'}
+        </button>
+        {canPlay && (
+          <button className="control detail-auxiliary" type="button" aria-pressed={watched}
+            onClick={() => library.onWatch(item, selected ?? null)}>
+            {watched && <Check size={16} aria-hidden="true" />}
+            {watched ? 'Watched' : 'Mark watched'}
+          </button>
+        )}
         {selected && <span className="episode-position">S{selected.season} E{selected.episode}</span>}
       </DetailHero>
       {detail.type === 'series' && (
@@ -122,6 +159,8 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle }: {
             poster: selected?.thumbnail ?? detail.poster ?? undefined,
             media: { type: detail.type, id: selected?.id ?? detail.id },
             episode: selected ? { season: selected.season, episode: selected.episode } : undefined,
+            library: { item, episode: selected ?? null },
+            resumeAt: resume ? resume.positionMs / 1_000 : undefined,
           })
           if (!error) setShowSources(false)
           return error

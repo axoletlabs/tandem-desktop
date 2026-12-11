@@ -6,6 +6,7 @@ import {
 } from './addonProtocol'
 import { CatalogSearch, cleanSearchInput, distinctTitles } from './catalogSearch'
 import { defaultAddons } from './defaultAddons'
+import type { DiskCache } from './diskCache'
 import { HttpStatusError, responseBody } from './httpTransport'
 import type { HttpTransport } from './httpTransport'
 
@@ -116,19 +117,21 @@ export class CatalogRepository {
   constructor(
     private readonly http: HttpTransport,
     readonly manifests: readonly AddonManifest[] = defaultManifests,
+    private readonly cache?: DiskCache,
   ) {
     this.rails = discoverRails(manifests)
   }
 
   async loadRail(rail: CatalogRail, signal: AbortSignal): Promise<MetaPreview[]> {
-    return parseCatalog(await this.read(rail.url, catalogTimeoutMs, signal), rail.type)
+    return this.readCached(rail.url, catalogTimeoutMs, 600_000, signal, (body) => parseCatalog(body, rail.type))
   }
 
   async search(query: string, type: TypeFilter, signal: AbortSignal): Promise<MetaPreview[]> {
     const term = cleanSearchInput(query)
     if (!term) return []
     const targets = searchTargets(this.manifests, term, type)
-    const outcomes = await Promise.allSettled(targets.map(async ({ url, type }) => parseCatalog(await this.read(url, catalogTimeoutMs, signal), type)))
+    const outcomes = await Promise.allSettled(targets.map(({ url, type }) =>
+      this.readCached(url, catalogTimeoutMs, 600_000, signal, (body) => parseCatalog(body, type))))
     signal.throwIfAborted()
     const successful = outcomes.flatMap((outcome, index) =>
       outcome.status === 'fulfilled' ? [{ items: outcome.value, type: targets[index].type }] : [])
@@ -145,7 +148,8 @@ export class CatalogRepository {
     let failed = false
     for (const manifest of manifests) {
       try {
-        const detail = parseMeta(await this.read(buildAddonUrl(manifest.baseUrl, 'meta', type, id), metaTimeoutMs, signal), type)
+        const url = buildAddonUrl(manifest.baseUrl, 'meta', type, id)
+        const detail = await this.readCached(url, metaTimeoutMs, 1_800_000, signal, (body) => parseMeta(body, type))
         if (detail) return detail
       } catch (error) {
         signal.throwIfAborted()
@@ -191,5 +195,27 @@ export class CatalogRepository {
 
   private async read(url: string, timeoutMs: number, signal: AbortSignal): Promise<string> {
     return responseBody(await this.http.execute({ url, timeoutMs }, signal))
+  }
+
+  private async readCached<T>(
+    url: string, timeoutMs: number, ttlMs: number, signal: AbortSignal, parse: (body: string) => T,
+  ): Promise<T> {
+    const cached = await this.cache?.read(url)
+    signal.throwIfAborted()
+    if (cached?.isFresh(ttlMs)) {
+      try { return parse(cached.body) } catch { /* Refresh an unreadable entry. */ }
+    }
+    try {
+      const body = await this.read(url, timeoutMs, signal)
+      const value = parse(body)
+      if (value !== null) void this.cache?.write(url, body)
+      return value
+    } catch (error) {
+      signal.throwIfAborted()
+      if (cached) {
+        try { return parse(cached.body) } catch { /* Keep the live request error. */ }
+      }
+      throw error
+    }
   }
 }
