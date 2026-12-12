@@ -18,11 +18,10 @@ import { native } from '../native'
 import { displayName, initials } from '../core/stremio/account'
 import type { StremioAccount } from '../core/stremio/account'
 import { CatalogRepository } from '../core/stremio/catalogRepository'
-import type { CatalogRail, TypeFilter as Filter } from '../core/stremio/catalogRepository'
+import type { CatalogRail, RailState, TypeFilter as Filter } from '../core/stremio/catalogRepository'
 import { CatalogSearch, cleanSearchInput, distinctTitles } from '../core/stremio/catalogSearch'
 import { Detail } from './screens/Detail'
 import { Discover } from './screens/Discover'
-import type { RailState } from './screens/Discover'
 import { Player, playerKey } from './player/Player'
 import type { PlaybackPurpose } from './player/Player'
 import { Search } from './screens/Search'
@@ -96,7 +95,7 @@ export function App() {
   const [search, setSearch] = useState<SearchResult>()
   const [searchAttempt, setSearchAttempt] = useState(0)
   const previews = useRef(new Map<string, MetaPreview>())
-  const requests = useRef(new Map<string, AbortController>())
+  const requests = useRef(new Map<string | undefined, AbortController>())
   const searchInput = useRef<HTMLInputElement>(null)
   const main = useRef<HTMLElement>(null)
   const lastDiscoverScroll = useRef(0)
@@ -133,30 +132,28 @@ export function App() {
     if (progress || previous) pushItem(item, { progress, clearProgress: !progress })
   }, [pushItem, services])
 
-  const loadRails = useCallback((targets: readonly CatalogRail[]) => {
-    for (const rail of targets) {
-      requests.current.get(rail.id)?.abort()
-      const controller = new AbortController()
-      requests.current.set(rail.id, controller)
-      setRails((previous) => ({ ...previous, [rail.id]: { status: 'loading' } }))
-      void repository.loadRail(rail, controller.signal).then(
-        (items) => {
-          if (controller.signal.aborted) return
-          requests.current.delete(rail.id)
-          setRails((previous) => ({ ...previous, [rail.id]: { status: 'ready', items } }))
-        },
-        () => {
-          if (controller.signal.aborted) return
-          requests.current.delete(rail.id)
-          setRails((previous) => ({ ...previous, [rail.id]: { status: 'error' } }))
-        },
-      )
+  const loadRails = useCallback((retry?: CatalogRail) => {
+    const pending = requests.current
+    if (retry) pending.get(retry.id)?.abort()
+    else {
+      for (const controller of pending.values()) controller.abort()
+      pending.clear()
     }
+    const controller = new AbortController()
+    pending.set(retry?.id, controller)
+    let replace = !retry
+    void repository.loadRails(retry ? [retry] : repository.rails, controller.signal, (updates) => {
+      if (replace) setRails(updates)
+      else setRails((previous) => ({ ...previous, ...updates }))
+      replace = false
+    }).finally(() => {
+      if (!controller.signal.aborted) pending.delete(retry?.id)
+    })
   }, [repository])
 
   useEffect(() => {
     const pending = requests.current
-    loadRails(repository.rails)
+    loadRails()
     return () => {
       for (const controller of pending.values()) controller.abort()
       pending.clear()
@@ -505,7 +502,7 @@ export function App() {
               onOpen={openTitle}
               onResume={resumeTitle}
               onOpenLibrary={() => navigate('#library')}
-              retry={(rail) => loadRails(rail ? [rail] : repository.rails)}
+              retry={loadRails}
             />)}
         {route.page === 'detail' && (
           <Detail key={`${route.type}|${route.id}|${route.episodeId ?? ''}`} type={route.type} id={route.id}

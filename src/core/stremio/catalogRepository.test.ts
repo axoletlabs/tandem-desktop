@@ -2,7 +2,10 @@ import { describe, expect, test } from 'vitest'
 import type { MetaPreview } from '../models/stremio'
 import { CatalogRepository, dedupeCatalogRails, defaultManifests, discoverRails, trendingTitles } from './catalogRepository'
 import { parseManifest } from './addonProtocol'
-import type { HttpTransport } from './httpTransport'
+import cacheFixture from '../../../tests/parity/discover-cache.json'
+import type { RailState } from './catalogRepository'
+import { DiskCache } from './diskCache'
+import type { HttpResult, HttpTransport } from './httpTransport'
 
 function fakeTransport(reply: (url: string) => { body: unknown; status?: number }) {
   const calls: string[] = []
@@ -36,9 +39,12 @@ describe('Discover', () => {
   test('interleaves popular films and shows without duplicating titles', async () => {
     const { transport } = fakeTransport((url) => ({ body: { metas: url.includes('/movie/') ? [film, film] : [series] } }))
     const repository = new CatalogRepository(transport)
-    const movies = await repository.loadRail(repository.rails[0], signal())
-    const shows = await repository.loadRail(repository.rails[1], signal())
-    expect(trendingTitles(movies, shows).map(({ id }) => id)).toEqual([film.id, series.id])
+    const rows: Record<string, RailState> = {}
+    await repository.loadRails(repository.rails.slice(0, 2), signal(), (updates) => Object.assign(rows, updates))
+    const movies = rows['popular-movies']
+    const shows = rows['popular-series']
+    if (movies.status !== 'ready' || shows.status !== 'ready') throw new Error('Missing popular titles')
+    expect(trendingTitles(movies.items, shows.items).map(({ id }) => id)).toEqual([film.id, series.id])
   })
 
   test('deduplicates titles across Trending now and subsequent catalog rails', () => {
@@ -61,6 +67,51 @@ describe('Discover', () => {
     expect(deduped.get('popular-movies')?.map(({ id }) => id)).toEqual(['m6', 'm7', 'm8'])
     expect(deduped.get('popular-series')?.map(({ id }) => id)).toEqual(['s6', 's7', 's8'])
     expect(deduped.get('top-rated-movies')?.map(({ id }) => id)).toEqual(['m9'])
+  })
+})
+
+describe('Discover cache parity', () => {
+  function cachedMovie(ageMs: number, transport: HttpTransport) {
+    const cache = new DiskCache({
+      get: () => Promise.resolve(`v1:1000\n${JSON.stringify(cacheFixture.saved)}`),
+      put: async () => {}, remove: async () => {}, keys: () => Promise.resolve([]), clear: async () => {},
+    }, () => 1000 + ageMs)
+    return new CatalogRepository(transport, defaultManifests, cache)
+  }
+
+  test.each(cacheFixture.cases)('age $ageMs ms, HTTP $httpStatus', async (scenario) => {
+    const { transport, calls } = fakeTransport(() => ({ status: scenario.httpStatus, body: cacheFixture.live }))
+    const repository = cachedMovie(scenario.ageMs, transport)
+    const snapshots: RailState[] = []
+    const rail = repository.rails[0]
+    await repository.loadRails([rail], signal(), (rows) => snapshots.push(rows[rail.id]))
+    const ids = (row?: RailState) => row?.status === 'ready' ? row.items.map((item) => item.id) : []
+    expect(calls).toHaveLength(scenario.requests)
+    expect(ids(snapshots[0])).toEqual(scenario.initial)
+    const latest = snapshots.at(-1)
+    expect(ids(latest)).toEqual(scenario.final)
+    expect(latest?.status === 'ready' && !!latest.stale).toBe(scenario.staleOnFailure)
+  })
+
+  test('publishes the whole saved feed before a blocked refresh and discards late replies', async () => {
+    const controller = new AbortController()
+    let release!: (response: HttpResult) => void
+    let onStart!: () => void
+    const reply = new Promise<HttpResult>((resolve) => { release = resolve })
+    const started = new Promise<void>((resolve) => { onStart = resolve })
+    const repository = cachedMovie(660_000, {
+      execute: () => { onStart(); return reply },
+    })
+    const snapshots: Record<string, RailState>[] = []
+    const targets = repository.rails.filter((rail) => rail.type === 'movie')
+    const done = repository.loadRails(targets, controller.signal, (rows) => snapshots.push(rows))
+    await started
+    expect(Object.keys(snapshots[0])).toEqual(targets.map((rail) => rail.id))
+    expect(Object.values(snapshots[0]).every((row) => row.status === 'ready')).toBe(true)
+    controller.abort()
+    release({ status: 200, headers: {}, body: JSON.stringify(cacheFixture.live) })
+    await done
+    expect(snapshots).toHaveLength(1)
   })
 })
 

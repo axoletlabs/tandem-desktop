@@ -12,9 +12,15 @@ import type { HttpTransport } from './httpTransport'
 
 export type TypeFilter = MediaType | 'all'
 
+const catalogTtlMs = 600_000
 const catalogTimeoutMs = 12_000
 const metaTimeoutMs = 12_000
 const streamTimeoutMs = 25_000
+
+export type RailState =
+  | { status: 'loading' }
+  | { status: 'ready'; items: MetaPreview[]; stale?: boolean }
+  | { status: 'error' }
 
 export interface CatalogRail {
   id: string
@@ -149,8 +155,43 @@ export class CatalogRepository {
     this.rails = discoverRails(manifests)
   }
 
-  async loadRail(rail: CatalogRail, signal: AbortSignal): Promise<MetaPreview[]> {
-    return this.readCached(rail.url, catalogTimeoutMs, 600_000, signal, (body) => parseCatalog(body, rail.type))
+  async loadRails(
+    targets: readonly CatalogRail[], signal: AbortSignal,
+    publish: (updates: Record<string, RailState>) => void,
+  ): Promise<void> {
+    // Match AddonRepository.loadRails on Android. Publish one ordered cache snapshot,
+    // then update individual slots as their network requests finish.
+    const saved = await Promise.all(targets.map(async (rail) => {
+      const entry = await this.cache?.read(rail.url)
+      if (entry && !signal.aborted) {
+        try {
+          const items = parseCatalog(entry.body, rail.type)
+          return { rail, items, fresh: entry.isFresh(catalogTtlMs) }
+        } catch { /* Treat corrupt entries as misses. */ }
+      }
+      return { rail, items: undefined, fresh: false }
+    }))
+    if (signal.aborted) return
+    const initial: Record<string, RailState> = {}
+    for (const { rail, items, fresh } of saved) {
+      initial[rail.id] = items && (items.length || fresh) ? { status: 'ready', items } : { status: 'loading' }
+    }
+    publish(initial)
+
+    await Promise.all(saved.map(async ({ rail, items, fresh }) => {
+      if (fresh || signal.aborted) return
+      let state: RailState
+      try {
+        const body = await this.read(rail.url, catalogTimeoutMs, signal)
+        if (signal.aborted) return
+        state = { status: 'ready', items: parseCatalog(body, rail.type) }
+        void this.cache?.write(rail.url, body)
+      } catch {
+        if (signal.aborted) return
+        state = items?.length ? { status: 'ready', items, stale: true } : { status: 'error' }
+      }
+      publish({ [rail.id]: state })
+    }))
   }
 
   async search(query: string, type: TypeFilter, signal: AbortSignal): Promise<MetaPreview[]> {
@@ -158,7 +199,7 @@ export class CatalogRepository {
     if (!term) return []
     const targets = searchTargets(this.manifests, term, type)
     const outcomes = await Promise.allSettled(targets.map(({ url, type }) =>
-      this.readCached(url, catalogTimeoutMs, 600_000, signal, (body) => parseCatalog(body, type))))
+      this.readCached(url, catalogTimeoutMs, catalogTtlMs, signal, (body) => parseCatalog(body, type))))
     signal.throwIfAborted()
     const successful = outcomes.flatMap((outcome, index) =>
       outcome.status === 'fulfilled' ? [{ items: outcome.value, type: targets[index].type }] : [])

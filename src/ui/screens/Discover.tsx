@@ -4,16 +4,11 @@ import { continueFraction, continueKey } from '../../core/library/stremioLibrary
 import type { ContinueItem, MediaItem } from '../../core/library/stremioLibrary'
 import type { MetaPreview } from '../../core/models/stremio'
 import { dedupeCatalogRails, trendingTitles } from '../../core/stremio/catalogRepository'
-import type { CatalogRail, TypeFilter as Filter } from '../../core/stremio/catalogRepository'
+import type { CatalogRail, RailState, TypeFilter as Filter } from '../../core/stremio/catalogRepository'
 import { Feedback } from '../components/Feedback'
 import { Poster } from '../components/Poster'
 import { TypeFilter } from '../components/TypeFilter'
 import { libraryPreview } from './Library'
-
-export type RailState =
-  | { status: 'loading' }
-  | { status: 'ready'; items: MetaPreview[] }
-  | { status: 'error' }
 
 interface RailCard {
   key: string
@@ -92,12 +87,17 @@ export function Discover({
     return rail?.status === 'ready' && rail.items.length > 0
   })
   const waiting = visible.some(({ id }) => !states[id] || states[id].status === 'loading')
+  const stale = visible.some(({ id }) => {
+    const rail = states[id]
+    return rail?.status === 'ready' && rail.stale
+  })
   const failed = visible.some(({ id }) => states[id]?.status === 'error')
 
   return (
     <section className="screen screen--full discover" aria-labelledby="discover-title">
       <header className="page-header">
         <h1 id="discover-title">Discover</h1>
+        {stale && <span className="catalog-note" role="status">Showing saved results for unavailable catalogs</span>}
         <TypeFilter value={filter} onChange={onFilterChange} />
       </header>
 

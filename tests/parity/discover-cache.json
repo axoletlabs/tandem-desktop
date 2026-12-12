@@ -1,0 +1,9 @@
+{
+  "saved": { "metas": [{ "id": "tt0816692", "type": "movie", "name": "Interstellar" }] },
+  "live": { "metas": [{ "id": "tt1160419", "type": "movie", "name": "Dune" }] },
+  "cases": [
+    { "ageMs": 300000, "httpStatus": 200, "requests": 0, "initial": ["tt0816692"], "final": ["tt0816692"], "staleOnFailure": false },
+    { "ageMs": 660000, "httpStatus": 200, "requests": 1, "initial": ["tt0816692"], "final": ["tt1160419"], "staleOnFailure": false },
+    { "ageMs": 660000, "httpStatus": 503, "requests": 1, "initial": ["tt0816692"], "final": ["tt0816692"], "staleOnFailure": true }
+  ]
+}

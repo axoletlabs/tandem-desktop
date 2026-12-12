@@ -502,6 +502,13 @@ h1, h2, p, dl, dd { margin: 0; }
 }
 
 .discover { display: grid; gap: 28px; }
+.catalog-note {
+  margin-right: auto;
+  color: var(--secondary);
+  font-size: var(--size-micro);
+  line-height: var(--line-micro);
+}
+
 .search-screen { display: grid; align-content: start; gap: 24px; }
 .rail { min-width: 0; }
 .rail-heading, .section-heading {

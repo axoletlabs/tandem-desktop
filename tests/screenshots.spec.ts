@@ -559,6 +559,30 @@ test('discover renders fixture rails, dedupes across rails, filters by type and 
   await capture(page, testInfo, 'discover-filter-all')
 })
 
+test('discover keeps saved rows usable during a slow refresh and after a failure', async ({ page }, testInfo) => {
+  const options: FixtureOptions = {}
+  await openDiscover(page, options)
+  await expect(titleCard(page, 'Fixture Movie One')).toBeVisible()
+  await page.waitForFunction(async () => (await (await caches.open('tandem-catalog-v1')).keys()).length >= 6)
+
+  let release = () => {}
+  options.catalogGate = new Promise<void>((resolve) => { release = resolve })
+  options.catalogs = 'error'
+  await page.clock.setFixedTime(new Date(Date.now() + 11 * 60_000))
+  try {
+    await page.reload()
+    await expect(titleCard(page, 'Fixture Movie One')).toBeEnabled()
+    await expect(titleCard(page, 'Fixture Series One')).toBeVisible()
+    await expect(page.locator('.catalog-note')).toHaveCount(0)
+  } finally {
+    release()
+  }
+  await expect(page.locator('.catalog-note')).toBeVisible()
+  await capture(page, testInfo, 'discover-saved')
+  await titleCard(page, 'Fixture Movie One').click()
+  await expect(heading(page, 1, 'Fixture Movie One')).toBeVisible()
+})
+
 test('discover shows the empty catalog state', async ({ page }, testInfo) => {
   await openDiscover(page, { catalogs: 'empty' })
   await expect(page.getByText('No titles to show', { exact: false })).toBeVisible()
