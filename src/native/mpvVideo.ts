@@ -21,7 +21,7 @@ interface NativeMpvState {
   volume: number
   muted: boolean
   tracks: VideoTrack[]
-  error?: string
+  delayed: boolean
 }
 
 const POLL_INTERVAL = 250
@@ -131,7 +131,7 @@ export function createMpvVideo(): VideoController {
       volume: clamp(finite(native.volume, 1), 0, 1),
       muted: Boolean(native.muted),
       tracks,
-      error: native.error || undefined,
+      delayed: native.delayed,
     }
   }
 
@@ -212,6 +212,7 @@ export function createMpvVideo(): VideoController {
       duration: 0,
       buffered: [],
       tracks: [],
+      delayed: false,
       error: undefined,
     })
 

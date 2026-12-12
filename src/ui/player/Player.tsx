@@ -427,6 +427,7 @@ export function Player(props: PlayerProps) {
     setAttempt((value) => value + 1)
   }
 
+  const failure = error || interactionError || state.error
   return (
     <section className={`player-surface${embedded && state.ready ? ' player-surface--embedded' : ''}${picture ? ' player-surface--picture' : ''}`}
       role="dialog" aria-modal="true" aria-label="Player" ref={surface} tabIndex={-1}
@@ -458,18 +459,20 @@ export function Player(props: PlayerProps) {
       <PlayerChrome title={selection.title} state={state} guest={guest} hostPlaying={session.lastState?.playing}
         visible={visible || Boolean(sheet) || !state.playing}
         canPictureInPicture={native.window.canPictureInPicture} fullscreen={fullscreen} pictureInPicture={picture}
-        showTransport={state.ready && !(error || state.error || interactionError || (guest && blocked))}
+        showTransport={state.ready && !failure && !(guest && blocked)}
         showSources={!guest && Boolean(selection.media)}
         onBack={() => { void close(onBack) }} onPlayToggle={playing} onSeek={seek} onMute={mute} onVolume={changeVolume}
         onFullscreen={() => { void changeWindow('fullscreen') }} onPictureInPicture={() => { void changeWindow('picture') }}
         onTracks={setSheet} onTogether={() => setSheet('together')} onSources={() => setSheet('sources')} />
-      {!sheet && (error || state.error || interactionError) && (
+      {!sheet && (failure || state.delayed) && (
         <div className="player-feedback">
-          <Feedback kind="error" title="Video could not play" message={error || interactionError || state.error}
+          <Feedback kind={failure ? 'error' : 'empty'}
+            title={failure ? 'Video could not play' : 'Still opening video'}
+            message={failure || 'This source is taking longer than usual. You can wait or retry.'}
             action={{ label: interactionError ? 'Dismiss' : 'Retry video', run: interactionError ? () => setInteractionError(undefined) : retry }} />
         </div>
       )}
-      {!sheet && !error && !state.error && !interactionError && (!state.ready || (state.buffering && !visible)) && (
+      {!sheet && !failure && !state.delayed && (!state.ready || (state.buffering && !visible)) && (
         <div className="player-working" role="status">
           {torrentStatus ? `Buffering torrent · ${torrentStatus.peers} peers`
             : state.ready ? 'Buffering…' : selection.source.kind === 'torrent' ? 'Preparing torrent…' : 'Opening video…'}

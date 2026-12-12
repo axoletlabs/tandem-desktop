@@ -105,7 +105,6 @@ struct MpvInstance {
     pending_position: Option<f64>,
     pending_subtitles: Vec<VideoSubtitle>,
     subtitles_for: Option<String>,
-    last_error: Option<String>,
     load_started: Option<Instant>,
     window_below: Option<i64>,
     awaiting_frame: bool,
@@ -146,7 +145,6 @@ impl MpvInstance {
             pending_position: None,
             pending_subtitles: Vec::new(),
             subtitles_for: None,
-            last_error: None,
             load_started: None,
             window_below: None,
             awaiting_frame: false,
@@ -160,7 +158,6 @@ impl MpvInstance {
         self.pending_position = request.position.filter(|position| *position > 0.0);
         self.pending_subtitles = request.subtitles;
         self.subtitles_for = None;
-        self.last_error = None;
         self.load_started = Some(Instant::now());
         // The video output can recreate its child window on load. Let the
         // next snapshot put the new one back under the WebView.
@@ -311,17 +308,11 @@ impl MpvInstance {
             }
             self.load_started = None;
             self.apply_pending_subtitles();
-        } else if self.last_error.is_none() {
-            if let Some(started) = self.load_started {
-                if started.elapsed() > LOAD_TIMEOUT {
-                    self.last_error = Some(
-                        "mpv did not start playback within 30 seconds. Check the stream URL, \
-                         request headers, and the bundled libmpv build."
-                            .to_string(),
-                    );
-                }
-            }
         }
+
+        // A slow swarm can still deliver a frame. Keep polling and remove
+        // the delay notice as soon as this load becomes playable.
+        let delayed = self.load_started.is_some_and(|start| start.elapsed() > LOAD_TIMEOUT);
 
         if position == 0.0 && ended && duration > 0.0 {
             position = duration;
@@ -373,7 +364,7 @@ impl MpvInstance {
             volume,
             muted,
             tracks,
-            error: self.last_error.clone(),
+            delayed,
         }
     }
 
@@ -490,8 +481,7 @@ pub struct MpvSnapshot {
     pub volume: f64,
     pub muted: bool,
     pub tracks: Vec<VideoTrack>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
+    pub delayed: bool,
 }
 
 impl Default for MpvSnapshot {
@@ -507,7 +497,7 @@ impl Default for MpvSnapshot {
             volume: 1.0,
             muted: false,
             tracks: Vec::new(),
-            error: None,
+            delayed: false,
         }
     }
 }

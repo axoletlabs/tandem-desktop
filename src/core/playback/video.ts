@@ -42,6 +42,7 @@ export interface VideoState {
   volume: number
   muted: boolean
   tracks: VideoTrack[]
+  delayed?: boolean
   cues?: string[]
   error?: string
 }
