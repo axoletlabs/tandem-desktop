@@ -530,7 +530,9 @@ export function App() {
           onBrowseDiscover={() => navigate('#discover')}
           onSectionChange={(section) => navigate(section === 'all' ? '#library' : '#library/' + section)} />}
         {route.page === 'addons' && <Addons addons={stremio.addonList.addons} syncError={stremio.addonError}
+          connected={Boolean(stremio.account)}
           onSync={() => { void stremio.mirrorAddons() }}
+          onMove={(url, up) => { services.addons.move(url, up); void stremio.mirrorAddons() }}
           onInstall={async (url, signal) => {
             const addon = await services.addons.install(url, signal)
             void stremio.mirrorAddons()

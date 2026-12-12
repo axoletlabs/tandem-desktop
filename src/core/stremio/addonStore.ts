@@ -21,6 +21,7 @@ interface AddonState {
   addons: InstalledAddon[]
   removed: string[]
   uploaded: string[]
+  orderPending?: boolean
   accountId?: string
 }
 
@@ -47,6 +48,7 @@ function storedAddons(raw: string | null): AddonState {
             }]
           }),
           removed: strings(state.removed),
+          orderPending: state.orderPending === true,
           uploaded: strings(state.uploaded),
           accountId: typeof state.accountId === 'string' ? state.accountId : undefined,
         }
@@ -114,6 +116,24 @@ export class AddonStore {
     this.save({ ...this.state, addons: this.state.addons.map((addon) => addon.transportUrl === url ? { ...addon, enabled } : addon) })
   }
 
+  /**
+   * Moves an addon one place up or down. Sources and Discover rails are listed in this order,
+   * so the order is kept with the installed set rather than in the view that sets it.
+   */
+  move(url: string, up: boolean): void {
+    const index = this.state.addons.findIndex((addon) => addon.transportUrl === url)
+    if (index < 0) return
+    const target = up ? index - 1 : index + 1
+    if (target < 0 || target >= this.state.addons.length) return
+    const addons = [...this.state.addons]
+    const moved = addons[index]
+    const displaced = addons[target]
+    if (moved === undefined || displaced === undefined) return
+    addons[index] = displaced
+    addons[target] = moved
+    this.save({ ...this.state, addons, orderPending: true })
+  }
+
   mirror(
     account: StremioAccount,
     client: Pick<StremioAccountClient, 'addons' | 'setAddons'>,
@@ -128,14 +148,24 @@ export class AddonStore {
       const removed = sameAccount ? this.state.removed : []
       const uploaded = sameAccount ? this.state.uploaded : []
       const merged = mergeAddonLists(this.state.addons, remote, removed, uploaded, Date.now())
+      // A pull normally follows Stremio's order. Keep explicit local moves until
+      // acknowledged, while still applying remote removals and appending new entries.
+      const orderPending = sameAccount && this.state.orderPending
+      if (orderPending) {
+        const rank = new Map(this.state.addons.map((addon, index) => [addon.transportUrl, index]))
+        const last = rank.size
+        merged.addons.sort((a, b) => (rank.get(a.transportUrl) ?? last) - (rank.get(b.transportUrl) ?? last))
+      }
       const descriptors = addonDescriptors(merged.addons)
       const local = new Set(merged.addons.map(({ transportUrl }) => transportUrl.toLowerCase()))
-      this.save({ addons: merged.addons, accountId, removed, uploaded: [...merged.onAccount] })
-      if ([...local].some((url) => !merged.onAccount.has(url)) || removed.some((url) => remote.some((entry) =>
+      this.save({ addons: merged.addons, accountId, removed, orderPending, uploaded: [...merged.onAccount] })
+      if (orderPending || [...local].some((url) => !merged.onAccount.has(url)) || removed.some((url) => remote.some((entry) =>
         typeof entry.transportUrl === 'string' && normalizeAddonUrl(entry.transportUrl)?.toLowerCase() === url))) {
         await client.setAddons(account, descriptors, signal)
         signal?.throwIfAborted()
-        this.save({ ...this.state, uploaded: [...local] })
+        // A second move during upload still needs its own sync.
+        this.save({ ...this.state, uploaded: [...local],
+          orderPending: this.state.addons !== merged.addons && this.state.orderPending })
       }
     })
     this.pending = work.catch(() => undefined)

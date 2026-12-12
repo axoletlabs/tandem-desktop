@@ -920,6 +920,40 @@ test('account linking offers a retry when Stremio returns no link', async ({ pag
   await capture(page, testInfo, 'account-link-error')
 })
 
+test('addons reorder and community browsing recover from empty and error responses', async ({ page }, testInfo) => {
+  await installFixtures(page)
+  const manifest = { id: 'all', name: 'Film captions', version: '1.0', resources: ['subtitles'], types: ['all'] }
+  const transportUrl = 'https://captions.example/manifest.json'
+  let response: unknown = {}
+  await page.route('https://api.strem.io/addonscollection.json', (route) => fulfillJson(route, response))
+  await page.route(transportUrl, (route) => fulfillJson(route, manifest))
+  await page.goto('/#addons')
+  await page.getByRole('button', { name: 'Reorder' }).click()
+  await page.getByRole('button', { name: 'Move Cinemeta down' }).click()
+  const rows = page.getByRole('list', { name: 'Installed addons' }).getByRole('listitem')
+  await expect(rows.last()).toContainText('Cinemeta')
+  await expect(page.getByRole('complementary', { name: 'Cinemeta details' })).toBeVisible()
+  await capture(page, testInfo, 'addons-order')
+  await page.reload()
+  await expect(rows.last()).toContainText('Cinemeta')
+  await page.getByRole('button', { name: 'Browse community addons' }).click()
+  const hub = page.getByRole('dialog', { name: 'Community addons' })
+  await expect(hub.getByRole('alert')).toBeVisible()
+  await capture(page, testInfo, 'addons-community-error')
+  response = []
+  await hub.getByText('Try again').click()
+  await expect(hub.getByText('No addons in the community list')).toBeVisible()
+  await capture(page, testInfo, 'addons-community-empty')
+  response = [{ transportUrl, manifest }]
+  await hub.getByRole('button', { name: 'Refresh' }).click()
+  await hub.getByText('Series', { exact: true }).click()
+  await hub.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(hub.getByText('Added')).toBeVisible()
+  await capture(page, testInfo, 'addons-community')
+  await page.keyboard.press('Escape')
+  await expect(rows.last()).toContainText(manifest.name)
+})
+
 test('addons install from a URL, can be disabled, and can be removed', async ({ page }, testInfo) => {
   await installFixtures(page)
   await page.addInitScript(() => localStorage.setItem('tandem.addons', JSON.stringify({ addons: [] })))
