@@ -1,0 +1,52 @@
+{
+  "install": "3f2b8c54-9d61-4c0a-8f1e-7a5d2b6c9e10",
+  "version": "0.1.1",
+  "deviceInput": {
+    "os": "Windows 11",
+    "abi": "x86_64",
+    "w": 1470,
+    "h": 956,
+    "dpi": 96,
+    "l": "en",
+    "gpu": "NVIDIA GeForce RTX 3060"
+  },
+  "device": {
+    "os": "Windows 11",
+    "abi": "x86_64",
+    "w": 1470,
+    "h": 956,
+    "dpi": 96,
+    "l": "en",
+    "gpu": "NVIDIA GeForce RTX 3060"
+  },
+  "queue": [
+    { "k": "open", "at": 1765000000000 },
+    { "k": "watch", "s": 60, "at": 1765000060000 },
+    { "k": "play", "at": 1765000061000, "t": "movie" },
+    { "k": "watched", "at": 1765000120000, "t": "series" },
+    { "k": "room", "at": 1765000130000, "r": "host" },
+    { "k": "room-end", "s": 120, "at": 1765000250000, "r": "host" }
+  ],
+  "batch": {
+    "install": "3f2b8c54-9d61-4c0a-8f1e-7a5d2b6c9e10",
+    "v": "0.1.1",
+    "platform": "desktop",
+    "device": {
+      "os": "Windows 11",
+      "abi": "x86_64",
+      "w": 1470,
+      "h": 956,
+      "dpi": 96,
+      "l": "en",
+      "gpu": "NVIDIA GeForce RTX 3060"
+    },
+    "events": [
+      { "k": "open", "at": 1765000000000 },
+      { "k": "watch", "s": 60, "at": 1765000060000 },
+      { "k": "play", "at": 1765000061000, "t": "movie" },
+      { "k": "watched", "at": 1765000120000, "t": "series" },
+      { "k": "room", "at": 1765000130000, "r": "host" },
+      { "k": "room-end", "s": 120, "at": 1765000250000, "r": "host" }
+    ]
+  }
+}

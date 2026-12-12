@@ -1,3 +1,4 @@
+import { desktopTelemetry } from './telemetry'
 import { invoke } from '@tauri-apps/api/core'
 import type { NativeAdapter } from './types'
 import { tauriRoomTransport } from './lanRoomTransport'
@@ -24,6 +25,7 @@ export function tauriAdapter(): NativeAdapter {
     catalogCache,
     links: desktopLinks,
     updater: desktopUpdates,
+    telemetry: desktopTelemetry(),
     engine: tauriTorrentEngine,
     window: desktopPlaybackWindow(),
     async video(element) {

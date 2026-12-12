@@ -6,6 +6,7 @@ mod mpv;
 mod torrent;
 mod torrent_stream;
 mod timing;
+mod telemetry;
 
 use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;
@@ -57,6 +58,8 @@ pub fn run() {
     builder
         .invoke_handler(tauri::generate_handler![
             timing::timing_mark,
+            telemetry::telemetry_device,
+            telemetry::telemetry_send,
             credentials::stremio_credential_read,
             credentials::stremio_credential_save,
             credentials::stremio_credential_clear,

@@ -1,3 +1,4 @@
+import { observeUsage } from '../native/telemetry'
 import { isTauri } from '@tauri-apps/api/core'
 import {
   Bookmark, ChevronDown, Clock, Compass, Film, Layers,
@@ -68,6 +69,7 @@ export function App() {
   const [libraryExpanded, setLibraryExpanded] = useState(true)
   const [route, setRoute] = useState<Route>(bootRoute)
   const [room] = useState(() => new WatchRoom(native.room))
+  useEffect(() => observeUsage(native.telemetry, room), [room])
   const [roomScreening, setRoomScreening] = useState<PlayableTitle>()
   const [opened, setOpened] = useState<{ selection: PlayableTitle; purpose: PlaybackPurpose; nonce: number }>()
   const [dismissed, setDismissed] = useState<string>()

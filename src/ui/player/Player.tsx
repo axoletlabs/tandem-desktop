@@ -1,3 +1,4 @@
+import { observePlayback } from '../../native/telemetry'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { playbackSourceKey, videoSubtitles } from '../../core/playback/source'
@@ -105,6 +106,7 @@ export function Player(props: PlayerProps) {
     let torrent: TorrentHandle | undefined
     let lanMedia: LanMediaLease | undefined
     let unsubscribe: (() => void) | undefined
+    let stopMeter: (() => void) | undefined
     let statusTimer: number | undefined
     let checkpointTimer: number | undefined
     let lastCheckpoint = ''
@@ -179,6 +181,7 @@ export function Player(props: PlayerProps) {
         }
         open = next
         controller.current = next
+        stopMeter = observePlayback(native.telemetry, next, selection.media)
         setEmbedded(nativeSurface)
         setAttached(true)
         unsubscribe = next.subscribe(() => {
@@ -215,6 +218,7 @@ export function Player(props: PlayerProps) {
     return () => {
       abort.abort()
       unsubscribe?.()
+      stopMeter?.()
       window.clearInterval(checkpointTimer)
       checkpoint()
       const previous = room.getSession().lastState

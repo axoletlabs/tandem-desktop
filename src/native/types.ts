@@ -1,3 +1,4 @@
+import type { Telemetry } from '../core/telemetry'
 import type { VideoController } from '../core/playback/video'
 import type { TorrentEngine } from '../core/sources/torrentEngine'
 import type { Preferences } from './preferences'
@@ -28,6 +29,7 @@ export interface NativeAdapter {
   catalogCache: DiskCache
   links: ExternalLinks
   updater?: Updates
+  telemetry?: Telemetry
   engine: TorrentEngine
   window: PlaybackWindow
   video(element: HTMLVideoElement): Promise<{ controller: VideoController; embedded: boolean }>
