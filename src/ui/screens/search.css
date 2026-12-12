@@ -1,0 +1,45 @@
+/* Search results: a calmer grid than the Discover rails. Fewer, larger posters and
+   a two-line title slot so every card's year/type row sits on the same baseline. */
+
+.search-screen .poster-grid {
+  --grid-columns: 5;
+  gap: 32px var(--tile-gap);
+}
+
+.search-screen .poster-copy {
+  display: grid;
+  gap: 4px;
+  padding-top: 10px;
+}
+
+.search-screen .poster-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-height: 2.7em;
+  overflow: hidden;
+  white-space: normal;
+  font-size: clamp(15px, calc(12px + .26vw), 17px);
+  line-height: 1.35;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.search-screen .title-facts {
+  margin-top: 0;
+  font-size: clamp(13px, calc(10px + .2vw), 15px);
+  line-height: var(--line-caption);
+}
+
+@media (max-width: 1359px) {
+  .search-screen .poster-grid { --grid-columns: 4; }
+}
+
+@media (max-width: 1039px) {
+  .search-screen .poster-grid { --grid-columns: 3; }
+}
+
+@media (max-width: 639px) {
+  .search-screen .poster-grid { --grid-columns: 2; gap: 24px var(--tile-gap); }
+  .search-screen .poster-name { min-height: 2.7em; font-size: 15px; }
+}

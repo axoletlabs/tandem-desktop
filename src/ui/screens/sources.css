@@ -2,11 +2,11 @@
    comfortable at 1280–1920 without a horizontally scrolling filter row. */
 
 .sheet.sources-sheet {
-  width: min(820px, calc(100% - 48px));
-  max-height: min(820px, calc(100% - 64px));
+  width: min(900px, calc(100% - 48px));
+  max-height: min(860px, calc(100% - 64px));
 }
 .sources-sheet .sheet-content { padding: var(--desk-gap); }
-.sources-sheet .sheet-header { margin-bottom: 18px; }
+.sources-sheet .sheet-header { margin-bottom: 20px; }
 
 .source-note {
   margin-bottom: 10px;
@@ -19,18 +19,18 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 4px 0 18px;
+  padding: 4px 0 20px;
 }
 
 .source-filter {
   flex: none;
-  min-height: 36px;
-  padding: 0 14px;
+  min-height: 40px;
+  padding: 0 16px;
   border: 1px solid transparent;
   border-radius: 999px;
   background: var(--raised);
   color: var(--secondary);
-  font-size: var(--size-micro);
+  font-size: clamp(14px, calc(11px + .25vw), 16px);
   line-height: var(--line-caption);
   font-weight: 500;
   white-space: nowrap;
@@ -62,10 +62,10 @@
 .source-row {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
   width: 100%;
-  min-height: 68px;
-  padding: 16px 20px;
+  min-height: 88px;
+  padding: 18px 22px;
   border: 0;
   background: transparent;
   color: var(--label);
@@ -76,48 +76,51 @@
 .source-info {
   display: grid;
   flex: 1;
-  gap: 5px;
+  gap: 7px;
   min-width: 0;
 }
 .source-top {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 14px;
+  gap: 16px;
   min-width: 0;
 }
 .source-heading {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   min-width: 0;
   overflow: hidden;
   color: var(--label);
-  font-size: var(--size-sub);
-  line-height: var(--line-sub);
+  font-size: clamp(17px, calc(13px + .38vw), 21px);
+  line-height: 1.35;
   font-weight: 600;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .source-size {
   flex: none;
   color: var(--label);
-  font-size: var(--size-micro);
-  line-height: var(--line-caption);
+  font-size: clamp(15px, calc(12px + .22vw), 17px);
+  line-height: 1.4;
+  font-weight: 500;
 }
 .source-badges {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 .source-badge {
   display: inline-flex;
   align-items: center;
-  height: 20px;
-  padding: 0 6px;
+  height: 24px;
+  padding: 0 8px;
   border: 1px solid rgb(255 255 255 / 16%);
-  border-radius: 6px;
+  border-radius: 7px;
   color: var(--caption);
-  font-size: var(--size-micro);
+  font-size: clamp(13px, calc(10px + .22vw), 15px);
   line-height: var(--line-caption);
 }
 .source-badge--quality {
@@ -129,14 +132,14 @@
 .source-seeds {
   margin-inline-start: auto;
   color: var(--secondary);
-  font-size: var(--size-micro);
+  font-size: clamp(13px, calc(10px + .22vw), 15px);
   line-height: var(--line-caption);
 }
 .source-detail {
   overflow: hidden;
   color: var(--secondary);
-  font-size: var(--size-micro);
-  line-height: var(--line-caption);
+  font-size: clamp(14px, calc(11px + .22vw), 16px);
+  line-height: 1.45;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -149,5 +152,5 @@
 
 @media (max-width: 720px) {
   .sources-sheet .sheet-content { padding: 20px 18px; }
-  .source-row { padding: 12px 14px; }
+  .source-row { min-height: 80px; padding: 14px 16px; }
 }

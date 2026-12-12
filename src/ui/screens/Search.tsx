@@ -3,6 +3,7 @@ import type { TypeFilter as Filter } from '../../core/stremio/catalogRepository'
 import { Feedback } from '../components/Feedback'
 import { Poster } from '../components/Poster'
 import { TypeFilter } from '../components/TypeFilter'
+import './search.css'
 
 export function Search({ query, filter, onFilterChange, items, busy, error, onOpen, onRetry }: {
   query: string

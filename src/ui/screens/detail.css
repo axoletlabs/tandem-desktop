@@ -91,15 +91,15 @@
 .detail .detail-title {
   display: flex;
   align-items: flex-end;
-  margin-bottom: 14px;
+  margin-bottom: 18px;
 }
 .detail .detail-title-text {
   display: block;
   max-width: 20ch;
-  font-size: clamp(40px, calc(24px + 2.7vw), 76px);
-  line-height: 1.03;
+  font-size: clamp(44px, calc(26px + 3.5vw), 104px);
+  line-height: 1.02;
   font-weight: 700;
-  letter-spacing: -.035em;
+  letter-spacing: -.04em;
   overflow-wrap: anywhere;
   text-wrap: balance;
 }
@@ -160,11 +160,11 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   overflow: hidden;
-  max-width: min(64ch, 46rem);
-  margin-top: 18px;
+  max-width: min(68ch, 48rem);
+  margin-top: 20px;
   color: var(--label);
-  font-size: var(--size-sub);
-  line-height: 1.5;
+  font-size: clamp(17px, calc(14px + .4vw), 22px);
+  line-height: 1.55;
 }
 
 .detail-actions {
@@ -366,7 +366,7 @@
 
 .cast-row {
   display: flex;
-  gap: 20px;
+  gap: 24px;
   padding: 2px var(--page-gutter) 6px;
   margin: 0;
   overflow: auto hidden;
@@ -379,36 +379,36 @@
 
 .cast-person {
   display: grid;
-  flex: 0 0 clamp(116px, 7.8vw, 152px);
+  flex: 0 0 clamp(136px, 9.5vw, 188px);
   justify-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
   text-align: center;
 }
 .cast-avatar {
   display: grid;
   place-items: center;
-  width: clamp(104px, 7vw, 136px);
-  height: clamp(104px, 7vw, 136px);
+  width: clamp(112px, 8.5vw, 164px);
+  height: clamp(112px, 8.5vw, 164px);
   border: 1px solid var(--hairline);
   border-radius: 50%;
   background: var(--group);
   color: var(--secondary);
-  font-size: clamp(24px, 1.9vw, 32px);
+  font-size: clamp(28px, calc(20px + 1vw), 44px);
   line-height: 1;
   font-weight: 600;
 }
 .cast-name {
   color: var(--label);
-  font-size: 15px;
-  line-height: 20px;
+  font-size: clamp(16px, calc(13px + .28vw), 19px);
+  line-height: 1.35;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 .cast-role {
   color: var(--secondary);
-  font-size: var(--size-caption);
-  line-height: var(--line-caption);
+  font-size: clamp(14px, calc(12px + .2vw), 16px);
+  line-height: 1.35;
 }
 
 .about-more {
@@ -464,7 +464,9 @@
 @media (max-width: 640px) {
   .detail-lead { padding: 84px var(--page-gutter) 28px; }
   .detail-poster { display: none; }
-  .detail .detail-title-text { max-width: none; font-size: clamp(34px, 9vw, 44px); }
+  .detail .detail-title-text { max-width: none; font-size: clamp(36px, 9.5vw, 48px); }
   .detail-logo { max-width: min(300px, 100%); }
+  .detail-synopsis { max-width: none; font-size: clamp(16px, 4.6vw, 18px); }
+  .cast-person { flex-basis: clamp(136px, 38vw, 168px); }
   .episode-card { flex-basis: 232px; }
 }
