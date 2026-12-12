@@ -63,7 +63,7 @@ export function PlayerChrome({
   return (
     <div className={`player-chrome${visible ? ' is-visible' : ''}`} role="group" aria-label="Player controls">
       <header className="player-bar player-top">
-        <button type="button" className="player-icon player-back" aria-label="Back" title="Back" onClick={onBack}>
+        <button type="button" className="player-icon player-back" aria-label="Back" onClick={onBack}>
           <ArrowLeft size={22} aria-hidden="true" />
         </button>
         <div className="player-heading">
@@ -76,7 +76,7 @@ export function PlayerChrome({
             <span>Together</span>
           </button>
           {showSources && !guest && (
-            <button type="button" className="player-icon" aria-label="Sources" title="Sources" onClick={onSources}>
+            <button type="button" className="player-icon" aria-label="Sources" onClick={onSources}>
               <Layers size={20} aria-hidden="true" />
             </button>
           )}
@@ -89,7 +89,6 @@ export function PlayerChrome({
             type="button"
             className="player-icon player-skip" disabled={duration <= 0}
             aria-label="Back 10 seconds"
-            title="Back 10 seconds"
             onClick={() => onSeek(Math.max(0, position - 10))}
           >
             <RotateCcw size={30} aria-hidden="true" />
@@ -99,7 +98,6 @@ export function PlayerChrome({
             type="button"
             className="player-play"
             aria-label={playLabel}
-            title={playLabel}
             onClick={onPlayToggle}
           >
             {state.buffering
@@ -112,7 +110,6 @@ export function PlayerChrome({
             type="button"
             className="player-icon player-skip" disabled={duration <= 0}
             aria-label="Forward 10 seconds"
-            title="Forward 10 seconds"
             onClick={() => onSeek(Math.min(duration, position + 10))}
           >
             <RotateCw size={30} aria-hidden="true" />
@@ -183,7 +180,6 @@ export function PlayerChrome({
               type="button"
               className="player-icon"
               aria-label={silent ? 'Unmute' : 'Mute'}
-              title={silent ? 'Unmute' : 'Mute'}
               onClick={() => {
                 if (state.volume === 0) onVolume(.5)
                 if (state.volume > 0 || state.muted) onMute()
@@ -225,7 +221,6 @@ export function PlayerChrome({
                 className="player-icon"
                 aria-label={pictureInPicture ? 'Exit picture in picture' : 'Picture in picture'}
                 aria-pressed={pictureInPicture}
-                title={pictureInPicture ? 'Exit picture in picture' : 'Picture in picture'}
                 onClick={onPictureInPicture}
               >
                 <PictureInPicture2 size={20} aria-hidden="true" />
@@ -236,7 +231,6 @@ export function PlayerChrome({
               className="player-icon"
               aria-label={fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
               aria-pressed={fullscreen}
-              title={fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
               onClick={onFullscreen}
             >
               {fullscreen ? <Minimize size={20} aria-hidden="true" /> : <Maximize size={20} aria-hidden="true" />}

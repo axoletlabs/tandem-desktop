@@ -95,6 +95,8 @@ pub struct TorrentFileResponse {
 pub struct TorrentStatusResponse {
     phase: &'static str,
     progress: f32,
+    verified_prefix_bytes: u64,
+    verified_bytes: u64,
     download_bytes_per_second: u64,
     peers: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -223,7 +225,22 @@ pub async fn torrent_status(
         TorrentStatsState::Error => "error",
     };
 
+    // A verified tail or a later seek must never count towards the opening bytes.
+    let verified_prefix_bytes = (|| {
+        let file = *handle.only_files()?.first()?;
+        let api = librqbit::Api::new(runtime.session.clone(), None, None);
+        let (pieces, _) = api.api_dump_haves(TorrentIdOrHash::Id(id)).ok()?;
+        handle.with_metadata(|meta| {
+            let entry = &meta.file_infos[file];
+            let end = entry.piece_range.clone().find(|i| !pieces[*i as usize])
+                .unwrap_or(entry.piece_range.end);
+            (u64::from(end) * u64::from(meta.lengths().default_piece_length()))
+                .saturating_sub(entry.offset_in_torrent).min(entry.len)
+        }).ok()
+    })().unwrap_or_default();
     Ok(TorrentStatusResponse {
+        verified_prefix_bytes,
+        verified_bytes: stats.progress_bytes,
         phase,
         progress,
         download_bytes_per_second,

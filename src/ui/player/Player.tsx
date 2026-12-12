@@ -17,6 +17,7 @@ import { native } from '../../native'
 import type { LanMediaLease } from '../../native/types'
 import { Feedback } from '../components/Feedback'
 import { Sources } from '../screens/Sources'
+import { startupStatus } from './startupStatus'
 import { PlayerChrome } from './PlayerChrome'
 import { SubtitleAppearance } from './SubtitleAppearance'
 import { TogetherPanel } from './TogetherPanel'
@@ -129,7 +130,12 @@ export function Player(props: PlayerProps) {
     async function readTorrent(id: string) {
       const status = await native.engine.status(id).catch(() => undefined)
       if (abort.signal.aborted || torrent?.id !== id) return
-      setTorrentStatus(status)
+      if (status?.phase === 'error') {
+        setError('The torrent stopped. Try another source.')
+        stopTorrent()
+        return
+      }
+      if (status) setTorrentStatus(status)
       statusTimer = window.setTimeout(() => { void readTorrent(id) }, 1_000)
     }
 
@@ -511,10 +517,7 @@ export function Player(props: PlayerProps) {
         </div>
       )}
       {!sheet && !failure && !state.delayed && (!state.ready || (state.buffering && !visible)) && (
-        <div className="player-working" role="status">
-          {torrentStatus ? `Buffering torrent · ${torrentStatus.peers} peers`
-            : state.ready ? 'Buffering…' : selection.source.kind === 'torrent' ? 'Preparing torrent…' : 'Opening video…'}
-        </div>
+        <Opening key={attempt} torrent={selection.source.kind === 'torrent'} ready={state.ready} status={torrentStatus} />
       )}
       {!sheet && guest && blocked && !error && <button className="control control--primary player-start-viewing" type="button" onClick={playing}>Start viewing</button>}
       {!sheet && shownResult?.message && <p className="player-notice" role="status">{shownResult.message}</p>}
@@ -572,4 +575,20 @@ function Captions({ cues, style }: { cues: string[]; style: SubtitleStyle }) {
     {cues.map((cue, index) => <span key={index}
       style={{ backgroundColor: `color-mix(in srgb, ${style.backgroundColor} ${style.backgroundOpacity * 100}%, transparent)` }}>{cue}</span>)}
   </div>
+}
+
+function Opening({ torrent, ready, status }: { torrent: boolean; ready: boolean; status?: TorrentStatus }) {
+  const [seconds, setSeconds] = useState(0)
+  useEffect(() => {
+    const start = performance.now()
+    const timer = window.setInterval(() => setSeconds(Math.floor((performance.now() - start) / 1000)), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const { stage, detail } = startupStatus(torrent, ready, status)
+  return (
+    <div className="player-working">
+      <strong role="status">{stage}</strong>
+      <span>{[...detail, seconds > 0 && `${seconds} s elapsed`].filter(Boolean).join(' · ')}</span>
+    </div>
+  )
 }

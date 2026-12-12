@@ -21,10 +21,10 @@
   /* One control family: round icon plates and labelled pills share a height, a
      glyph size and one white ink; the transport is the only larger scale. */
   --player-ink: #fff;
-  --player-gutter: clamp(20px, 2.4cqw, 56px);
+  --player-gutter: clamp(24px, 3.34cqw, 72px);
   --player-hit: clamp(40px, 2.9cqw, 56px);
   --player-glyph: clamp(19px, 1.5cqw, 26px);
-  --player-pill-font: clamp(12px, 1cqw, 15px);
+  --player-pill-font: clamp(14px, 1cqw, 17px);
   --player-title: clamp(17px, 1.25cqw, 23px);
   --player-time: clamp(15px, 1cqw, 18px);
   --player-clock: clamp(60px, 4cqw, 84px);
@@ -35,10 +35,10 @@
   --player-line-h: clamp(6px, .4cqw, 8px);
   --player-thumb: clamp(13px, .82cqw, 18px);
   --player-line: rgb(255 255 255 / 14%);
-  --player-plate: rgb(0 0 0 / 46%);
-  --player-plate-hover: rgb(0 0 0 / 64%);
-  --player-scrim-top: clamp(120px, 15cqh, 176px);
-  --player-scrim-bottom: clamp(150px, 18cqh, 212px);
+  --player-plate: rgb(12 12 14 / 72%);
+  --player-plate-hover: rgb(45 45 49 / 92%);
+  --player-scrim-top: clamp(152px, 22cqh, 264px);
+  --player-scrim-bottom: clamp(184px, 23cqh, 268px);
 }
 
 /* Two scrims, one continuous ramp each: no bar-sized rectangles, no stop marks.
@@ -57,9 +57,9 @@
   top: 0;
   height: var(--player-scrim-top);
   background-image: linear-gradient(to bottom,
-    rgb(0 0 0 / 78%) 0%,
-    rgb(0 0 0 / 60%) 30%,
-    rgb(0 0 0 / 32%) 62%,
+    rgb(0 0 0 / 94%) 0%,
+    rgb(0 0 0 / 76%) 30%,
+    rgb(0 0 0 / 42%) 62%,
     rgb(0 0 0 / 12%) 82%,
     rgb(0 0 0 / 0%) 100%);
 }
@@ -140,7 +140,7 @@
   font-weight: 500;
 }
 
-.player-top-actions { display: flex; align-items: center; gap: clamp(6px, .55cqw, 10px); flex: none; }
+.player-top-actions { display: flex; align-items: center; gap: clamp(12px, .84cqw, 20px); flex: none; }
 
 .player-icon {
   display: inline-grid;
@@ -184,7 +184,7 @@
 .player-bottom {
   display: grid;
   gap: clamp(8px, .7cqw, 14px);
-  padding: clamp(28px, 3cqh, 40px) var(--player-gutter) clamp(20px, 2.2cqh, 32px);
+  padding: clamp(28px, 3cqh, 40px) var(--player-gutter) clamp(24px, 3.7cqh, 48px);
 }
 
 .player-progress {
@@ -210,7 +210,7 @@
   inset-inline: calc(var(--player-thumb) / 2);
   height: var(--player-line-h);
   border-radius: 999px;
-  background: rgb(255 255 255 / 18%);
+  background: var(--player-line);
   box-shadow: 0 1px 3px rgb(0 0 0 / 32%);
   pointer-events: none;
 }
@@ -222,7 +222,7 @@
   height: 100%;
   border-radius: inherit;
 }
-.player-rail-buffer { background: rgb(255 255 255 / 40%); }
+.player-rail-buffer { background: rgb(255 255 255 / 78%); }
 .player-rail-played { background: var(--accent); }
 /* The stretch between the playhead and the hovered time: the preview, not a seek. */
 .player-rail-preview { background: rgb(255 255 255 / 30%); }
@@ -370,13 +370,46 @@
 .player-volume-slider::-moz-range-track { height: var(--vol-line); border-radius: 999px; background: rgb(255 255 255 / 30%); }
 .player-volume-slider::-moz-range-thumb { width: var(--vol-thumb); height: var(--vol-thumb); border: 0; border-radius: 50%; background: var(--player-ink); }
 
-.player-controls-end { display: flex; align-items: center; gap: clamp(4px, .4cqw, 10px); margin-inline-start: auto; min-width: 0; }
+.player-controls-end { display: flex; align-items: center; gap: clamp(12px, .84cqw, 20px); margin-inline-start: auto; min-width: 0; }
 .player-divider {
   flex: none;
   width: 1px;
   height: clamp(20px, 1.3cqw, 30px);
   margin-inline: clamp(2px, .4cqw, 8px);
   background: rgb(255 255 255 / 18%);
+}
+
+/* Keep hints inside the video at either edge, also on keyboard focus. */
+.player-bar button[aria-label] { position: relative; }
+.player-bar button[aria-label]::after {
+  content: attr(aria-label);
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  translate: -50% 0;
+  white-space: nowrap;
+  font-size: var(--player-pill-font);
+  line-height: 1.3;
+  font-weight: 500;
+  background: rgb(24 24 26 / 96%);
+  color: white;
+  padding: 6px 12px;
+  border-radius: var(--radius-search);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 28%);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 160ms var(--ease-out);
+}
+.player-top button[aria-label]::after { top: calc(100% + 8px); bottom: auto; }
+.player-bar :is(.player-back, .player-volume button)[aria-label]::after { left: 0; translate: 0; }
+.player-bar :is(.player-top-actions, .player-controls-end) button[aria-label]::after {
+  left: auto;
+  right: 0;
+  translate: 0;
+}
+.player-bar button[aria-label]:focus-visible::after { opacity: 1; }
+@media (hover: hover) {
+  .player-bar button[aria-label]:enabled:hover::after { opacity: 1; transition-delay: 400ms; }
 }
 
 .player-chrome :focus-visible { outline: 2px solid var(--player-ink); outline-offset: 2px; }
@@ -836,6 +869,7 @@
   .player-together span { display: none; }
   .player-tab { width: var(--player-hit); padding: 0; justify-content: center; }
   .player-together { width: var(--player-hit); padding: 0; justify-content: center; }
+  .player-controls-end, .player-top-actions { gap: 4px; }
   .player-divider { margin-inline: 0; }
 }
 

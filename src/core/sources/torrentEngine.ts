@@ -30,6 +30,8 @@ export type TorrentPhase = 'metadata' | 'ready' | 'paused' | 'error'
 export interface TorrentStatus {
   phase: TorrentPhase
   progress: number
+  verifiedPrefixBytes?: number
+  verifiedBytes?: number
   downloadBytesPerSecond: number
   peers: number
   message?: string

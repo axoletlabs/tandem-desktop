@@ -51,11 +51,18 @@ body:has(.player-surface--embedded) { background: transparent; }
 .player-working {
   color: var(--label);
   border-radius: var(--radius-control);
-  background: var(--group);
-  padding: 10px 16px;
+  display: grid;
+  gap: 6px;
+  width: min(460px, calc(100% - 32px));
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  background: rgb(12 12 14 / 88%);
+  padding: 16px 24px;
   pointer-events: none;
   font-size: var(--size-sub);
 }
+.player-working strong { font-weight: 600; }
+.player-working span { color: var(--caption); min-height: 1.4em; font-size: var(--size-micro); }
 .player-notice {
   position: absolute;
   z-index: 4;
