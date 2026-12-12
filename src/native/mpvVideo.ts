@@ -309,9 +309,23 @@ export function createMpvVideo(): VideoController {
     void command('mpv_set_subtitle_style', { style }).catch(fail)
   }
 
+  let repaintTimer: number | undefined
+  function resized() {
+    window.clearTimeout(repaintTimer)
+    // Let WebView2 and the child window finish resizing before presenting.
+    repaintTimer = window.setTimeout(() => {
+      if (!closed && state.ready && !state.playing) {
+        void command('mpv_redraw').catch(() => undefined)
+      }
+    }, 150)
+  }
+  window.addEventListener('resize', resized)
+
   function close() {
     if (closed) return
     closed = true
+    window.removeEventListener('resize', resized)
+    window.clearTimeout(repaintTimer)
     stopPolling()
     listeners.clear()
     state = { ...initialVideoState }

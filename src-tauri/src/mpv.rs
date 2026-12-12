@@ -672,6 +672,16 @@ pub async fn mpv_set_subtitle_style(
     apply_subtitle_style(&instance.context, &style)
 }
 
+// Windows can discard the paused swap chain during a fullscreen transition.
+// Invalidate mpv's OSD with a zero-width glyph to present its retained frame
+// without seeking, resuming sound or changing the room clock.
+#[tauri::command]
+pub async fn mpv_redraw(state: State<'_, MpvState>) {
+    if let Some(player) = state.lock().as_ref() {
+        let _ = player.context.command("show-text", &["\u{200b}", "100", "0"]);
+    }
+}
+
 #[tauri::command]
 pub async fn mpv_state(state: State<'_, MpvState>) -> Result<MpvSnapshot, String> {
     let mut instance = state.lock();

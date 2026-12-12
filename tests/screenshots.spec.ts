@@ -803,6 +803,10 @@ test('player switches audio selections and previews a seek without jumping', asy
   await expect(audio.getByRole('button', { name: /English Audio 1/ })).toHaveAttribute('aria-pressed', 'false')
   await expect(audio.getByRole('button', { name: /Commentary Hindi/ })).toHaveAttribute('aria-pressed', 'true')
   await capture(page, testInfo, 'player-audio-selection')
+  await page.keyboard.press('Escape')
+  await expect(audio).toHaveCount(0)
+  await page.keyboard.press('ArrowLeft')
+  await expect(player.locator('video')).toHaveJSProperty('currentTime', target - 10)
 })
 
 test('picture in picture keeps the controls reachable at desktop window limits', async ({ page }, testInfo) => {

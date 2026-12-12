@@ -94,6 +94,8 @@ pub fn run() {
             #[cfg(all(windows, target_env = "msvc"))]
             mpv::mpv_set_subtitle_style,
             #[cfg(all(windows, target_env = "msvc"))]
+            mpv::mpv_redraw,
+            #[cfg(all(windows, target_env = "msvc"))]
             mpv::mpv_state,
             #[cfg(all(windows, target_env = "msvc"))]
             mpv::mpv_close,

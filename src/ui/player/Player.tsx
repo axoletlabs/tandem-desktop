@@ -322,10 +322,48 @@ export function Player(props: PlayerProps) {
   }, [])
 
   useEffect(() => {
+    // Removing a modal dialog can return keyboard focus to the document body.
+    if (!sheet && document.activeElement === document.body) surface.current?.focus()
+  }, [sheet])
+
+  const chromeVisible = visible || !state.playing
+  useEffect(() => {
     currentStyle.current = style
     native.preferences.set(subtitlePreference, JSON.stringify(style))
-    controller.current?.setSubtitleStyle(style)
   }, [style])
+
+  useEffect(() => {
+    const video = controller.current
+    if (!video) return
+    if (!embedded || !chromeVisible || sheet || picture) {
+      video.setSubtitleStyle(style)
+      return
+    }
+    // Match PlayerScreen's timeline inset for captions drawn by mpv itself.
+    // The user's actual position is restored with the immersive view.
+    const inset = () => {
+      const height = Math.max(1, window.innerHeight)
+      const timeline = surface.current?.querySelector('.player-progress')?.getBoundingClientRect()
+      const heading = surface.current?.querySelector('.player-top')?.getBoundingClientRect()
+      if (!timeline || !heading) return
+      // Leave space for the scrub time above the timeline.
+      const bottom = (timeline.top - 56) / height * 100
+      const top = (heading.bottom + 48) / height * 100
+      const position = Math.min(bottom, Math.max(top, style.position))
+      video.setSubtitleStyle({ ...style, position })
+    }
+    inset()
+    let pending: number | undefined
+    const resize = () => {
+      window.clearTimeout(pending)
+      pending = window.setTimeout(inset, 100)
+    }
+    window.addEventListener('resize', resize)
+    return () => {
+      window.clearTimeout(pending)
+      window.removeEventListener('resize', resize)
+    }
+  }, [style, embedded, attached, chromeVisible, sheet, picture])
 
   useEffect(() => {
     if (!guest || !session.lastResult) return
@@ -457,7 +495,7 @@ export function Player(props: PlayerProps) {
       )}
       {!embedded && Boolean(state.cues?.length) && <Captions cues={state.cues ?? []} style={style} />}
       <PlayerChrome title={selection.title} state={state} guest={guest} hostPlaying={session.lastState?.playing}
-        visible={visible || Boolean(sheet) || !state.playing}
+        visible={chromeVisible || Boolean(sheet)}
         canPictureInPicture={native.window.canPictureInPicture} fullscreen={fullscreen} pictureInPicture={picture}
         showTransport={state.ready && !failure && !(guest && blocked)}
         showSources={!guest && Boolean(selection.media)}
