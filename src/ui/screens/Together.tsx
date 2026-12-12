@@ -1,4 +1,4 @@
-import { Check, Copy, Dices, Plus, QrCode, UserRound, X } from 'lucide-react'
+import { Check, Copy, Dices, LogIn, Plus, QrCode, UserRound, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { describeJoinTarget, parseJoinLink, shareJoinLink } from '../../core/room/joinLinks'
@@ -118,9 +118,9 @@ function Lobby({ room, supportsLan, session, inviteLink, onInviteUsed }: {
       <div className="together-columns">
         <div className="together-column">
           <div className="together-group">
-            <div className="together-host">
-              <span className="together-tile" aria-hidden="true"><Plus size={22} strokeWidth={2} /></span>
-              <div className="together-host-copy">
+            <div className="together-card-heading">
+              <span className="together-tile" aria-hidden="true"><Plus size={24} strokeWidth={2} /></span>
+              <div className="together-card-copy">
                 <h2>Host a room</h2>
                 <p>{local ? 'Invite people on this Wi-Fi' : 'Invite people from anywhere'}</p>
               </div>
@@ -141,44 +141,50 @@ function Lobby({ room, supportsLan, session, inviteLink, onInviteUsed }: {
               </div>
             </form>
           </div>
-          <div className="together-block">
-            <h2 className="together-group-label">Your profile</h2>
-            <div className="together-group">
-              <div className="together-form">
-                <label htmlFor="room-name">Your name</label>
-                <div className="together-form-action">
-                  <input id="room-name" className="room-field" autoComplete="nickname" maxLength={24}
-                    placeholder="Your name" value={name}
-                    onChange={(event) => setName(event.target.value)} />
-                  <button className="icon-button" type="button" aria-label="Random name"
-                    onClick={() => setName(randomRoomName(name))}>
-                    <Dices size={18} aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
         </div>
         <div className="together-column">
-          <div className="together-block">
-            <h2 className="together-group-label">Join a room</h2>
-            <div className="together-group">
-              <form className="together-form together-form--stack" onSubmit={joinRoom}>
-                <label htmlFor="room-code-input">Room code or link</label>
-                <div className="together-form-action">
-                  <input id="room-code-input" className="room-field" autoComplete="off"
-                    placeholder="Code or invite link" value={joinInput} aria-invalid={invalid}
-                    aria-describedby={invalid ? 'room-code-error' : undefined}
-                    onChange={(event) => { setJoinInput(event.target.value); setInvalid(false) }} />
-                  <button className="control" type="submit">Join room</button>
-                </div>
-                {invalid && (
-                  <p id="room-code-error" className="together-form-error" role="alert">
-                    Enter a six-character room code or a Tandem link.
-                  </p>
-                )}
-              </form>
-              <p className="together-room-note">Enter a six-character code or paste an HTTPS Tandem invite link.</p>
+          <div className="together-group">
+            <div className="together-card-heading">
+              <span className="together-tile" aria-hidden="true"><LogIn size={24} strokeWidth={2} /></span>
+              <div className="together-card-copy">
+                <h2>Join a room</h2>
+                <p>Use a six-character code or invite link</p>
+              </div>
+            </div>
+            <form className="together-form" onSubmit={joinRoom}>
+              <label htmlFor="room-code-input">Room code or link</label>
+              <div className="together-form-action">
+                <input id="room-code-input" className="room-field" autoComplete="off"
+                  placeholder="Code or invite link" value={joinInput} aria-invalid={invalid}
+                  aria-describedby={invalid ? 'room-code-error' : undefined}
+                  onChange={(event) => { setJoinInput(event.target.value); setInvalid(false) }} />
+                <button className="control" type="submit">Join room</button>
+              </div>
+              {invalid && (
+                <p id="room-code-error" className="together-form-error" role="alert">
+                  Enter a six-character room code or a Tandem link.
+                </p>
+              )}
+            </form>
+          </div>
+        </div>
+        <div className="together-block together-profile">
+          <h2 className="together-group-label">Your profile</h2>
+          <div className="together-group">
+            <div className="together-profile-row">
+              <div className="together-profile-copy">
+                <label className="together-profile-title" htmlFor="room-name">Your name</label>
+                <span className="together-profile-note">People in a room see this name.</span>
+              </div>
+              <div className="together-profile-field">
+                <input id="room-name" className="room-field" autoComplete="nickname" maxLength={24}
+                  placeholder="Your name" value={name}
+                  onChange={(event) => setName(event.target.value)} />
+                <button className="icon-button" type="button" aria-label="Random name"
+                  onClick={() => setName(randomRoomName(name))}>
+                  <Dices size={18} aria-hidden="true" />
+                </button>
+              </div>
             </div>
           </div>
         </div>

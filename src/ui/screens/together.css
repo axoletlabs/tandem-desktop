@@ -7,12 +7,12 @@
   display: grid;
   grid-template-rows: auto minmax(min-content, 1fr);
   width: 100%;
-  max-width: var(--desk-column);
+  max-width: var(--desk-wide);
   min-height: 100%;
   margin-inline: auto;
 }
 
-.together .together-heading { margin-bottom: 24px; }
+.together .together-heading { margin-bottom: 28px; }
 .control--danger { color: var(--danger); }
 
 /* -- layout --------------------------------------------------------------------------- */
@@ -23,7 +23,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   align-items: start;
-  gap: var(--desk-gap) 40px;
+  gap: var(--desk-gap) 44px;
 }
 
 .together-column {
@@ -68,50 +68,50 @@
    under the title; a short one grows this row instead, so the rail scrolls rather than
    cropping the cards. */
 .together-lobby {
-  --together-field: clamp(48px, 2.7vw, 54px);
+  --together-field: clamp(52px, 2.9vw, 60px);
   display: grid;
   align-self: center;
   width: 100%;
+  padding-block: 8px;
 }
 
-.together-host {
+.together-card-heading {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 20px;
+  gap: 18px;
+  padding: 24px;
 }
 
 .together-tile {
   display: grid;
   place-items: center;
   flex: none;
-  width: 46px;
-  height: 46px;
-  border-radius: 13px;
+  width: 54px;
+  height: 54px;
+  border-radius: 15px;
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--accent);
 }
 
-.together-host-copy { display: grid; gap: 3px; min-width: 0; }
-.together-host-copy h2 {
-  font-size: var(--size-rail-title);
-  line-height: var(--line-rail-title);
+.together-card-copy { display: grid; gap: 4px; min-width: 0; }
+.together-card-copy h2 {
+  font-size: clamp(24px, calc(12px + .75vw), 30px);
+  line-height: 1.18;
   font-weight: 700;
-  letter-spacing: -.15px;
+  letter-spacing: -.25px;
 }
-.together-host-copy p { color: var(--secondary); font-size: var(--size-sub); line-height: var(--line-sub); }
+.together-card-copy p { color: var(--secondary); font-size: var(--size-sub); line-height: var(--line-sub); }
 
 .together-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: center;
   gap: 10px;
-  padding: 16px 20px 20px;
+  padding: 18px 24px 24px;
   border-top: 1px solid var(--separator);
 }
 
 .together-form:first-child { border-top: 0; }
-.together-form--stack { gap: 12px; padding-top: 18px; }
 
 .together-form > label,
 .together-form-label { color: var(--label); font-size: var(--size-sub); line-height: var(--line-sub); }
@@ -157,21 +157,37 @@
 /* Lobby fields, buttons and rows take the larger card scale; the room keeps the compact one. */
 .together-lobby .room-field,
 .together-lobby .control { min-height: var(--together-field); }
-.together-lobby .room-field { padding: 0 14px; }
-.together-lobby .control { padding-inline: 20px; }
+.together-lobby .room-field { padding: 0 16px; }
+.together-lobby .control { padding-inline: 24px; }
 .together-lobby .icon-button {
   width: auto;
   min-width: var(--together-field);
   min-height: var(--together-field);
 }
 .together-lobby .together-block { gap: 10px; }
-.together-lobby .together-group-label { padding-inline: 20px; }
-.together-lobby .together-room-note {
-  padding: 0 20px 18px;
+.together-lobby .together-group-label { padding-inline: 24px; }
+.together-profile { grid-column: 1 / -1; }
+.together-profile-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 14px 32px;
+  padding: 20px 24px;
+}
+.together-profile-copy { display: grid; gap: 3px; min-width: 0; }
+.together-profile-title {
+  color: var(--label);
   font-size: var(--size-sub);
   line-height: var(--line-sub);
 }
-.together-lobby .together-form + .together-room-note { padding-top: 14px; }
+.together-profile-note { color: var(--secondary); font-size: var(--size-micro); line-height: var(--line-micro); }
+.together-profile-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.together-profile-field > .room-field { flex: 1; }
 
 /* -- connecting ----------------------------------------------------------------------- */
 
@@ -423,6 +439,7 @@
 
 @media (max-width: 1199px) {
   .together-columns { grid-template-columns: minmax(0, 1fr); }
+  .together-profile-row { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 }
 
 @media (max-width: 600px) {
@@ -433,6 +450,10 @@
   .together-stream-row { flex-wrap: wrap; }
   .together-stream-row > .control { flex: none; }
   .together-invite-head { flex-wrap: wrap; }
+  .together-card-heading { padding: 20px; }
+  .together-form { padding-inline: 20px; }
+  .together-profile-row { padding-inline: 20px; }
+  .together-lobby .together-group-label { padding-inline: 20px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

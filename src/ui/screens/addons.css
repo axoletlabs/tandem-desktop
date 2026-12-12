@@ -30,7 +30,8 @@
 
 .addons-page .addon-inspector {
   position: static;
-  align-self: stretch;
+  align-self: start;
+  max-height: 100%;
   min-height: 0;
   align-content: start;
   overflow-y: auto;
@@ -42,8 +43,8 @@
 /* -- type scale: the pane titles are the loudest text after the page heading ------- */
 
 .addons-page .addon-inspector-title {
-  font-size: var(--size-rail-title);
-  line-height: var(--line-rail-title);
+  font-size: clamp(22px, calc(14px + .55vw), 28px);
+  line-height: 1.2;
 }
 .addons-page .addon-install-card > label,
 .addons-page .addon-notice,
@@ -55,7 +56,7 @@
   font-size: var(--size-sub);
   line-height: var(--line-sub);
 }
-.addons-page .addon-inspector-description { -webkit-line-clamp: 5; }
+.addons-page .addon-inspector-description { -webkit-line-clamp: 6; }
 .addons-page .addon-hub-description { font-size: var(--size-sub); line-height: var(--line-sub); }
 
 /* -- responsive --------------------------------------------------------------------- */

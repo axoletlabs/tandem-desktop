@@ -205,9 +205,16 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, onChec
             data-inactive={category !== 'account'}>
             <h2 id="settings-account">Stremio &amp; library</h2>
             <div className="inset">
-              <button type="button" className="settings-row" onClick={onAccount}>
-                <span><UserRound size={18} aria-hidden="true" />Stremio account</span>
-                <span className={account ? 'settings-value' : 'settings-value settings-sign-in'}>
+              <button type="button" className="settings-row" onClick={onAccount}
+                aria-labelledby="account-label account-value" aria-describedby="account-description">
+                <span>
+                  <UserRound size={18} aria-hidden="true" />
+                  <span className="settings-row-copy">
+                    <span id="account-label">Stremio account</span>
+                    <span id="account-description" className="settings-row-note">Library and watched progress</span>
+                  </span>
+                </span>
+                <span id="account-value" className={account ? 'settings-value' : 'settings-value settings-sign-in'}>
                   {account ? displayName(account) : 'Sign in'}
                   <ChevronRight size={16} aria-hidden="true" />
                 </span>
