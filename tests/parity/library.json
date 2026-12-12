@@ -1,0 +1,11 @@
+{
+  "record": {
+    "_id": "tt2934286", "_mtime": "2026-12-01T10:00:00Z", "type": "series", "temp": true,
+    "state": {"video_id": "tt2934286:1:6", "timeOffset": 12345, "watched": "tt2934286:1:5:5:eJyTZwAAAEAAIA=="}
+  },
+  "episodes": ["tt2934286:1:1", "tt2934286:1:2", "tt2934286:1:3", "tt2934286:1:4", "tt2934286:1:5", "tt2934286:1:6"],
+  "inLibrary": false,
+  "watched": ["tt2934286:1:1", "tt2934286:1:2", "tt2934286:1:3", "tt2934286:1:4", "tt2934286:1:5"],
+  "resumeKey": "tt2934286|S1E6",
+  "resumeMs": 12345
+}

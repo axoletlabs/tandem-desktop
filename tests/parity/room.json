@@ -1,0 +1,14 @@
+{
+  "code": "abc123",
+  "name": "Sam",
+  "create": {"t": "create", "name": "Sam", "code": "ABC123"},
+  "join": {"t": "join", "name": "Sam", "code": "ABC123"},
+  "received": {
+    "t": "state", "title": "Screening", "position": 12.5, "playing": true,
+    "at": 1765000000000, "streamUrl": "https://media.example/film.mp4", "seq": 7, "extra": true
+  },
+  "outgoing": {
+    "t": "state", "infoHash": "", "fileIdx": 0, "title": "Screening", "position": 12.5,
+    "playing": true, "streamUrl": "https://media.example/film.mp4", "seq": 7
+  }
+}

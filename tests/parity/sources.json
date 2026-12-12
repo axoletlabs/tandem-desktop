@@ -1,0 +1,29 @@
+{
+  "response": {
+    "streams": [
+      {"infoHash": "1111111111111111111111111111111111111111", "fileIdx": 1, "title": "Small 720p\n👤 20 800 MB"},
+      {"infoHash": "2222222222222222222222222222222222222222", "title": "Previous 4K"},
+      {"infoHash": "3333333333333333333333333333333333333333", "title": "Cached 4K", "behaviorHints": {"cached": true}},
+      {"infoHash": "1111111111111111111111111111111111111111", "fileIdx": 0, "title": "Large 1080p\n👤 20 2 GB"},
+      {"infoHash": "4444444444444444444444444444444444444444", "title": "Small 1080p\n👤 20 1 GB"},
+      {"infoHash": "5555555555555555555555555555555555555555", "title": "Few peers 1080p\n👤 10 1 GB"},
+      {"url": "https://media.example/film.mp4", "title": "Direct"},
+      {"url": "https://media.example/film.mp4", "title": "Duplicate"}
+    ]
+  },
+  "preferred": "2222222222222222222222222222222222222222/-1",
+  "rankedKeys": [
+    "2222222222222222222222222222222222222222/-1",
+    "url:https://media.example/film.mp4",
+    "3333333333333333333333333333333333333333/-1",
+    "4444444444444444444444444444444444444444/-1",
+    "1111111111111111111111111111111111111111/0",
+    "1111111111111111111111111111111111111111/1",
+    "5555555555555555555555555555555555555555/-1"
+  ],
+  "magnet": {
+    "infoHash": " ABCDEF0123456789ABCDEF0123456789ABCDEF01 ",
+    "trackers": ["udp://tracker.example:1337/announce", "tracker:https://tracker.example/announce?x=1&y=2", "udp://tracker.example:1337/announce", "invalid"],
+    "expected": "magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01&tr=udp%3A%2F%2Ftracker.example%3A1337%2Fannounce&tr=https%3A%2F%2Ftracker.example%2Fannounce%3Fx%3D1%26y%3D2"
+  }
+}

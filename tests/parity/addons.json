@@ -1,0 +1,35 @@
+{
+  "baseUrl": "https://addon.example/",
+  "manifest": {
+    "id": "org.example.catalog",
+    "name": "Example",
+    "types": ["movie", "series"],
+    "idPrefixes": ["tt"],
+    "resources": ["catalog", {"name": "meta", "types": ["movie"]}, "stream"],
+    "catalogs": [
+      {"type": "movie", "id": "top", "name": "Popular", "extra": [{"name": "search"}, {"name": "skip", "isRequired": true}]}
+    ]
+  },
+  "expectedBaseUrl": "https://addon.example",
+  "requiredExtras": ["skip"],
+  "supportedExtras": ["search", "skip"],
+  "resources": [
+    {"name": "catalog", "type": "movie", "id": "top", "supported": true},
+    {"name": "meta", "type": "series", "id": "tt100", "supported": false},
+    {"name": "meta", "type": "movie", "id": "tt100", "supported": true},
+    {"name": "stream", "type": "series", "id": "other:100", "supported": false}
+  ],
+  "catalog": {
+    "metas": [
+      {"id": "tt100", "name": "First", "poster": "https://art.example/one.jpg"},
+      {"id": "tt100", "name": "Duplicate", "type": "movie"},
+      {"id": "tt100", "name": "Series", "type": "series"},
+      {"name": "Missing id"},
+      null
+    ]
+  },
+  "expectedMoviesAndSeries": [
+    {"id": "tt100", "type": "movie", "name": "First", "poster": "https://art.example/one.jpg"},
+    {"id": "tt100", "type": "series", "name": "Series", "poster": null}
+  ]
+}
