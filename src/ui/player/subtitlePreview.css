@@ -2,15 +2,16 @@
    Scoped to the appearance sheet only, so player chrome and preset styles stay untouched. */
 
 .subtitle-scene-wrap {
-  flex: none;
+  flex: 0 0 auto;
   display: flex;
   justify-content: center;
   padding: 12px 16px 0;
 }
 
 .subtitle-scene {
-  /* Keeps the 16:9 scene whole on short windows instead of clipping it. */
-  --subtitle-scene-height: min(220px, 30dvh);
+  /* Pinned preview: a floor keeps it visible on short windows, the cap keeps it
+     from swallowing the settings on tall ones. */
+  --subtitle-scene-height: clamp(132px, 26dvh, 240px);
   position: relative;
   display: block;
   width: min(100%, calc(var(--subtitle-scene-height) * 16 / 9));

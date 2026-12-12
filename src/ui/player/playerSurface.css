@@ -81,9 +81,11 @@ body:has(.player-surface--embedded) { background: transparent; }
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+/* The insets clear the chrome scrims, which scale with the window; a cue at
+   either extreme never lands inside the black ramp. */
 .player-surface:has(.player-chrome.is-visible, .player-chrome :focus-visible, .is-scrubbing):not(:has(.sheet[open])) {
-  --caption-top: 72px;
-  --caption-bottom: 128px;
+  --caption-top: clamp(132px, 16cqh, 188px);
+  --caption-bottom: clamp(164px, 19.5cqh, 228px);
 }
 .player-captions span {
   display: table;
@@ -98,7 +100,7 @@ body:has(.player-surface--embedded) { background: transparent; }
 
 @media (max-height: 420px) {
   .player-surface:has(.player-chrome.is-visible, .player-chrome :focus-visible, .is-scrubbing):not(:has(.sheet[open])) {
-    --caption-top: 40px;
-    --caption-bottom: 72px;
+    --caption-top: 58px;
+    --caption-bottom: 84px;
   }
 }

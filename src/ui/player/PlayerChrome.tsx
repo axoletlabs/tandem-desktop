@@ -130,6 +130,13 @@ export function PlayerChrome({
                 <span className="player-rail-buffer" key={start}
                   style={{ left: `${start / duration * 100}%`, width: `${(end - start) / duration * 100}%` }} />
               ))}
+              {preview !== null && Math.abs(previewPercent - played * 100) > .2 && (
+                <span className="player-rail-preview" aria-hidden="true"
+                  style={{
+                    left: `${Math.min(played * 100, previewPercent)}%`,
+                    width: `${Math.abs(previewPercent - played * 100)}%`,
+                  }} />
+              )}
               <span className="player-rail-played" style={{ width: `${played * 100}%` }} />
               {preview !== null && (
                 <>
