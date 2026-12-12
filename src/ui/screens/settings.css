@@ -1,38 +1,98 @@
-.settings-page { display: grid; align-content: start; gap: 20px; }
-.settings-page > h1 { margin: 0 0 4px; }
-.settings-group { display: grid; gap: 8px; max-width: 720px; }
+/*
+ * Settings: one text rail per column. Group headers and free-standing notes share the 16px
+ * inset of the row labels, cards fill their column, and the page settles into two columns as
+ * soon as the desktop window has room for two readable cards.
+ */
+.settings-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 24px 32px;
+}
+.settings-page > h1 { grid-column: 1 / -1; margin: 0; }
+
+.settings-column { display: grid; align-content: start; gap: 24px; min-width: 0; }
+.settings-row > span:first-child { display: inline-flex; align-items: center; gap: 12px; }
+.settings-row > span:first-child svg { flex: none; color: var(--secondary); }
+.settings-value svg { transition: translate var(--state-change) var(--ease-out); }
+.settings-row:active .settings-value .lucide-chevron-right { translate: 2px 0; }
+.settings-group button.settings-row:active:not(:disabled) { background: var(--pressed-raised); }
+
+.settings-group { display: grid; align-content: start; gap: 8px; min-width: 0; }
 .settings-group h2 {
   margin: 0;
-  padding-inline: 8px;
+  padding-inline: 16px;
   color: var(--secondary);
   font-size: var(--size-sub);
   font-weight: 500;
   line-height: var(--line-sub);
 }
-.settings-group .inset { padding: 0; }
+
+.settings-page .settings-group .inset {
+  padding: 0;
+  max-width: none;
+  overflow: hidden;
+}
+
 .settings-group .settings-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  min-height: 48px;
+  gap: 16px;
+  min-height: 52px;
   width: 100%;
-  padding: 8px 16px;
+  padding: 6px 16px;
   border: 0;
   border-radius: 0;
   background: transparent;
   color: var(--label);
   text-align: start;
   font-size: var(--size-sub);
+  line-height: var(--line-sub);
   transition: background-color var(--state-change) var(--ease-out), transform var(--press-release) var(--ease-spring);
 }
 .settings-group .settings-row:first-child { border-start-start-radius: var(--radius-group); border-start-end-radius: var(--radius-group); }
 .settings-group .settings-row:last-child { border-end-start-radius: var(--radius-group); border-end-end-radius: var(--radius-group); }
 .settings-group .settings-row + .settings-row { border-top: 1px solid var(--separator); }
-.settings-value { display: inline-flex; gap: 8px; align-items: center; text-align: end; color: var(--secondary); }
+.settings-group .settings-row > span:first-child { min-width: 0; }
+
+.settings-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--secondary);
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+.settings-value svg { flex: none; }
+
 .settings-brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
-.settings-note { padding-inline: 8px; margin: 0; color: var(--secondary); font-size: var(--size-caption); }
+.settings-note {
+  margin: 0;
+  padding-inline: 16px;
+  color: var(--secondary);
+  font-size: var(--size-caption);
+  line-height: var(--line-caption);
+}
+.settings-note--error { color: var(--danger); }
+
+.settings-tick { color: var(--accent); animation: settings-tick-in 220ms var(--ease-out); }
+
+.settings-group button.settings-row:focus-visible { outline-offset: -2px; }
+.settings-group label.settings-row:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+@keyframes settings-tick-in {
+  from { opacity: 0; transform: scale(.7); }
+}
 
 @media (hover: hover) {
-  button.settings-row:hover { background: var(--raised); }
+  button.settings-row:hover:not(:disabled) { background: var(--raised); }
+}
+
+@media (min-width: 1100px) {
+  .settings-page { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-tick { animation: none; }
 }

@@ -541,6 +541,8 @@ export function App() {
           onRemove={(url) => { services.addons.remove(url); void stremio.mirrorAddons() }}
           onEnable={(url, enabled) => services.addons.setEnabled(url, enabled)} />}
         {route.page === 'settings' && <Settings account={stremio.account} onAccount={() => setAccountSheet(true)}
+          enabledAddons={stremio.addonList.addons.filter((addon) => addon.enabled).length}
+          onNavigate={(destination) => navigate('#' + destination)}
           onCheckUpdates={native.updater?.check} />}
       </main>
     </div>

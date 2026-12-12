@@ -11,7 +11,7 @@ function fakeDisk(clock = () => 5) {
     keys: () => Promise.resolve([...files.keys()]),
     clear() { files.clear(); return Promise.resolve() },
   }
-  return { files, cache: new DiskCache(backend, clock) }
+  return { files, backend, cache: new DiskCache(backend, clock) }
 }
 
 test('writes and reads with timestamps', async () => {
@@ -53,6 +53,18 @@ test('writes complete entries without leaving temporary files', async () => {
 test('clear removes cached entries', async () => {
   const { cache, files } = fakeDisk()
   await cache.write('key', 'body')
+  await cache.clear()
+  expect(files.size).toBe(0)
+})
+
+test('a failed clear reports the failure and leaves the queue usable', async () => {
+  const { backend, cache, files } = fakeDisk()
+  const clear = backend.clear.bind(backend)
+  backend.clear = () => Promise.reject(new Error('Unavailable'))
+  await expect(cache.clear()).rejects.toThrow('Unavailable')
+  await cache.write('new', 'value')
+  expect(files.size).toBe(1)
+  backend.clear = clear
   await cache.clear()
   expect(files.size).toBe(0)
 })

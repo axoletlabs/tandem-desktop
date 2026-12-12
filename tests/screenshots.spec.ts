@@ -834,6 +834,33 @@ test('rail entry pages render and capture', async ({ page }, testInfo) => {
   await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBe(0)
 })
 
+test('Settings retries a failed cache clear and remembers autoplay', async ({ page }, testInfo) => {
+  await installFixtures(page)
+  await page.addInitScript(() => {
+    const remove = caches.delete.bind(caches)
+    caches.delete = (name) => {
+      caches.delete = remove
+      return Promise.reject(new Error('Cannot delete ' + name))
+    }
+  })
+  await page.goto('/#settings')
+  const autoplay = page.getByRole('switch', { name: 'Start playback automatically' })
+  await autoplay.uncheck()
+  const clear = page.getByRole('button', { name: /Catalog cache/ })
+  await clear.click()
+  await expect(page.getByRole('alert')).toHaveText('Could not clear the catalog cache.')
+  await capture(page, testInfo, 'settings-cache-error')
+  await clear.click()
+  await expect(clear).toContainText('Cleared')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await capture(page, testInfo, 'settings-cache-cleared')
+  await expect(clear).toContainText('Clear cache')
+  await page.reload()
+  await expect(autoplay).not.toBeChecked()
+  await page.getByRole('button', { name: /Addons .*enabled/ }).click()
+  await expect(heading(page, 1, 'Addons')).toBeVisible()
+})
+
 test('a Stremio QR approval signs in and loads the library and mirrored addons', async ({ page }, testInfo) => {
   let approved = false
   let canPullLibrary = false

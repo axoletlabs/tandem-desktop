@@ -55,7 +55,11 @@ export class DiskCache {
   }
 
   clear(): Promise<void> {
-    return this.enqueue(() => this.backend.clear())
+    // Background writes are best effort. A user-initiated clear needs an
+    // acknowledgement, but a failure must not block later writes or retries.
+    const cleared = this.pending.then(() => this.backend.clear())
+    this.pending = cleared.catch(() => undefined)
+    return cleared
   }
 
   private enqueue(work: () => Promise<void>): Promise<void> {
