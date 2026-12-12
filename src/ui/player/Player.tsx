@@ -520,16 +520,15 @@ export function Player(props: PlayerProps) {
         onBack={() => { void close(onBack) }} onPlayToggle={playing} onSeek={seek} onMute={mute} onVolume={changeVolume}
         onFullscreen={() => { void changeWindow('fullscreen') }} onPictureInPicture={() => { void changeWindow('picture') }}
         onTracks={setSheet} onTogether={() => setSheet('together')} onSources={() => setSheet('sources')} />
-      {!sheet && (failure || state.delayed) && (
+      {!sheet && failure && (
         <div className="player-feedback">
-          <Feedback kind={failure ? 'error' : 'empty'}
-            title={failure ? 'Video could not play' : 'Still opening video'}
-            message={failure || 'This source is taking longer than usual. You can wait or retry.'}
+          <Feedback kind="error" title="Video could not play" message={failure}
             action={{ label: interactionError ? 'Dismiss' : 'Retry video', run: interactionError ? () => setInteractionError(undefined) : retry }} />
         </div>
       )}
-      {!sheet && !failure && !state.delayed && (!state.ready || (state.buffering && !visible)) && (
-        <Opening key={attempt} torrent={selection.source.kind === 'torrent'} ready={state.ready} status={torrentStatus} />
+      {!sheet && !failure && (!state.ready || (state.buffering && !visible)) && (
+        <Opening key={attempt} torrent={selection.source.kind === 'torrent'} ready={state.ready}
+          status={torrentStatus} retry={state.delayed ? retry : undefined} />
       )}
       {!sheet && guest && blocked && !error && <button className="control control--primary player-start-viewing" type="button" onClick={playing}>Start viewing</button>}
       {!sheet && shownResult?.message && <p className="player-notice" role="status">{shownResult.message}</p>}
@@ -589,7 +588,9 @@ function Captions({ cues, style }: { cues: string[]; style: SubtitleStyle }) {
   </div>
 }
 
-function Opening({ torrent, ready, status }: { torrent: boolean; ready: boolean; status?: TorrentStatus }) {
+function Opening({ torrent, ready, status, retry }: {
+  torrent: boolean; ready: boolean; status?: TorrentStatus; retry?: () => void
+}) {
   const [seconds, setSeconds] = useState(0)
   useEffect(() => {
     const start = performance.now()
@@ -601,6 +602,7 @@ function Opening({ torrent, ready, status }: { torrent: boolean; ready: boolean;
     <div className="player-working">
       <strong role="status">{stage}</strong>
       <span>{[...detail, seconds > 0 && `${seconds} s elapsed`].filter(Boolean).join(' · ')}</span>
+      {retry && <button className="control" onClick={retry}>Retry video</button>}
     </div>
   )
 }

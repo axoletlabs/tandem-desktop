@@ -62,6 +62,7 @@ body:has(.player-surface--embedded) { background: transparent; }
   font-size: var(--size-sub);
 }
 .player-working strong { font-weight: 600; }
+.player-working .control { justify-self: center; margin-top: 8px; pointer-events: auto; }
 .player-working span { color: var(--caption); min-height: 1.4em; font-size: var(--size-micro); }
 .player-notice {
   position: absolute;
