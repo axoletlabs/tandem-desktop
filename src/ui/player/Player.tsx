@@ -424,7 +424,7 @@ export function Player(props: PlayerProps) {
   }
 
   return (
-    <section className={`player-surface${embedded ? ' player-surface--embedded' : ''}${picture ? ' player-surface--picture' : ''}`}
+    <section className={`player-surface${embedded && state.ready ? ' player-surface--embedded' : ''}${picture ? ' player-surface--picture' : ''}`}
       role="dialog" aria-modal="true" aria-label="Player" ref={surface} tabIndex={-1}
       onPointerMove={reveal} onPointerDown={reveal} onPointerUp={reveal} onFocus={reveal}
       onKeyDown={(event) => {

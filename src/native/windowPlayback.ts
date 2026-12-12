@@ -31,6 +31,23 @@ export function desktopPlaybackWindow(): PlaybackWindow {
   let previous: WindowPosition | undefined
   let transition = Promise.resolve()
 
+  function enqueue(change: () => Promise<void>) {
+    const updated = transition.then(change)
+    transition = updated.catch(() => undefined)
+    return updated
+  }
+
+  async function fullscreen(enabled: boolean) {
+    const window = getCurrentWindow()
+    await window.setFullscreen(enabled)
+    try {
+      await window.setAlwaysOnTop(enabled || previous !== undefined)
+    } catch (error) {
+      await window.setFullscreen(!enabled)
+      throw error
+    }
+  }
+
   async function restore() {
     const saved = previous
     if (!saved) return
@@ -40,19 +57,20 @@ export function desktopPlaybackWindow(): PlaybackWindow {
     await window.setPosition(saved.position)
     await window.setMinSize(new LogicalSize(960, 600))
     if (saved.maximized) await window.maximize()
-    if (saved.fullscreen) await window.setFullscreen(true)
+    if (saved.fullscreen) await fullscreen(true)
     previous = undefined
   }
 
   async function shrink() {
     if (previous) return
     const window = getCurrentWindow()
-    const [size, position, fullscreen, maximized] = await Promise.all([
-      window.innerSize(), window.outerPosition(), window.isFullscreen(), window.isMaximized(),
-    ])
-    previous = { size, position, fullscreen, maximized }
+    const wasFullscreen = await window.isFullscreen()
+    if (wasFullscreen) await window.setFullscreen(false)
     try {
-      if (fullscreen) await window.setFullscreen(false)
+      const [size, position, maximized] = await Promise.all([
+        window.innerSize(), window.outerPosition(), window.isMaximized(),
+      ])
+      previous = { size, position, fullscreen: wasFullscreen, maximized }
       if (maximized) await window.unmaximize()
       await window.setMinSize(new LogicalSize(320, 180))
       await window.setSize(new LogicalSize(424, 262))
@@ -68,7 +86,8 @@ export function desktopPlaybackWindow(): PlaybackWindow {
         ))
       }
     } catch (error) {
-      await restore()
+      if (previous) await restore()
+      else if (wasFullscreen) await fullscreen(true)
       throw error
     }
   }
@@ -85,11 +104,7 @@ export function desktopPlaybackWindow(): PlaybackWindow {
         await (enabled ? enable() : disable())
       },
     },
-    setFullscreen: (_surface, enabled) => getCurrentWindow().setFullscreen(enabled),
-    setPictureInPicture(enabled) {
-      const updated = transition.then(enabled ? shrink : restore)
-      transition = updated.catch(() => undefined)
-      return updated
-    },
+    setFullscreen: (_surface, enabled) => enqueue(() => fullscreen(enabled)),
+    setPictureInPicture: (enabled) => enqueue(enabled ? shrink : restore),
   }
 }

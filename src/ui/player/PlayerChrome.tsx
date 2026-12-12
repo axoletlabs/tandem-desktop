@@ -2,7 +2,7 @@ import {
   ArrowLeft, AudioLines, Layers, Maximize, Minimize, Pause, PictureInPicture2, Play,
   RotateCcw, RotateCw, Subtitles, Users, Volume2, VolumeX,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { displayTime } from '../../core/playback/timeline'
 import type { VideoState } from '../../core/playback/video'
 import './player.css'
@@ -37,12 +37,18 @@ export function PlayerChrome({
   onBack, onPlayToggle, onSeek, onMute, onVolume, onFullscreen, onPictureInPicture, onTracks, onTogether, onSources,
 }: PlayerChromeProps) {
   const [scrub, setScrub] = useState<number | null>(null)
+  const [hoverTime, setHoverTime] = useState<number | null>(null)
+  const seekMeter = useRef<HTMLDivElement>(null)
   const duration = Math.max(0, state.duration)
   const position = duration > 0
     ? Math.min(Math.max(0, state.position), duration)
     : Math.max(0, state.position)
   const shown = duration > 0 ? Math.min(scrub ?? position, duration) : scrub ?? position
   const played = duration > 0 ? shown / duration : 0
+  const canSeek = !guest && duration > 0
+  const preview = canSeek ? scrub ?? hoverTime : null
+  const previewPercent = preview === null ? 0 : Math.min(preview / duration, 1) * 100
+  const endTime = duration > 0 ? displayTime(duration) : '—'
   const silent = state.muted || state.volume === 0
   const subtitlesOn = state.tracks.some((track) => track.kind === 'subtitle' && track.selected)
   const playLabel = guest
@@ -119,34 +125,49 @@ export function PlayerChrome({
         <div className="player-progress">
           <span className="player-time">{displayTime(shown)}</span>
           <div className={scrub === null ? 'player-rail' : 'player-rail is-scrubbing'}>
-            {scrub !== null && (
-              <span className="player-seek-bubble" aria-hidden="true"
-                style={{ left: `clamp(36px, ${played * 100}%, 100% - 36px)` }}>
-                {displayTime(shown)}
-              </span>
-            )}
-            {duration > 0 && state.buffered.map(({ start, end }) => (
-              <span className="player-rail-buffer" key={start}
-                style={{ left: `${start / duration * 100}%`, width: `${(end - start) / duration * 100}%` }} />
-            ))}
-            <span className="player-rail-played" style={{ width: `${played * 100}%` }} />
+            <div className="player-rail-meter" ref={seekMeter} aria-hidden="true">
+              {duration > 0 && state.buffered.map(({ start, end }) => (
+                <span className="player-rail-buffer" key={start}
+                  style={{ left: `${start / duration * 100}%`, width: `${(end - start) / duration * 100}%` }} />
+              ))}
+              <span className="player-rail-played" style={{ width: `${played * 100}%` }} />
+              {preview !== null && (
+                <>
+                  {scrub === null && <span className="player-rail-hover" style={{ left: `${previewPercent}%` }} />}
+                  <span className={scrub === null ? 'player-seek-bubble is-hover-preview' : 'player-seek-bubble'}
+                    style={{ left: `clamp(36px, ${previewPercent}%, 100% - 36px)` }}>
+                    {displayTime(Math.min(preview, duration))}
+                  </span>
+                </>
+              )}
+            </div>
             <input
               type="range"
               min={0}
               max={duration}
               step={1}
               value={shown}
-              disabled={guest || duration <= 0}
+              disabled={!canSeek}
               aria-label="Seek"
-              aria-valuetext={`${displayTime(shown)} of ${displayTime(duration)}`}
+              aria-valuetext={canSeek ? `${displayTime(shown)} of ${endTime}` : undefined}
               onChange={(event) => setScrub(Number(event.currentTarget.value))}
+              onPointerMove={(event) => {
+                if (!canSeek || event.pointerType !== 'mouse' || event.buttons !== 0) return
+                const meter = seekMeter.current?.getBoundingClientRect()
+                if (!meter?.width) return
+                const fraction = Math.max(0, Math.min(1, (event.clientX - meter.left) / meter.width))
+                setHoverTime(Math.round(fraction * duration))
+              }}
+              onPointerDown={() => setHoverTime(null)}
+              onPointerLeave={() => setHoverTime(null)}
               onPointerCancel={() => setScrub(null)}
               onPointerUp={() => { if (scrub !== null) commitSeek(scrub) }}
+              onKeyDown={() => setHoverTime(null)}
               onKeyUp={(event) => { if (seekKeys.has(event.key) && scrub !== null) commitSeek(scrub) }}
               onBlur={() => { if (scrub !== null) commitSeek(scrub) }}
             />
           </div>
-          <span className="player-time player-time--end">{displayTime(duration)}</span>
+          <span className="player-time player-time--end">{endTime}</span>
         </div>
 
         <div className="player-controls">
