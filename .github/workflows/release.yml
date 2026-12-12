@@ -1,0 +1,87 @@
+name: Signed Windows release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Match the tag to the app
+        shell: pwsh
+        run: |
+          $v = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($v -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$' -or
+              $env:GITHUB_REF_NAME -cne "v$v" -or
+              (Get-Content package.json -Raw | ConvertFrom-Json).version -ne $v -or
+              (Get-Content src-tauri/Cargo.toml | Select-String -Pattern '^version = ' | Select-Object -First 1).Line -ne "version = `"$v`"") {
+            throw 'Tag and release versions must match.'
+          }
+          "VERSION=$v" >> $env:GITHUB_ENV
+          "INSTALLER=Tandem_${v}_x64-setup.exe" >> $env:GITHUB_ENV
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          shared-key: release-x64
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm test
+      - name: Prepare the x64 LGPL libmpv runtime
+        run: ./src-tauri/prepare-libmpv.ps1
+      - name: Build the per-user NSIS installer
+        run: pnpm exec tauri build --bundles nsis --config src-tauri/tauri.libmpv-x64.conf.json
+      - name: Check the release contents
+        shell: pwsh
+        run: |
+          $installer = Get-Item "src-tauri/target/release/bundle/nsis/$env:INSTALLER"
+          $files = & "$env:ProgramFiles/7-Zip/7z.exe" l -slt $installer.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read the NSIS installer.' }
+          foreach ($file in 'libmpv-2.dll', 'libmpv-notice.txt', 'LICENSE.LGPL', 'COPYING.LGPLv2.1', 'MPL-2.0.txt') {
+            if (-not ($files -match "^Path = .*[/\\]$([regex]::Escape($file))$")) {
+              throw "The installer is missing $file."
+            }
+          }
+      - name: Bind the signature to this version
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: pnpm exec tauri signer sign --app-version "$env:VERSION" "src-tauri/target/release/bundle/nsis/$env:INSTALLER"
+      - name: Send the release to the relay inbox
+        env:
+          RIG_UPLOAD_URL: ${{ secrets.RIG_UPLOAD_URL }}
+        shell: pwsh
+        working-directory: src-tauri/target/release/bundle/nsis
+        run: |
+          if (!$env:RIG_UPLOAD_URL) { throw 'Missing relay upload URL.' }
+          $exe = $env:INSTALLER
+          $signature = (Get-Content -LiteralPath "$exe.sig" -Raw).Trim()
+          if (!$signature) { throw 'Missing updater signature.' }
+          @{
+            version = $env:VERSION
+            platforms = @{
+              'windows-x86_64' = @{
+                url = "https://tandem.axolet.com/desktop/$exe"
+                signature = $signature
+              }
+            }
+          } | ConvertTo-Json -Depth 5 | Set-Content latest.json -Encoding utf8NoBOM
+          $separator = if ($env:RIG_UPLOAD_URL.Contains('?')) { '&' } else { '?' }
+          foreach ($file in $exe, "$exe.sig", 'latest.json') {
+            $endpoint = "$($env:RIG_UPLOAD_URL)${separator}name=$file"
+            & curl.exe -fsS --output NUL --connect-timeout 10 --max-time 180 --retry 2 --request PUT --data-binary "@$file" --url $endpoint
+            if ($LASTEXITCODE -ne 0) { throw "Upload failed for $file." }
+          }

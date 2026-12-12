@@ -5,7 +5,8 @@ import {
 import type { LucideIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import appPackage from '../../../package.json' with { type: 'json' }
+import { UpdateRows } from './UpdateRows'
+import type { UpdateState } from '../../native/updates'
 import { readSubtitleStyle } from '../../core/playback/subtitles'
 import { displayName } from '../../core/stremio/account'
 import type { StremioAccount } from '../../core/stremio/account'
@@ -23,20 +24,19 @@ interface Category {
   Icon: LucideIcon
 }
 
-export function Settings({ account, onAccount, enabledAddons, onNavigate, onCheckUpdates }: {
+export function Settings({ account, onAccount, enabledAddons, onNavigate, update, busy }: {
   account?: StremioAccount
   onAccount: () => void
   enabledAddons: number
   onNavigate: (destination: 'library' | 'addons' | 'together') => void
-  onCheckUpdates?: () => Promise<string>
+  update?: UpdateState
+  busy?: boolean
 }) {
   const [autoplay, setAutoplay] = useState(() => native.preferences.get('player-autoplay') !== 'off')
   const [player, setPlayer] = useState(() => native.preferences.get('player-backend') === 'webview' ? 'webview' : 'auto')
   const [appearance, setAppearance] = useState(false)
   const [subtitle, setSubtitle] = useState(() => readSubtitleStyle(native.preferences.get('subtitle-appearance')))
   const [cache, setCache] = useState<CacheState>('idle')
-  const [checking, setChecking] = useState(false)
-  const [update, setUpdate] = useState<string>()
   const [launch, setLaunch] = useState<boolean>()
   const [changingLaunch, setChangingLaunch] = useState(false)
   const [launchError, setLaunchError] = useState<string>()
@@ -98,15 +98,6 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, onChec
     } catch {
       setCache('error')
     }
-  }
-
-  async function checkUpdates() {
-    if (!onCheckUpdates) return
-    setChecking(true)
-    setUpdate(undefined)
-    try { setUpdate(await onCheckUpdates()) }
-    catch (error) { setUpdate(error instanceof Error ? error.message : 'Updates could not be checked.') }
-    finally { setChecking(false) }
   }
 
   async function setStartup(enabled: boolean) {
@@ -176,6 +167,7 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, onChec
                 >
                   <span className="settings-index-icon"><Icon size={17} aria-hidden="true" /></span>
                   <span className="settings-index-label">{label}</span>
+                  {id === 'updates' && update?.phase === 'ready' && <span className="update-dot" aria-label="Update ready" />}
                   <ChevronRight className="settings-index-chevron" size={16} aria-hidden="true" />
                 </button>
               </li>
@@ -318,14 +310,7 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, onChec
           <section className="settings-pane" id="settings-panel-updates" aria-labelledby="settings-updates"
             data-inactive={category !== 'updates'}>
             <h2 id="settings-updates">Updates</h2>
-            <div className="inset">
-              <div className="settings-row"><span>Version</span><span className="settings-value">{appPackage.version}</span></div>
-              {onCheckUpdates && <button className="settings-row" type="button" disabled={checking} onClick={() => { void checkUpdates() }}>
-                <span>{checking ? 'Checking for updates…' : 'Check for updates'}</span>
-                <span className="settings-value"><ChevronRight size={16} aria-hidden="true" /></span>
-              </button>}
-            </div>
-            {update && <p className="settings-note" role="status">{update}</p>}
+            <UpdateRows updates={native.updater} state={update} busy={busy} />
           </section>
 
           <section className="settings-pane" id="settings-panel-about" aria-labelledby="settings-about"

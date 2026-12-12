@@ -1,6 +1,6 @@
 [package]
 name = "tandem-desktop"
-version = "0.1.0"
+version = "0.1.1"
 description = "Tandem for desktop"
 license = "MIT"
 edition = "2024"
@@ -21,7 +21,7 @@ tauri-plugin-deep-link = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
-tauri-plugin-updater = "2"
+tauri-plugin-updater = "2.14.1"
 tauri-plugin-window-state = "2"
 async-stream = "0.3"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }

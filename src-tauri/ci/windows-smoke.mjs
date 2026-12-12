@@ -213,8 +213,8 @@ try {
   await capture('settings')
   await click('button[aria-controls="settings-panel-updates"]')
   await click('section[aria-labelledby="settings-updates"] button')
-  await until(() => evaluate('return document.querySelector("main [role=status]")?.textContent === "Updates are not configured for this build."'),
-    'The updater did not report the unsigned build status')
+  await until(() => evaluate('return document.querySelector("#settings-panel-updates [role=status]")?.textContent === "Tandem is up to date."'),
+    'The updater did not reject the older CI release')
   assert.equal(await evaluate(`return (async () => {
     const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args)
     if (await invoke('stremio_credential_read') !== null) return false

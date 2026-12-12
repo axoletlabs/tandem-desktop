@@ -7,6 +7,7 @@ mod torrent;
 mod torrent_stream;
 mod timing;
 mod telemetry;
+mod updates;
 
 use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;
@@ -39,6 +40,7 @@ pub fn run() {
                 .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
                 .build(),
         )
+        .manage(updates::Updates::default())
         .manage(lan::LanSockets::default())
         .manage(lan_media::LanMedia::default())
         .manage(torrent::TorrentEngineState::default());
@@ -60,6 +62,9 @@ pub fn run() {
             timing::timing_mark,
             telemetry::telemetry_device,
             telemetry::telemetry_send,
+            updates::update_prepare,
+            updates::update_discard,
+            updates::update_install,
             credentials::stremio_credential_read,
             credentials::stremio_credential_save,
             credentials::stremio_credential_clear,

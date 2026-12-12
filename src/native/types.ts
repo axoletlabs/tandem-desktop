@@ -1,3 +1,4 @@
+import type { DesktopUpdates } from './updates'
 import type { Telemetry } from '../core/telemetry'
 import type { VideoController } from '../core/playback/video'
 import type { TorrentEngine } from '../core/sources/torrentEngine'
@@ -13,9 +14,6 @@ export interface ExternalLinks {
   subscribe?: (onOpen: (url: string) => void) => Promise<() => void>
 }
 
-export interface Updates {
-  check: () => Promise<string>
-}
 
 export interface LanMediaLease {
   id: string
@@ -28,7 +26,7 @@ export interface NativeAdapter {
   credentials: AccountCredentials
   catalogCache: DiskCache
   links: ExternalLinks
-  updater?: Updates
+  updater?: DesktopUpdates
   telemetry?: Telemetry
   engine: TorrentEngine
   window: PlaybackWindow

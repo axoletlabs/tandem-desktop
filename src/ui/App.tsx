@@ -60,6 +60,9 @@ function bootRoute(): Route {
 
 type SearchResult = { key: string; items: MetaPreview[]; error: boolean }
 
+const noUpdates = () => undefined
+const noSubscription = () => () => {}
+
 export function App() {
   const stremio = useStremio()
   const { services, pushItem } = stremio
@@ -94,6 +97,14 @@ export function App() {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [rails, setRails] = useState<Record<string, RailState>>({})
+  const busy = roomConnected || Boolean(visiblePlayer)
+  const discoverReady = !repository.rails.length || Object.values(rails).some((rail) => rail.status !== 'loading')
+  const update = useSyncExternalStore(native.updater?.subscribe ?? noSubscription,
+    native.updater?.snapshot ?? noUpdates, noUpdates)
+  useLayoutEffect(() => { native.updater?.setBusy(busy) }, [busy])
+  useEffect(() => {
+    if (discoverReady) return native.updater?.start()
+  }, [discoverReady])
   const [search, setSearch] = useState<SearchResult>()
   const [searchAttempt, setSearchAttempt] = useState(0)
   const previews = useRef(new Map<string, MetaPreview>())
@@ -474,6 +485,7 @@ export function App() {
           >
             <SettingsIcon size={20} strokeWidth={1.65} aria-hidden="true" />
             <span>Settings</span>
+            {update?.phase === 'ready' && <span className="update-dot" aria-label="Update ready" />}
           </a>
         </nav>
 
@@ -540,7 +552,7 @@ export function App() {
         {route.page === 'settings' && <Settings account={stremio.account} onAccount={() => setAccountSheet(true)}
           enabledAddons={stremio.addonList.addons.filter((addon) => addon.enabled).length}
           onNavigate={(destination) => navigate('#' + destination)}
-          onCheckUpdates={native.updater?.check} />}
+          update={update} busy={busy} />}
       </main>
     </div>
     {accountSheet && <AccountSheet account={stremio.account} client={services.client} onSignIn={stremio.signIn}
