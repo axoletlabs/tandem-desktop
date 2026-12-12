@@ -117,6 +117,7 @@ pub async fn torrent_start(
         return activate(&runtime, file_idx, id.as_deref()).await;
     }
 
+    crate::timing::mark("session-ready");
     let hash = Magnet::parse(&magnet)
         .map_err(|_| "That source has an invalid info hash.".to_string())?
         .as_id20()
@@ -144,6 +145,7 @@ pub async fn torrent_start(
     .map_err(|_| "The torrent took too long to find peers. Try another source.".to_string())?
     .map_err(|_| "The torrent could not start. Try another source.".to_string())?;
 
+    crate::timing::mark("metadata");
     match added {
         AddTorrentResponse::Added(id, handle) | AddTorrentResponse::AlreadyManaged(id, handle) => {
             let mut leases = runtime.leases.lock().await;
@@ -246,6 +248,7 @@ async fn activate(
         .map_err(|_| "The torrent took too long to start. Try another source.".to_string())?
         .map_err(|_| "The torrent could not start. Try another source.".to_string())?;
 
+    crate::timing::mark("file-checked");
     let file_count = handle
         .with_metadata(|metadata| metadata.file_infos.len())
         .map_err(|_| "The torrent did not report its files. Try another source.".to_string())?;
@@ -266,6 +269,23 @@ async fn activate(
             .map_err(|_| "The torrent could not start.".to_string())?;
     }
 
+    crate::timing::mark("stream-ready");
+    if crate::timing::enabled() {
+        // Observe the verified bit for the selected file without starting another reader.
+        if let Ok(piece) = handle.with_metadata(|m| m.file_infos[file_idx].piece_range.start as usize) {
+            let api = Api::new(runtime.session.clone(), None, None);
+            tauri::async_runtime::spawn(async move {
+                for _ in 0..600 {
+                    let Ok((bits, count)) = api.api_dump_haves(TorrentIdOrHash::Id(id)) else { break };
+                    if piece < count as usize && bits[piece] {
+                        crate::timing::mark("first-piece");
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            });
+        }
+    }
     describe(runtime, lease, &handle)
 }
 
@@ -313,11 +333,16 @@ async fn engine(
         return Ok(runtime.clone());
     }
 
-    let cache = app
-        .path()
-        .app_cache_dir()
-        .map_err(|_| "Tandem could not find its cache folder.".to_string())?
-        .join("torrents");
+    crate::timing::mark("session-start");
+    // Give repeatable cold-start benchmarks their own data without clearing user downloads.
+    let cache = if crate::timing::enabled() && std::env::var("TANDEM_COLD_CACHE").as_deref() == Ok("1") {
+        std::env::temp_dir().join(format!("tandem-cold-{}", std::process::id()))
+    } else {
+        app.path()
+            .app_cache_dir()
+            .map_err(|_| "Tandem could not find its cache folder.".to_string())?
+            .join("torrents")
+    };
     std::fs::create_dir_all(&cache)
         .map_err(|_| "Tandem could not create its torrent cache.".to_string())?;
 
@@ -360,6 +385,7 @@ async fn engine(
         leases: tokio::sync::Mutex::default(),
         endpoint: format!("http://127.0.0.1:{port}/torrents"),
     });
+    crate::timing::mark("session-up");
     *slot = Some(runtime.clone());
     Ok(runtime)
 }

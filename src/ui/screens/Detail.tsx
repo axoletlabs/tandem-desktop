@@ -7,6 +7,7 @@ import type { PlayableTitle } from '../../core/playback/source'
 import { mediaItemFromPreview, progressKey } from '../../core/library/stremioLibrary'
 import type { ContinueItem, MediaItem } from '../../core/library/stremioLibrary'
 import type { CatalogRepository } from '../../core/stremio/catalogRepository'
+import { mark } from '../../native/timing'
 import { native } from '../../native'
 import { Artwork } from '../components/Artwork'
 import { Feedback } from '../components/Feedback'
@@ -47,6 +48,7 @@ export function Detail({ type, id, preview, repository, onSelectSource, onReques
     void repository.details(type, id, controller.signal).then(
       (detail) => {
         if (controller.signal.aborted) return
+        mark('detail')
         if (detail) onLoad(detail)
         setState({ status: 'ready', detail })
       },

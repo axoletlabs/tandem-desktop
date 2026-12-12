@@ -1,3 +1,4 @@
+import { mark } from './timing'
 import { invoke } from '@tauri-apps/api/core'
 import type { TorrentEngine, TorrentSession, TorrentStatus } from '../core/sources/torrentEngine'
 import { createTorrentEngine } from '../core/sources/torrentEngine'
@@ -20,6 +21,7 @@ const desktopOnly = 'Torrent sources need the desktop app.'
 
 const backend = {
   async open(magnet: string): Promise<TorrentSession> {
+    mark('magnet-built')
     return toSession(await call<NativeTorrentSession>('torrent_start', {
       magnet,
       fileIdx: null,

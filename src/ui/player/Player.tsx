@@ -12,6 +12,7 @@ import type { GuestRequest, MovieRequest, PlaybackSnapshot, RoomSession } from '
 import type { WatchRoom } from '../../core/room/watchRoom'
 import type { TorrentHandle, TorrentStatus } from '../../core/sources/torrentEngine'
 import type { CatalogRepository } from '../../core/stremio/catalogRepository'
+import { mark } from '../../native/timing'
 import { native } from '../../native'
 import type { LanMediaLease } from '../../native/types'
 import { Feedback } from '../components/Feedback'
@@ -183,6 +184,7 @@ export function Player(props: PlayerProps) {
           ? await repository.subtitles(selection.media.type, selection.media.id, abort.signal)
           : []
         if (abort.signal.aborted) return
+        mark('subtitles-ready')
         const options = new Map((selection.subtitles ?? []).map((track) => [track.url, track]))
         for (const track of videoSubtitles(subtitleOptions)) options.set(track.url, options.get(track.url) ?? track)
         const snapshot = room.getSession().lastState
@@ -190,6 +192,7 @@ export function Player(props: PlayerProps) {
         const resume = purpose !== 'solo' && sameSource ? room.targetPosition(snapshot) : selection.resumeAt
         loadedMedia.current = { torrent, sharedUrl: lanMedia?.url ?? (source.kind === 'direct' ? source.url : undefined) }
         prepared = true
+        mark('video-load')
         await next.load({
           url: href, headers: source.kind === 'direct' ? source.headers : undefined,
           subtitles: [...options.values()], autoplay: !guest && native.preferences.get('player-autoplay') !== 'off', position: resume,

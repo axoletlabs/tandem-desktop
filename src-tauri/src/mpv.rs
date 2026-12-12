@@ -108,6 +108,7 @@ struct MpvInstance {
     last_error: Option<String>,
     load_started: Option<Instant>,
     window_below: Option<i64>,
+    awaiting_frame: bool,
 }
 
 impl MpvInstance {
@@ -148,6 +149,7 @@ impl MpvInstance {
             last_error: None,
             load_started: None,
             window_below: None,
+            awaiting_frame: false,
         };
         instance.try_attach_below();
         Ok(instance)
@@ -179,6 +181,8 @@ impl MpvInstance {
         let autoplay = request.autoplay.unwrap_or(true);
         let _ = self.context.set_property("pause", if autoplay { "no" } else { "yes" });
 
+        self.awaiting_frame = crate::timing::enabled();
+        crate::timing::mark("mpv-load");
         self.context.command("loadfile", &[&request.url, "replace"]).map_err(|error| error.to_string())?;
         Ok(())
     }
@@ -279,6 +283,13 @@ impl MpvInstance {
             && !path.is_empty()
             && (duration > 0.0 || width > 0 || ended || position > 0.0);
 
+        // Count black opening frames too. Metadata alone does not mean video is playing.
+        if self.awaiting_frame && ready && width > 0
+            && context.get_property::<f64>("video-pts").is_ok_and(f64::is_finite)
+        {
+            self.awaiting_frame = false;
+            crate::timing::mark("first-frame");
+        }
         if ready {
             if let Some(target) = self.pending_position.take() {
                 if (position - target).abs() > 1.5 {

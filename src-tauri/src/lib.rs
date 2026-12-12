@@ -4,6 +4,7 @@ mod lan_media;
 #[cfg(all(windows, target_env = "msvc"))]
 mod mpv;
 mod torrent;
+mod timing;
 
 use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;
@@ -15,6 +16,7 @@ fn mpv_available() -> bool {
 }
 
 pub fn run() {
+    timing::mark("process");
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(window) = app.get_webview_window("main") {
@@ -43,11 +45,14 @@ pub fn run() {
     #[cfg(all(windows, debug_assertions))]
     let builder = builder.setup(|app| {
         use tauri_plugin_deep_link::DeepLinkExt;
+        timing::mark("webview-created");
         app.deep_link().register_all()?;
+        timing::mark("setup-complete");
         Ok(())
     });
     builder
         .invoke_handler(tauri::generate_handler![
+            timing::timing_mark,
             credentials::stremio_credential_read,
             credentials::stremio_credential_save,
             credentials::stremio_credential_clear,

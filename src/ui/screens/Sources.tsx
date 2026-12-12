@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { MediaType, StreamSource } from '../../core/models/stremio'
 import type { SourceEntry } from '../../core/sources/sourceRanking'
 import type { CatalogRepository } from '../../core/stremio/catalogRepository'
+import { mark } from '../../native/timing'
 import { Feedback } from '../components/Feedback'
 import {
   NO_FILTER, buildChips, formatCount, isChipSelected, matchesFilter, selectChip, shouldShowFilterRow,
@@ -31,6 +32,7 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
 
   useEffect(() => {
     const element = dialog.current
+    mark('sources-open')
     element?.showModal()
     return () => element?.close()
   }, [])
@@ -38,13 +40,18 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
   useEffect(() => {
     const controller = new AbortController()
     void repository.sources(type, id, controller.signal).then(
-      (entries) => { if (!controller.signal.aborted) setState({ status: 'ready', entries }) },
+      (entries) => {
+        if (controller.signal.aborted) return
+        mark('sources-ready')
+        setState({ status: 'ready', entries })
+      },
       () => { if (!controller.signal.aborted) setState({ status: 'error' }) },
     )
     return () => controller.abort()
   }, [repository, type, id, attempt])
 
   function choose(entry: SourceEntry) {
+    mark('source-chosen')
     setSelectedKey(entry.key)
     setSelectionError(onSelectSource?.(entry.source) || undefined)
   }
