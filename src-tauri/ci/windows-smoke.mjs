@@ -211,6 +211,7 @@ try {
   await until(() => evaluate('return [...document.querySelectorAll("main input[role=switch]")].some(input => input.labels[0]?.textContent.includes("Open Tandem at sign-in") && !input.disabled)'),
     'The startup plugin did not answer')
   await capture('settings')
+  await click('button[aria-controls="settings-panel-updates"]')
   await click('section[aria-labelledby="settings-updates"] button')
   await until(() => evaluate('return document.querySelector("main [role=status]")?.textContent === "Updates are not configured for this build."'),
     'The updater did not report the unsigned build status')
