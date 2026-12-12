@@ -116,6 +116,16 @@ pub fn warm(app: AppHandle) {
     });
 }
 
+// Benchmarks isolate one variable at a time. Never accept arbitrary options
+// from the webview or persist an experiment in a user's settings.
+fn experiment() -> String {
+    if crate::timing::enabled() {
+        std::env::var("TANDEM_SWARM_TEST").unwrap_or_default()
+    } else {
+        String::new()
+    }
+}
+
 fn trace(stage: &str, candidate: u8) {
     if crate::timing::enabled() {
         if candidate == 0 {
@@ -317,6 +327,20 @@ async fn activate(
     let (id, handle) = {
         let mut leases = runtime.leases.lock().await;
         if let Some(resolved) = leases.descriptors.remove(&lease) {
+            let trial = experiment();
+            let window = match trial.as_str() {
+                "window16" => 16,
+                "window64" => 64,
+                "window128" => 128,
+                _ => 32,
+            };
+            let timeout = if trial == "timeout5" { 5 } else { 8 };
+            let limit = if trial == "peers192" { 192 } else { 128 };
+            let connect = if trial == "connect8" { 8 } else { 10 };
+            crate::timing::mark(&format!(
+                "transport window={window} timeout={timeout} connect={connect} limit={limit} utp={} listening={} announcing={}",
+                trial == "utp", runtime.session.listen_addr().is_some(), runtime.session.announce_port().is_some()
+            ));
             // Importing a paused magnet loses the peers discovered during resolution.
             // Reuse the descriptor and those endpoints without a second DHT lookup.
             let options = AddTorrentOptions {
@@ -324,10 +348,11 @@ async fn activate(
                 sub_folder: Some(format!("torrent-{}", uuid::Uuid::new_v4())),
                 only_files: Some(vec![file_idx]),
                 initial_peers: Some(resolved.seen_peers),
+                peer_limit: Some(limit),
                 peer_opts: Some(librqbit::PeerConnectionOptions {
-                    // A seek or takeover can displace at most 512 KiB per peer.
-                    max_request_window: Some(32),
-                    read_write_timeout: Some(Duration::from_secs(8)),
+                    max_request_window: Some(window),
+                    read_write_timeout: Some(Duration::from_secs(timeout)),
+                    connect_timeout: Some(Duration::from_secs(connect)),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -501,7 +526,11 @@ async fn engine(
             persistence: None,
             port: None,
         }),
-        listen: Some(ListenerOptions::default()),
+        listen: Some(ListenerOptions {
+            mode: if experiment() == "utp" { librqbit::ListenerMode::TcpAndUtp }
+                else { librqbit::ListenerMode::TcpOnly },
+            ..Default::default()
+        }),
         client_name_and_version: Some("Tandem/0.1 (Desktop)".to_string()),
         ..Default::default()
     };

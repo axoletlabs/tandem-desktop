@@ -740,6 +740,40 @@ impl TorrentStateLive {
         Ok(true)
     }
 
+    /// Tandem: count only peers that delivered requested payload in the last
+    /// second as useful. A full window is measured against negotiated reqq.
+    pub fn stream_diagnostics(&self) -> String {
+        let mut unchoked = 0;
+        let mut useful = 0;
+        let mut requests = 0;
+        let mut full = 0;
+        let mut silent = 0;
+        let mut oldest = 0;
+        let mut capacity = 0;
+        let mut busy = 0;
+        for peer in self.peers.states.iter() {
+            let Some(live) = peer.value().get_live() else { continue };
+            let window = live.window.unwrap_or_else(|| self.max_request_window());
+            if live.unchoked {
+                unchoked += 1;
+                capacity += window;
+            }
+            if live.last_payload.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
+                useful += 1;
+            }
+            let n = live.requested_inflight_count();
+            requests += n;
+            if n > 0 {
+                busy += 1;
+                if n >= window { full += 1; }
+                let idle = live.waiting_since.map(|at| at.elapsed().as_millis()).unwrap_or(0);
+                if idle >= 5000 { silent += 1; }
+                oldest = oldest.max(idle);
+            }
+        }
+        format!("unchoked={unchoked} useful={useful} outstanding={requests} busy={busy} full={full} capacity={capacity} silent_5s={silent} max_idle_ms={oldest}")
+    }
+
     pub fn stats_snapshot(&self) -> StatsSnapshot {
         use Ordering::*;
         let downloaded_bytes = self.stats.downloaded_and_checked_bytes.load(Relaxed);
@@ -1177,6 +1211,9 @@ impl PeerConnectionHandler for &'_ PeerHandler {
             && reqq > 0
         {
             let request_window = reqq.min(self.state.max_request_window());
+            self.state.peers.with_live_mut(self.addr, "peer window", |live| {
+                live.window = Some(request_window);
+            });
             let mut flow = self.lock_flow_control("update request window");
             if flow.request_window != request_window {
                 debug!(
@@ -1772,6 +1809,7 @@ impl PeerHandler {
 
     fn on_i_am_choked(&self) {
         self.lock_flow_control("i_am_choked = true").i_am_choked = true;
+        self.state.peers.with_live_mut(self.addr, "peer choke", |live| live.unchoked = false);
         self.notify_request_slots_changed();
     }
 
@@ -1783,6 +1821,7 @@ impl PeerHandler {
     fn on_i_am_unchoked(&self) {
         trace!("we are unchoked");
         self.lock_flow_control("i_am_choked = false").i_am_choked = false;
+        self.state.peers.with_live_mut(self.addr, "peer choke", |live| live.unchoked = true);
         self.notify_request_slots_changed();
     }
 

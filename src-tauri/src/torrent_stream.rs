@@ -141,6 +141,28 @@ pub fn trace_pieces(session: Arc<Session>, id: usize, file: usize, candidate: u8
     if !timing::enabled() { return; }
     let key = TorrentIdOrHash::Id(id);
     let Some(handle) = session.get(key) else { return };
+    // Independent clock so a long piece scan cannot shift sample boundaries.
+    let samples = session.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut ticks = tokio::time::interval(Duration::from_secs(1));
+        ticks.tick().await;
+        let mut previous = 0;
+        for second in 1..=60 {
+            ticks.tick().await;
+            let Some(torrent) = samples.get(key) else { break };
+            let Some(live) = torrent.live() else { break };
+            let snapshot = live.stats_snapshot();
+            let peers = snapshot.peer_stats;
+            let total = snapshot.fetched_bytes;
+            let received = total.saturating_sub(previous);
+            previous = total;
+            timing::mark(&format!(
+                "swarm t={id} second={second} bytes={received} total={total} connected={} seeds={} seen={} connecting={} dead={} steals={} utp={} {}",
+                peers.live, peers.live_seeders, peers.seen, peers.connecting, peers.dead,
+                peers.steals, peers.live_utp, live.stream_diagnostics()
+            ));
+        }
+    });
     let _ = handle.with_metadata(|meta| {
         let entry = &meta.file_infos[file];
         timing::mark(&format!("file t={id} candidate={candidate} offset={} size={} piece_size={} first={} last={}",

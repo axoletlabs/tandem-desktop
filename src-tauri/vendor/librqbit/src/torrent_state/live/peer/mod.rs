@@ -256,6 +256,11 @@ pub(crate) struct LivePeerState {
     pub client_name: Option<String>,
 
     pub peer_interested: bool,
+    // Tandem: connection-local flow observations. No addresses leave the engine.
+    pub unchoked: bool,
+    pub window: Option<usize>,
+    pub last_payload: Option<std::time::Instant>,
+    pub waiting_since: Option<std::time::Instant>,
 
     // This is used to track the pieces the peer has.
     pub bitfield: BF,
@@ -293,6 +298,10 @@ impl LivePeerState {
             peer_id,
             client_name: None,
             peer_interested: initial_interested,
+            unchoked: false,
+            window: None,
+            last_payload: None,
+            waiting_since: None,
             bitfield: BF::default(),
             seeder: false,
             inflight_requests: Default::default(),
@@ -316,11 +325,16 @@ impl LivePeerState {
     }
 
     pub fn add_inflight_request(&mut self, chunk: ChunkInfo) -> bool {
+        if self.inflight_requests.is_empty() {
+            self.waiting_since = Some(std::time::Instant::now());
+        }
         self.inflight_requests.insert(chunk)
     }
 
     pub fn remove_inflight_request(&mut self, chunk: &ChunkInfo) -> RemoveInflightRequestResult {
         if self.inflight_requests.remove(chunk) {
+            self.last_payload = Some(std::time::Instant::now());
+            self.waiting_since = self.last_payload;
             self.request_slots_changed.notify_waiters();
             return RemoveInflightRequestResult::Expected;
         }
