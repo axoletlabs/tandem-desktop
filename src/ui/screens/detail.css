@@ -73,7 +73,7 @@
 
 .detail-poster {
   position: relative;
-  flex: 0 0 clamp(112px, 10vw, 148px);
+  flex: 0 0 clamp(112px, 10vw, 192px);
   aspect-ratio: 3 / 4;
   overflow: hidden;
   border-radius: var(--radius-poster);
@@ -163,7 +163,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  margin-top: 22px;
+  margin-top: var(--desk-gap);
 }
 .detail-actions .detail-auxiliary { background: rgb(28 28 30 / 82%); }
 .detail-actions .detail-auxiliary[aria-pressed='true'] { color: var(--accent); }
@@ -212,17 +212,6 @@
 }
 .detail-section { min-width: 0; }
 .detail-section > h2 { margin-bottom: 14px; }
-.detail-details {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 32px;
-  min-width: 0;
-}
-.detail-details--split {
-  grid-template-columns: minmax(0, 480px) minmax(0, 1fr);
-  align-items: start;
-  gap: 32px 48px;
-}
 .detail-heading { margin-bottom: 14px; }
 .detail-heading-lead {
   display: flex;
@@ -412,36 +401,6 @@
   line-height: var(--line-caption);
 }
 
-/* -- about & information ------------------------------------------------------------- */
-
-.about-card {
-  display: grid;
-  gap: 8px;
-  max-width: 520px;
-  padding: 18px 20px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-poster);
-  background: var(--group);
-}
-.about-name {
-  font-size: 15px;
-  line-height: 20px;
-  font-weight: 600;
-}
-.about-genres {
-  color: var(--secondary);
-  font-size: var(--size-caption);
-  line-height: var(--line-caption);
-}
-.about-copy {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
-  overflow: hidden;
-  color: var(--label);
-  font-size: 14px;
-  line-height: 20px;
-}
 .about-more {
   justify-self: start;
   min-height: 30px;
@@ -454,32 +413,6 @@
   font-size: var(--size-caption);
   line-height: var(--line-caption);
   font-weight: 500;
-}
-
-.detail-info {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 18px 24px;
-  max-width: 780px;
-  margin: 0;
-}
-.info-item {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-}
-.info-label {
-  color: var(--label);
-  font-size: var(--size-micro);
-  line-height: var(--line-micro);
-  font-weight: 600;
-}
-.info-value {
-  margin: 0;
-  color: var(--secondary);
-  font-size: var(--size-micro);
-  line-height: var(--line-micro);
-  overflow-wrap: anywhere;
 }
 
 /* -- overview reading sheet ---------------------------------------------------------- */
@@ -512,11 +445,9 @@
 .source-filters {
   display: flex;
   gap: 8px;
-  padding: 2px 0 12px;
-  overflow: auto hidden;
-  scrollbar-width: none;
+  padding: 4px 0 16px;
+  flex-wrap: wrap;
 }
-.source-filters::-webkit-scrollbar { display: none; }
 
 .source-filter {
   flex: none;
@@ -658,20 +589,10 @@
 
 /* -- responsive ---------------------------------------------------------------------- */
 
-@media (max-width: 1039px) {
-  .detail-details--split { grid-template-columns: minmax(0, 1fr); }
-  .detail-info { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-
 @media (max-width: 640px) {
   .detail-lead { padding: 84px var(--page-gutter) 28px; }
   .detail-poster { display: none; }
   .detail-title-text { max-width: none; }
   .detail-logo { max-width: min(300px, 100%); }
   .episode-card { flex-basis: 232px; }
-  .about-card { padding: 16px 18px; }
-}
-
-@media (max-width: 440px) {
-  .detail-info { grid-template-columns: minmax(0, 1fr); }
 }

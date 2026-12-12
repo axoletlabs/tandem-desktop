@@ -17,10 +17,11 @@ export function TitleFacts({ title, caption }: { title: MetaPreview; caption?: s
   )
 }
 
-export function Poster({ title, onOpen, lazy = false, rank, progress, caption, label }: {
+export function Poster({ title, onOpen, lazy = false, priority, rank, progress, caption, label }: {
   title: MetaPreview
   onOpen: (title: MetaPreview) => void
   lazy?: boolean
+  priority?: boolean
   rank?: number
   progress?: number
   caption?: string
@@ -29,7 +30,7 @@ export function Poster({ title, onOpen, lazy = false, rank, progress, caption, l
   return (
     <button type="button" className="poster" aria-label={label ?? title.name} onClick={() => onOpen(title)}>
       <span className="poster-image">
-        <Artwork url={title.poster} lazy={lazy} />
+        <Artwork url={title.poster} fallback={title.background} lazy={lazy} priority={priority} />
         {rank !== undefined && <span className="poster-rank" aria-hidden="true">{rank}</span>}
         {progress !== undefined && progress > 0 && (
           <span className="poster-progress" aria-hidden="true">

@@ -258,6 +258,11 @@ async function installFixtures(page: Page, options: FixtureOptions = {}): Promis
     const label = url.searchParams.get('label') ?? 'Fixture'
     const width = Number(url.searchParams.get('w') ?? '300')
     const height = Number(url.searchParams.get('h') ?? '450')
+    // A missing poster from the artwork proxy is a successful 1px response.
+    if (label === 'Fixture Search Movie' && width === 300) {
+      await route.fulfill({ contentType: 'image/svg+xml', body: svgMarkup(1, 1, fill, '') })
+      return
+    }
     await route.fulfill({
       status: 200,
       headers: { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'no-store' },
@@ -620,6 +625,9 @@ test('search returns mixed results for a query', async ({ page }, testInfo) => {
 
   await expect(titleCard(page, 'Fixture Search Movie')).toBeVisible()
   await expect(titleCard(page, 'Fixture Search Series')).toBeVisible()
+  const fallback = titleCard(page, 'Fixture Search Movie').locator('img')
+  await expect(fallback).toHaveAttribute('src', /w=1280/)
+  await expect(fallback).toHaveClass('is-loaded')
   await capture(page, testInfo, 'search-results')
 
   await pickType(page, 'Movies')
@@ -652,6 +660,7 @@ test('movie detail shows metadata, posters and returns with Back', async ({ page
   await expect(page.getByRole('button', { name: 'Back', exact: true })).toBeVisible()
   await expect(page.locator('main')).toContainText('2024')
   await expect(page.locator('main')).toContainText('8.1')
+  await expect(page.getByText(MOVIES[0].description, { exact: true })).toHaveCount(1)
   await capture(page, testInfo, 'detail-movie')
 
   await page.getByRole('button', { name: 'Back', exact: true }).click()
@@ -702,6 +711,8 @@ test('Play opens the Sources dialog with fixture streams', async ({ page }, test
   const source = dialog.getByRole('button', { name: /Fixture.*1080p/ })
   await expect(source).toBeVisible()
   await expect(dialog.getByRole('button', { name: /Fixture.*720p/ })).toBeVisible()
+  const filters = dialog.getByRole('group', { name: 'Filter sources' })
+  expect(await filters.evaluate((row) => row.scrollWidth <= row.clientWidth)).toBe(true)
   await source.focus()
   await capture(page, testInfo, 'sources', { fullPage: false })
 

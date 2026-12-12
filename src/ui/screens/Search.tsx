@@ -30,7 +30,7 @@ export function Search({ query, filter, onFilterChange, items, busy, error, onOp
         action={{ label: 'Retry search', run: onRetry }} />}
       {items.length > 0 && (
         <div className="poster-grid" aria-label="Search results">
-          {items.map((title, index) => <Poster key={`${title.type}|${title.id}`} title={title} onOpen={onOpen} lazy={index >= 12} />)}
+          {items.map((title, index) => <Poster key={`${title.type}|${title.id}`} title={title} onOpen={onOpen} priority={index < 7} lazy={index >= 14} />)}
         </div>
       )}
       {busy && !items.length && <p className="screen-status" role="status">Searching…</p>}

@@ -134,11 +134,10 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
   const resume = library.progress.find((entry) => progressKey(entry.item.id, entry.episode) === key)
   const rating = detail.imdbRating?.trim() || undefined
   const imdb = detail.id.startsWith('tt')
-  const facts = [detail.releaseInfo, detail.runtime].filter((value): value is string => Boolean(value))
+  const facts = [detail.type === 'series' ? 'Series' : 'Movie', detail.releaseInfo, detail.runtime].filter((value): value is string => Boolean(value))
   const genres = [...new Set(detail.genres.filter((genre) => genre.trim().length > 0))]
   const trailer = detail.trailer
   const people = castAndCrew(detail)
-  const fields = informationFields(detail)
   const playLabel = onRequestTitle ? 'Ask host to play' : resume ? 'Resume' : 'Play'
 
   function startPlayback() {
@@ -175,7 +174,7 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
                 {genres.map((genre) => <span className="genre-chip" key={genre}>{genre}</span>)}
               </div>
             )}
-            {detail.description && <p className="detail-synopsis">{detail.description}</p>}
+            {detail.description && <Synopsis text={detail.description} onMore={() => setOverviewOpen(true)} />}
             <div className="detail-actions">
               <button className="control control--primary play" type="button" onClick={startPlayback} disabled={!canPlay}>
                 <Play size={16} fill="currentColor" aria-hidden="true" />
@@ -254,36 +253,6 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
               </ul>
             </div>
           </section>
-        )}
-
-        {(detail.description || fields.length > 0) && (
-          <div className={`detail-details${detail.description && fields.length > 0 ? ' detail-details--split' : ''}`}>
-            {detail.description && (
-              <section className="detail-section detail-about" aria-labelledby="about-title">
-                <h2 id="about-title">About</h2>
-                <div className="about-card">
-                  <p className="about-name">{detail.name}</p>
-                  {genres.length > 0 && <p className="about-genres">{sentenceCase(genres.join(', '))}</p>}
-                  <p className="about-copy">{detail.description}</p>
-                  <button type="button" className="about-more" onClick={() => setOverviewOpen(true)}>More</button>
-                </div>
-              </section>
-            )}
-
-            {fields.length > 0 && (
-              <section className="detail-section" aria-labelledby="information-title">
-                <h2 id="information-title">Information</h2>
-                <dl className="detail-info">
-                  {fields.map((field) => (
-                    <div className="info-item" key={field.label}>
-                      <dt className="info-label">{field.label}</dt>
-                      <dd className="info-value">{field.value}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </section>
-            )}
-          </div>
         )}
       </div>
 
@@ -390,6 +359,25 @@ function EpisodeCard({ episode, selected, watched, onSelect }: {
   )
 }
 
+function Synopsis({ text, onMore }: { text: string; onMore: () => void }) {
+  const copy = useRef<HTMLParagraphElement>(null)
+  const [clipped, setClipped] = useState(false)
+  useLayoutEffect(() => {
+    const element = copy.current
+    if (!element) return
+    const measure = () => setClipped(element.scrollHeight > element.clientHeight + 1)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [text])
+
+  return <>
+    <p ref={copy} className="detail-synopsis">{text}</p>
+    {clipped && <button type="button" className="about-more" onClick={onMore}>More</button>}
+  </>
+}
+
 function OverviewSheet({ name, description, onClose }: { name: string; description: string; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
 
@@ -438,21 +426,6 @@ function castAndCrew(detail: MetaDetail): Person[] {
   return people
 }
 
-function informationFields(detail: MetaDetail): Array<{ label: string; value: string }> {
-  const fields: Array<{ label: string; value: string }> = []
-  const add = (label: string, value?: string | null) => {
-    const text = value?.trim()
-    if (text) fields.push({ label, value: text })
-  }
-  add('Released', detail.releaseInfo)
-  add('Runtime', detail.runtime)
-  add('Rating', detail.imdbRating)
-  add('Genres', detail.genres.filter((genre) => genre.trim().length > 0).join(', '))
-  add('Type', detail.type === 'series' ? 'Series' : 'Movie')
-  add('Director', detail.director.filter((person) => person.trim().length > 0).join(', '))
-  return fields
-}
-
 function initials(name: string): string {
   return name.trim().split(/\s+/).slice(0, 2)
     .map((part) => part.charAt(0).toUpperCase())
@@ -464,10 +437,6 @@ function episodeDate(released: string | null): string | undefined {
   const date = new Date(released)
   if (Number.isNaN(date.getTime())) return undefined
   return date.toLocaleDateString('en', { year: 'numeric', month: 'short', day: 'numeric' })
-}
-
-function sentenceCase(text: string): string {
-  return text.length > 0 ? text.charAt(0).toUpperCase() + text.slice(1) : text
 }
 
 function imdbTitleUrl(id: string): string {
