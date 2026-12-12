@@ -1,0 +1,34 @@
+/* Artwork placeholder: the poster image sits above and fades in fast; underneath is a
+   title-seeded duotone with the real title, so grids read as content before any poster
+   arrives and a title without art still gets its own surface instead of a glyph tile. */
+
+.artwork { container-type: inline-size; }
+
+/* Both layers stay positioned with automatic stacking, so tree order puts the loaded image
+   over the placeholder and the rank/progress badges over both. */
+.artwork img { position: relative; }
+
+.artwork-placeholder {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: flex;
+  align-items: flex-end;
+  padding: 12px 12px 14px;
+}
+
+.artwork-placeholder-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  max-width: 100%;
+  color: rgb(255 255 255 / 84%);
+  font-size: clamp(13px, 7.5cqi, 17px);
+  line-height: 1.24;
+  font-weight: 600;
+  letter-spacing: -.01em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  text-shadow: 0 1px 10px rgb(0 0 0 / 38%);
+}

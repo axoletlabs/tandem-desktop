@@ -73,6 +73,8 @@ export function Library({
     })
 
   const hasAnyShelfItems = snapshot.library.length > 0 || snapshot.continueWatching.rail.length > 0
+  // The empty shelf is a page of its own: nothing else fills the rail under the header.
+  const emptyShelf = !error && !hasAnyShelfItems
   const countLabel = visible.length === snapshot.library.length
     ? `${visible.length} ${visible.length === 1 ? 'title' : 'titles'}`
     : `${visible.length} of ${snapshot.library.length}`
@@ -99,7 +101,8 @@ export function Library({
   }
 
   return (
-    <section className="screen screen--full collection-page" aria-labelledby="library-title">
+    <section className={`screen screen--full collection-page${emptyShelf ? ' library-page--empty' : ''}`}
+      aria-labelledby="library-title">
       <div className="library-content">
         <header className="library-header">
           <div>
@@ -107,10 +110,10 @@ export function Library({
             <p className="library-subtitle">{librarySubtitle(snapshot.library, connected)}</p>
           </div>
           {connected
-            ? <button className="control control--primary" type="button" onClick={onSync} disabled={syncing}>
+            ? <button className={emptyShelf ? 'control' : 'control control--primary'} type="button" onClick={onSync} disabled={syncing}>
                 <RefreshCw size={16} aria-hidden="true" />{syncing ? 'Syncing…' : 'Sync library'}
               </button>
-            : <button className="control control--primary" type="button" onClick={onSignIn}>Sign in to Stremio</button>}
+            : <button className={emptyShelf ? 'control' : 'control control--primary'} type="button" onClick={onSignIn}>Sign in to Stremio</button>}
         </header>
 
         <div className="library-source">
@@ -213,16 +216,18 @@ export function Library({
           </section>
         )}
 
-        {!error && !hasAnyShelfItems && (
-          <Feedback
-            title={syncing ? 'Loading your library' : 'Your library is empty'}
-            message={syncing
-              ? undefined
-              : connected
-                ? 'Nothing on your Stremio library yet. Save a title from its details page or sync.'
-                : 'Save a movie or series from its details page.'}
-            action={!syncing && onBrowseDiscover ? { label: 'Browse Discover', run: onBrowseDiscover } : undefined}
-          />
+        {emptyShelf && (
+          <div className="library-empty">
+            <Feedback
+              title={syncing ? 'Loading your library' : 'Your library is empty'}
+              message={syncing
+                ? undefined
+                : connected
+                  ? 'Nothing on your Stremio library yet. Save a title from its details page or sync.'
+                  : 'Save a movie or series from its details page.'}
+              action={!syncing && onBrowseDiscover ? { label: 'Browse Discover', run: onBrowseDiscover } : undefined}
+            />
+          </div>
         )}
 
         {!error && snapshot.library.length > 0 && visible.length === 0 && (

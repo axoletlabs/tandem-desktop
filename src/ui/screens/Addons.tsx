@@ -13,6 +13,7 @@ import { responseBody } from '../../core/stremio/httpTransport'
 import { native } from '../../native'
 import { Feedback } from '../components/Feedback'
 import './collection.css'
+import './addons.css'
 
 interface AddonsProps {
   addons: readonly InstalledAddon[]
@@ -152,7 +153,7 @@ export function Addons({
   }
 
   return (
-    <section className="screen screen--full rail-page collection-page" aria-labelledby="addons-title">
+    <section className="screen screen--full rail-page collection-page addons-page" aria-labelledby="addons-title">
       <div className="addons-content">
         <header className="addons-header">
           <h1 id="addons-title">Addons</h1>

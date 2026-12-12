@@ -30,7 +30,7 @@ export function Poster({ title, onOpen, lazy = false, priority, rank, progress, 
   return (
     <button type="button" className="poster" aria-label={label ?? title.name} onClick={() => onOpen(title)}>
       <span className="poster-image">
-        <Artwork url={title.poster} fallback={title.background} lazy={lazy} priority={priority} />
+        <Artwork url={title.poster} fallback={title.background} lazy={lazy} priority={priority} label={title.name} />
         {rank !== undefined && <span className="poster-rank" aria-hidden="true">{rank}</span>}
         {progress !== undefined && progress > 0 && (
           <span className="poster-progress" aria-hidden="true">

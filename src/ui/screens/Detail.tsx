@@ -371,7 +371,7 @@ function EpisodeCard({ episode, selected, watched, onSelect }: {
   return (
     <button type="button" className="episode-card" aria-label={episode.title} aria-pressed={selected} onClick={onSelect}>
       <span className="episode-thumb">
-        <Artwork url={episode.thumbnail} lazy />
+        <Artwork url={episode.thumbnail} label={episode.title} lazy />
         {watched && <span className="episode-watched"><Check size={11} aria-hidden="true" /></span>}
         {selected && <span className="episode-playing"><Play size={11} fill="currentColor" aria-hidden="true" /></span>}
       </span>

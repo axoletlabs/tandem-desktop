@@ -259,7 +259,7 @@ async function installFixtures(page: Page, options: FixtureOptions = {}): Promis
     const width = Number(url.searchParams.get('w') ?? '300')
     const height = Number(url.searchParams.get('h') ?? '450')
     // A missing poster from the artwork proxy is a successful 1px response.
-    if (label === 'Fixture Search Movie' && width === 300) {
+    if (label === 'Fixture Search Series' || (label === 'Fixture Search Movie' && width === 300)) {
       await route.fulfill({ contentType: 'image/svg+xml', body: svgMarkup(1, 1, fill, '') })
       return
     }
@@ -629,6 +629,10 @@ test('search returns mixed results for a query', async ({ page }, testInfo) => {
   const fallback = titleCard(page, 'Fixture Search Movie').locator('img')
   await expect(fallback).toHaveAttribute('src', /w=1280/)
   await expect(fallback).toHaveClass('is-loaded')
+  const missing = titleCard(page, 'Fixture Search Series')
+  await expect(missing.locator('img')).toHaveCount(0)
+  await expect(missing.locator('.artwork-placeholder-title')).toHaveText('Fixture Search Series')
+  await expect(missing.locator('.artwork')).toHaveCSS('background-image', /radial-gradient/)
   await capture(page, testInfo, 'search-results')
 
   await pickType(page, 'Movies')
@@ -857,6 +861,7 @@ test('picture in picture keeps the controls reachable at desktop window limits',
 test('subtitle preview cycles scenes and stays in view at the largest size', async ({ page }, testInfo) => {
   await installFixtures(page)
   await page.goto('/#settings')
+  await page.getByRole('button', { name: 'Watching', exact: true }).click()
   await page.getByRole('button', { name: 'Subtitle appearance' }).click()
   const sheet = page.getByRole('dialog', { name: 'Subtitle appearance' })
   const scene = sheet.getByRole('button', { name: /Change preview scene/ })
@@ -1041,8 +1046,10 @@ test('Settings retries a failed cache clear and remembers autoplay', async ({ pa
     }
   })
   await page.goto('/#settings')
+  await page.getByRole('button', { name: 'Playback engine', exact: true }).click()
   const autoplay = page.getByRole('switch', { name: 'Start playback automatically' })
   await autoplay.uncheck()
+  await page.getByRole('button', { name: 'Storage', exact: true }).click()
   const clear = page.getByRole('button', { name: /Catalog cache/ })
   await clear.click()
   await expect(page.getByRole('alert')).toHaveText('Could not clear the catalog cache.')
@@ -1053,7 +1060,9 @@ test('Settings retries a failed cache clear and remembers autoplay', async ({ pa
   await capture(page, testInfo, 'settings-cache-cleared')
   await expect(clear).toContainText('Clear cache')
   await page.reload()
+  await page.getByRole('button', { name: 'Playback engine', exact: true }).click()
   await expect(autoplay).not.toBeChecked()
+  await page.getByRole('button', { name: 'Browsing', exact: true }).click()
   await page.getByRole('button', { name: /Addons .*enabled/ }).click()
   await expect(heading(page, 1, 'Addons')).toBeVisible()
 })
@@ -1281,4 +1290,19 @@ test.describe('live Cinemeta', () => {
       .toBeGreaterThanOrEqual(1)
     await capture(page, testInfo, 'detail-series-live')
   })
+})
+
+test('Settings keeps the category index usable in a narrow window', async ({ page }) => {
+  await installFixtures(page)
+  await page.setViewportSize({ width: 960, height: 600 })
+  await page.goto('/#settings')
+  const storage = page.getByRole('button', { name: 'Storage', exact: true })
+  await storage.click()
+  await expect(page.getByRole('button', { name: /Catalog cache/ })).toBeVisible()
+  const back = page.getByRole('button', { name: 'Back to Settings' })
+  await expect(back).toBeFocused()
+  await back.click()
+  await expect(storage).toBeFocused()
+  await storage.press('Home')
+  await expect(page.getByRole('button', { name: 'Back to Settings' })).toBeFocused()
 })

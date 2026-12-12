@@ -9,6 +9,7 @@ import {
   NO_FILTER, buildChips, formatCount, isChipSelected, matchesFilter, selectChip, shouldShowFilterRow,
 } from './sourceFilter'
 import type { SourceFilter } from './sourceFilter'
+import './sources.css'
 
 type SourceState =
   | { status: 'loading' }

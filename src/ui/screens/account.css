@@ -1,11 +1,17 @@
-.sheet.account-sheet { width: min(560px, calc(100vw - 48px)); }
-.account-sheet .sheet-content { padding: 24px; }
-.account-sheet .sheet-header { align-items: center; }
+/* Account: a centred panel. The code, the waiting line and the one action share a single
+   column, so signing in reads as one composition rather than a form pinned to the edges. */
+.sheet.account-sheet { width: min(var(--desk-sheet), calc(100vw - 48px)); }
+.account-sheet .sheet-content {
+  display: grid;
+  gap: var(--desk-gap);
+  padding: var(--desk-gap);
+}
+.account-sheet .sheet-header { align-items: center; margin-bottom: 0; }
 .account-qr {
   display: grid;
   justify-items: center;
   gap: 16px;
-  padding: 8px 8px 0;
+  padding: 2px 0 0;
   text-align: center;
 }
 .account-qr canvas {
@@ -17,16 +23,25 @@
 .account-help, .account-status, .account-error {
   margin: 0;
   font-size: var(--size-sub);
-  line-height: 1.4;
+  line-height: 1.45;
   color: var(--secondary);
 }
-.account-status { text-align: center; margin: 12px 0 0; }
-.account-error { color: var(--danger); padding-block: 4px; }
-.account-actions { display: flex; justify-content: end; gap: 8px; padding-top: 16px; }
+.account-help { text-align: center; }
+.account-qr .account-help { max-width: 40ch; font-size: var(--size-body); line-height: 1.5; }
+.account-status { text-align: center; }
+.account-error { padding-block: 2px; color: var(--danger); text-align: center; }
+.account-actions { display: flex; justify-content: center; gap: 10px; padding-top: 2px; }
 .account-actions:empty { display: none; }
-.account-actions > .control { min-height: var(--desk-control-height); }
+.account-actions > .control { min-height: var(--desk-control-height); padding-inline: 20px; }
 .account-actions > .account-danger { color: var(--danger); }
-.account-identity { display: flex; gap: 12px; align-items: center; min-width: 0; }
+.account-identity {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  padding-block: 2px;
+}
 .account-avatar {
   width: 48px;
   height: 48px;
@@ -39,7 +54,7 @@
   color: var(--label);
   font-size: var(--size-body);
 }
-.account-identity-copy { display: grid; gap: 4px; min-width: 0; }
+.account-identity-copy { display: grid; gap: 3px; min-width: 0; }
 .account-identity-copy strong, .account-identity-copy span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .account-identity-copy strong { font-weight: 600; }
 .account-identity-copy span { color: var(--secondary); font-size: var(--size-sub); }

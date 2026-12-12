@@ -581,7 +581,6 @@ h1, h2, p, dl, dd { margin: 0; }
   .poster .artwork img { opacity: 0; transition: opacity 200ms var(--ease-out); }
   .poster .artwork img.is-loaded { opacity: 1; }
 }
-.artwork-fallback { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: var(--tertiary); }
 
 /* Ranked numeral on Top 10 / Trending now cards. */
 .poster-rank {

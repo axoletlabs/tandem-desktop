@@ -573,3 +573,47 @@
   .addon-row-actions .tandem-switch { margin-inline: 0; }
   .addon-row-title .addon-chip { display: none; }
 }
+
+/* Empty library: the message takes the place the shelf would have filled and holds the
+   optical centre of the page, instead of sitting under the source banner. The panel stays
+   confident: a larger line, quieter body copy and the one action painted as primary. */
+.screen.library-page--empty {
+  display: grid;
+  grid-template-rows: minmax(min-content, 1fr);
+  min-height: 100%;
+}
+.library-page--empty .library-content { grid-template-rows: auto auto minmax(min-content, 1fr); }
+.library-page--empty .library-empty { display: grid; align-content: center; min-height: 0; }
+.library-page--empty .library-empty .feedback { min-height: 0; padding: 16px 8px; gap: 12px; }
+.library-page--empty .library-empty .feedback > svg {
+  width: 34px;
+  height: 34px;
+  margin-bottom: 8px;
+  color: var(--caption);
+}
+.library-page--empty .library-empty .feedback h2 {
+  font-size: calc(var(--size-rail-title) * 1.2);
+  line-height: 1.2;
+  letter-spacing: -.2px;
+}
+.library-page--empty .library-empty .feedback p {
+  max-width: 44ch;
+  font-size: var(--size-sub);
+  line-height: 1.5;
+  color: var(--caption);
+}
+.library-page--empty .library-empty .feedback .control {
+  min-height: var(--desk-control-height);
+  margin-top: 8px;
+  padding-inline: 20px;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+@media (hover: hover) {
+  .library-page--empty .library-empty .feedback .control:not(:disabled):hover {
+    border-color: transparent;
+    background: color-mix(in srgb, var(--accent) 88%, white);
+  }
+}

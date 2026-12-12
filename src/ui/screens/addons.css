@@ -1,0 +1,69 @@
+/*
+ * Addons: the installed list on the left, the selected addon on the right.
+ * Both panes fill the window and scroll on their own at desktop sizes; below
+ * 1040px the page returns to one natural-height column so there is only ever
+ * one scrollbar in view.
+ */
+
+.addons-page { height: 100%; min-height: 0; }
+
+.addons-page .addons-content {
+  height: 100%;
+  min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.addons-page .addons-layout {
+  min-height: 0;
+  align-items: stretch;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.addons-page .addons-main {
+  min-height: 0;
+  align-content: start;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--raised) transparent;
+}
+
+.addons-page .addon-inspector {
+  position: static;
+  align-self: stretch;
+  min-height: 0;
+  align-content: start;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--raised) transparent;
+}
+
+/* -- type scale: the pane titles are the loudest text after the page heading ------- */
+
+.addons-page .addon-inspector-title {
+  font-size: var(--size-rail-title);
+  line-height: var(--line-rail-title);
+}
+.addons-page .addon-install-card > label,
+.addons-page .addon-notice,
+.addons-page .addon-row-meta,
+.addons-page .addon-list-note,
+.addons-page .addon-enabled-count,
+.addons-page .addon-inspector-meta,
+.addons-page .addon-inspector-help {
+  font-size: var(--size-sub);
+  line-height: var(--line-sub);
+}
+.addons-page .addon-inspector-description { -webkit-line-clamp: 5; }
+.addons-page .addon-hub-description { font-size: var(--size-sub); line-height: var(--line-sub); }
+
+/* -- responsive --------------------------------------------------------------------- */
+
+@media (max-width: 1039px) {
+  .addons-page { height: auto; grid-template-rows: none; }
+  .addons-page .addons-content { height: auto; grid-template-rows: auto auto; }
+  .addons-page .addons-layout { grid-template-rows: auto; }
+  .addons-page .addons-main,
+  .addons-page .addon-inspector { overflow: visible; max-height: none; }
+}

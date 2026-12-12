@@ -1,43 +1,131 @@
 /*
- * Settings: one text rail per column. Group headers and free-standing notes share the 16px
- * inset of the row labels, cards fill their column, and the page settles into two columns as
- * soon as the desktop window has room for two readable cards.
+ * Settings: a category rail on the left, the selected pane of controls on the right.
+ * The page fills the window so both panes scroll on their own; below the split
+ * breakpoint the rail becomes the index and a pane opens over it with a Back row,
+ * like the Android twin.
  */
 .settings-page {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: start;
-  gap: var(--desk-gap) 32px;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--desk-gap);
   width: 100%;
-  max-width: var(--desk-column);
+  max-width: var(--desk-wide);
+  height: 100%;
+  min-height: 0;
   margin-inline: auto;
 }
-.settings-page > h1 { grid-column: 1 / -1; margin: 0; }
+.screen.settings-page > h1 { margin: 0; }
 
-.settings-column { display: grid; align-content: start; gap: var(--desk-gap); min-width: 0; }
-.settings-row > span:first-child { display: inline-flex; align-items: center; gap: 12px; }
-.settings-row > span:first-child svg { flex: none; color: var(--secondary); }
-.settings-value svg { transition: translate var(--state-change) var(--ease-out); }
-.settings-row:active .settings-value .lucide-chevron-right { translate: 2px 0; }
-.settings-group button.settings-row:active:not(:disabled) { background: var(--pressed-raised); }
-
-.settings-group { display: grid; align-content: start; gap: 8px; min-width: 0; }
-.settings-group h2 {
-  margin: 0;
-  padding-inline: 16px;
-  color: var(--secondary);
-  font-size: var(--size-sub);
-  font-weight: 500;
-  line-height: 1.4;
+.settings-layout {
+  display: grid;
+  grid-template-columns: minmax(204px, 300px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 32px;
+  min-height: 0;
 }
 
-.settings-page .settings-group .inset {
+/* -- category rail -------------------------------------------------------------------- */
+
+.settings-index {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-group);
+  background: var(--group);
+}
+
+.settings-index-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+
+.settings-index-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--label);
+  text-align: start;
+  font-size: var(--size-sub);
+  line-height: var(--line-sub);
+}
+.settings-index-item:focus-visible { outline-offset: -2px; }
+
+.settings-index-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent);
+}
+.settings-index-label { flex: 1 1 auto; min-width: 0; font-weight: 500; }
+.settings-index-chevron {
+  flex: none;
+  color: var(--tertiary);
+  transition: translate var(--state-change) var(--ease-out);
+}
+.settings-index-item[aria-current='true'] { background: var(--accent-tint); }
+.settings-index-item[aria-current='true'] .settings-index-chevron { color: var(--secondary); translate: 2px 0; }
+
+/* -- content pane --------------------------------------------------------------------- */
+
+.settings-content {
+  display: grid;
+  align-content: start;
+  gap: var(--desk-gap);
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.settings-back {
+  display: none;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  min-height: 36px;
+  padding: 0 10px 0 4px;
+  border: 0;
+  border-radius: var(--radius-search);
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--size-sub);
+  line-height: var(--line-sub);
+  font-weight: 500;
+}
+
+.settings-pane { display: grid; align-content: start; gap: 8px; min-width: 0; }
+
+
+.settings-pane h2 {
+  margin: 0;
+  padding-inline: 16px;
+  color: var(--label);
+  font-size: var(--size-rail-title);
+  line-height: var(--line-rail-title);
+  font-weight: 700;
+  letter-spacing: -.15px;
+}
+
+.settings-page .settings-pane .inset {
   padding: 0;
   max-width: none;
   overflow: hidden;
 }
 
-.settings-group .settings-row {
+/* -- rows ----------------------------------------------------------------------------- */
+
+.settings-pane .settings-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -51,13 +139,15 @@
   color: var(--label);
   text-align: start;
   font-size: var(--size-sub);
-  line-height: 1.4;
+  line-height: var(--line-sub);
   transition: background-color var(--state-change) var(--ease-out), transform var(--press-release) var(--ease-spring);
 }
-.settings-group .settings-row:first-child { border-start-start-radius: var(--radius-group); border-start-end-radius: var(--radius-group); }
-.settings-group .settings-row:last-child { border-end-start-radius: var(--radius-group); border-end-end-radius: var(--radius-group); }
-.settings-group .settings-row + .settings-row { border-top: 1px solid var(--separator); }
-.settings-group .settings-row > span:first-child { min-width: 0; }
+.settings-pane .settings-row:first-child { border-start-start-radius: var(--radius-group); border-start-end-radius: var(--radius-group); }
+.settings-pane .settings-row:last-child { border-end-start-radius: var(--radius-group); border-end-end-radius: var(--radius-group); }
+.settings-pane .settings-row + .settings-row { border-top: 1px solid var(--separator); }
+.settings-pane .settings-row > span:first-child { display: inline-flex; align-items: center; gap: 12px; min-width: 0; }
+.settings-pane .settings-row > span:first-child svg { flex: none; color: var(--secondary); }
+.settings-pane button.settings-row:active:not(:disabled) { background: var(--pressed-raised); }
 
 .settings-value {
   display: inline-flex;
@@ -68,35 +158,52 @@
   text-align: end;
   overflow-wrap: anywhere;
 }
-.settings-value svg { flex: none; }
+.settings-value svg { flex: none; transition: translate var(--state-change) var(--ease-out); }
+.settings-row:active .settings-value .lucide-chevron-right { translate: 2px 0; }
 
 .settings-brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
 .settings-note {
   margin: 0;
   padding-inline: 16px;
   color: var(--secondary);
-  font-size: var(--size-micro);
-  line-height: 1.4;
+  font-size: var(--size-sub);
+  line-height: var(--line-sub);
 }
 .settings-sign-in { color: var(--accent); }
 .settings-note--error { color: var(--danger); }
 
 .settings-tick { color: var(--accent); animation: settings-tick-in 220ms var(--ease-out); }
 
-.settings-group button.settings-row:focus-visible { outline-offset: -2px; }
-.settings-group label.settings-row:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.settings-pane button.settings-row:focus-visible { outline-offset: -2px; }
+.settings-pane label.settings-row:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
 @keyframes settings-tick-in {
   from { opacity: 0; transform: scale(.7); }
 }
 
 @media (hover: hover) {
-  button.settings-row:hover:not(:disabled) { background: var(--raised); }
+  .settings-index-item:not([aria-current='true']):hover { background: rgb(255 255 255 / 5%); }
+  .settings-pane button.settings-row:hover:not(:disabled) { background: var(--raised); }
 }
 
-@media (min-width: 1100px) {
-  .settings-page { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* -- responsive ----------------------------------------------------------------------- */
+
+@media (max-width: 1039px) {
+  .settings-page { height: auto; grid-template-rows: auto auto; }
+  .settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; height: auto; gap: var(--desk-gap); }
+  .settings-index { overflow: visible; }
+  .settings-content { overflow: visible; }
+  .settings-layout:not(.is-pane-open) .settings-content { display: none; }
+  .settings-layout.is-pane-open .settings-index { display: none; }
+  .settings-back { display: inline-flex; }
+  .settings-pane[data-inactive='true'] { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .settings-tick { animation: none; }
+}
+
+@media (min-width: 1040px) {
+  .settings-content { gap: var(--desk-gap); padding-right: 8px; }
+  .settings-pane { gap: 12px; }
+  .settings-index-item { min-height: var(--desk-row); }
 }
