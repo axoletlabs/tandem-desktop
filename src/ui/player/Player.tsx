@@ -496,7 +496,10 @@ export function Player(props: PlayerProps) {
         if (event.defaultPrevented || sheet || event.altKey || event.ctrlKey || event.metaKey) return
         reveal()
         if (event.target instanceof HTMLElement) {
-          if (event.target.closest('input, select, textarea') && event.key !== 'Escape') return
+          // Sliders own their arrow keys, but a volume or seek adjustment
+          // should not swallow the next playback shortcut.
+          if (event.target.closest('input:not([type="range"]), select, textarea') && event.key !== 'Escape') return
+          if (event.target.closest('input[type="range"]') && event.key.startsWith('Arrow')) return
           if (event.target.closest('button') && event.key === ' ') return
         }
         switch (event.key.toLowerCase()) {
