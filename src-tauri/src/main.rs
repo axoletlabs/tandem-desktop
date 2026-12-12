@@ -1,5 +1,6 @@
-// Prevents additional console window on Windows in release, DO NOT REMOVE!!
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// Tauri sets dev for development servers. Packaged debug installers should
+// open just the app window, without starting a separate console host.
+#![cfg_attr(all(windows, not(dev)), windows_subsystem = "windows")]
 
 fn main() {
     tandem_desktop_lib::run()

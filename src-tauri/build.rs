@@ -1,6 +1,14 @@
 fn main() {
     #[cfg(all(windows, target_env = "msvc"))]
     link_mpv();
+    // A packaged debug build is also distributed as a desktop installer.
+    // Let MSVC discard unreferenced code and merge identical functions, while
+    // retaining debug symbols in the PDB and the console for local development.
+    #[cfg(all(windows, target_env = "msvc"))]
+    if std::env::var("DEP_TAURI_DEV").as_deref() == Ok("false") {
+        println!("cargo:rustc-link-arg-bins=/INCREMENTAL:NO");
+        println!("cargo:rustc-link-arg-bins=/OPT:REF,ICF");
+    }
     tauri_build::build()
 }
 
