@@ -8,12 +8,11 @@
   max-width: none;
 }
 
-.together-heading { max-width: 1040px; margin-bottom: 24px; }
+.together .together-heading { margin-bottom: 24px; }
 .control--danger { color: var(--danger); }
 
 /* -- layout --------------------------------------------------------------------------- */
 
-.together-lobby { max-width: 1040px; }
 .together-lobby > .feedback { min-height: 160px; margin-bottom: 28px; }
 
 .together-columns {
@@ -21,7 +20,6 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   align-items: start;
   gap: 24px 32px;
-  max-width: 1040px;
 }
 
 .together-column {
@@ -322,7 +320,15 @@
 .together-guest {
   display: grid;
   gap: 24px;
-  max-width: 640px;
+  align-items: start;
+}
+@media (min-width: 900px) {
+  .together-guest {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 32px;
+  }
+  .together-guest > .room-members { grid-column: 2; grid-row: 1 / span 3; }
+  .together-guest > .room-requests, .together-guest > .together-room-note { grid-column: 1; }
 }
 
 .together-room-status { display: grid; gap: 6px; padding: 16px; }

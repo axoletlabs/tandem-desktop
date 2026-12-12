@@ -196,7 +196,7 @@ function CardRail({ id, label, cards, retry, eager = false, onHeadingClick }: {
   function scroll(direction: number) {
     const element = row.current
     if (!element) return
-    element.scrollBy({ left: direction * element.clientWidth * .82, behavior: 'smooth' })
+    element.scrollBy({ left: direction * element.clientWidth * .82 })
   }
 
   return (

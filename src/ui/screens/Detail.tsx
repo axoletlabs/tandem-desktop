@@ -338,7 +338,7 @@ function EpisodeRail({ episodes, selectedId, mediaId, watchedEpisodes, onSelect 
   function scroll(direction: number) {
     const element = row.current
     if (!element) return
-    element.scrollBy({ left: direction * element.clientWidth * .82, behavior: 'smooth' })
+    element.scrollBy({ left: direction * element.clientWidth * .82 })
   }
 
   return (

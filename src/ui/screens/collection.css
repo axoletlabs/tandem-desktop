@@ -364,12 +364,11 @@
 .addon-hub-added { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--accent); font-size: var(--size-sub); line-height: var(--line-sub); font-weight: 500; }
 .addon-hub-add { flex: none; min-height: 34px; padding: 0 16px; border-radius: 17px; }
 
-/* Library: page on the Discover rail, inner content capped at 1280px and left aligned. */
+/* Library follows the Discover gutters. */
 .library-content {
   display: grid;
   gap: 24px;
   width: 100%;
-  max-width: 1280px;
 }
 
 .library-header {
@@ -554,7 +553,6 @@
   .addon-inspector-head, .addon-notice, .addon-hub-added, .addon-row-actions > button:first-child {
     animation: addon-reveal 180ms var(--ease-out);
   }
-  .addon-hub-sheet[open], .collection-confirm[open] { animation: addon-reveal 200ms var(--ease-out); }
   @keyframes addon-reveal { from { opacity: 0; translate: 0 4px; } }
 }
 

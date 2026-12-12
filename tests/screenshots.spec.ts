@@ -503,6 +503,19 @@ test.afterEach(() => {
 // Discover
 // ---------------------------------------------------------------------------------------------
 
+test('the library disclosure keeps collapsed links out of keyboard navigation', async ({ page }, testInfo) => {
+  await openDiscover(page)
+  await page.getByRole('button', { name: 'Collapse library' }).click()
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('link', { name: 'Together', exact: true })).toBeFocused()
+  await capture(page, testInfo, 'discover-collapsed')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.getByRole('button', { name: 'Expand library' }).click()
+  await expect(page.getByRole('link', { name: 'Recently added' })).toBeVisible()
+  await expect(page.locator('.sidebar-subnav')).toHaveCSS('transition-duration', '0s')
+  await expect(page.locator('.poster-row').first()).toHaveCSS('scroll-behavior', 'auto')
+})
+
 test('discover renders fixture rails, dedupes across rails, filters by type and captures', async ({ page }, testInfo) => {
   await openDiscover(page)
 

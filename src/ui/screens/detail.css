@@ -568,7 +568,6 @@
   text-align: start;
 }
 .source-row[aria-pressed='true'] { background: var(--pressed-raised); }
-.sheet .source-row:active { transform: none; }
 
 .source-info {
   display: grid;

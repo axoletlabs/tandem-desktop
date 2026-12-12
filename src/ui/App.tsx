@@ -1,6 +1,6 @@
 import { isTauri } from '@tauri-apps/api/core'
 import {
-  Bookmark, ChevronDown, ChevronUp, Clock, Compass, Film, Layers,
+  Bookmark, ChevronDown, Clock, Compass, Film, Layers,
   Search as SearchIcon, Settings as SettingsIcon, Tv, UserCircle2, Users, X,
 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -408,7 +408,7 @@ export function App() {
           </a>
 
           <div className="sidebar-section">
-            <div className={`sidebar-group-row${route.page === 'library' && route.section === 'all' ? ' is-current' : ''}`}>
+            <div className={`sidebar-group-row${route.page === 'library' && (!libraryExpanded || route.section === 'all') ? ' is-current' : ''}`}>
               <a
                 className="sidebar-item sidebar-item--group"
                 href="#library"
@@ -426,13 +426,11 @@ export function App() {
                 aria-label={libraryExpanded ? 'Collapse library' : 'Expand library'}
                 onClick={() => setLibraryExpanded((value) => !value)}
               >
-                {libraryExpanded
-                  ? <ChevronUp size={15} strokeWidth={1.8} aria-hidden="true" />
-                  : <ChevronDown size={15} strokeWidth={1.8} aria-hidden="true" />}
+                <ChevronDown size={15} strokeWidth={1.8} aria-hidden="true" />
               </button>
             </div>
-            {libraryExpanded && (
-              <div className="sidebar-subnav" id="sidebar-library-sections">
+            <div className="sidebar-subnav" id="sidebar-library-sections" inert={!libraryExpanded}>
+              <div className="sidebar-subnav-items">
                 {librarySubItems.map(({ section, label, Icon }) => (
                   <a
                     key={section}
@@ -446,7 +444,7 @@ export function App() {
                   </a>
                 ))}
               </div>
-            )}
+            </div>
           </div>
 
           <a
