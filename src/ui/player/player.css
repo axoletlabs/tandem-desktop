@@ -409,6 +409,7 @@
 }
 .player-bar button[aria-label]:focus-visible::after { opacity: 1; }
 @media (hover: hover) {
+  .player-chrome:has(button:hover) .player-bar button[aria-label]:focus-visible:not(:hover)::after { opacity: 0; }
   .player-bar button[aria-label]:enabled:hover::after { opacity: 1; transition-delay: 400ms; }
 }
 

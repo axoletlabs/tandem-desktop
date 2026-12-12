@@ -299,7 +299,18 @@ export function Player(props: PlayerProps) {
   const reveal = useCallback(() => {
     window.clearTimeout(timer.current)
     setVisible(true)
-    if (state.playing) timer.current = window.setTimeout(() => setVisible(false), controlDelayMs)
+    if (!state.playing) return
+    timer.current = window.setTimeout(() => {
+      const player = surface.current
+      const focused = document.activeElement
+      if (player?.querySelector('.player-chrome :active, .player-chrome .is-scrubbing')) return
+      // WebView2 can keep :focus-visible on Play after using F or Escape.
+      // Return shortcuts to the surface before hiding its focused control.
+      if (focused?.closest('.player-chrome') && player?.contains(focused)) {
+        player.focus({ preventScroll: true })
+      }
+      setVisible(false)
+    }, controlDelayMs)
   }, [state.playing])
 
   useEffect(() => {
@@ -475,9 +486,11 @@ export function Player(props: PlayerProps) {
   return (
     <section className={`player-surface${embedded && state.ready ? ' player-surface--embedded' : ''}${picture ? ' player-surface--picture' : ''}`}
       role="dialog" aria-modal="true" aria-label="Player" ref={surface} tabIndex={-1}
-      onPointerMove={reveal} onPointerDown={reveal} onPointerUp={reveal} onFocus={reveal}
+      onPointerMove={reveal} onPointerDown={reveal} onPointerUp={reveal} onPointerCancel={reveal}
+      onFocus={(event) => { if (event.target !== event.currentTarget) reveal() }}
       onKeyDown={(event) => {
         if (event.defaultPrevented || sheet || event.altKey || event.ctrlKey || event.metaKey) return
+        reveal()
         if (event.target instanceof HTMLElement) {
           if (event.target.closest('input, select, textarea') && event.key !== 'Escape') return
           if (event.target.closest('button') && event.key === ' ') return
@@ -492,7 +505,6 @@ export function Player(props: PlayerProps) {
           default: return
         }
         event.preventDefault()
-        reveal()
       }}>
       <video ref={videoElement} className="player-media" aria-label={purpose === 'solo' ? 'Video' : 'Room video'}
         playsInline preload="metadata" />
