@@ -20,13 +20,18 @@ type NativeTorrentSession = {
 const desktopOnly = 'Torrent sources need the desktop app.'
 
 const backend = {
-  async open(magnet: string, candidate = 0): Promise<TorrentSession> {
+  async open(magnet: string, candidate = 0, signal?: AbortSignal): Promise<TorrentSession> {
     mark(candidate === 1 ? 'magnet-built-1' : candidate === 2 ? 'magnet-built-2' : 'magnet-built')
-    return toSession(await call<NativeTorrentSession>('torrent_start', {
-      magnet, candidate,
-      fileIdx: null,
-      id: null,
-    }))
+    const openKey = crypto.randomUUID()
+    const cancel = () => { void call<void>('torrent_cancel', { openKey }).catch(() => undefined) }
+    signal?.addEventListener('abort', cancel, { once: true })
+    try {
+      return toSession(await call<NativeTorrentSession>('torrent_start', {
+        magnet, candidate, openKey, fileIdx: null, id: null,
+      }))
+    } finally {
+      signal?.removeEventListener('abort', cancel)
+    }
   },
   async activate(magnet: string, id: string, fileIdx: number, candidate = 0): Promise<TorrentSession> {
     return toSession(await call<NativeTorrentSession>('torrent_start', { magnet, fileIdx, id, candidate }))

@@ -54,11 +54,11 @@ export interface TorrentSession {
 }
 
 /**
- * The two native steps behind one start. `open` resolves metadata and leaves the torrent paused
+ * The two native steps behind one start. `open` resolves metadata and keeps the descriptor in memory
  * so nothing downloads before a file is chosen; `activate` selects that file and starts it.
  */
 export interface TorrentBackend {
-  open(magnet: string, candidate?: number): Promise<TorrentSession>
+  open(magnet: string, candidate?: number, signal?: AbortSignal): Promise<TorrentSession>
   activate(magnet: string, id: string, fileIdx: number, candidate?: number): Promise<TorrentSession>
   status(id: string): Promise<TorrentStatus>
   close(id: string): Promise<void>
@@ -74,7 +74,8 @@ export function createTorrentEngine(backend: TorrentBackend): TorrentEngine {
 
   // Every candidate gets a separate native lease. Only an explicit start can
   // promote it, and only for the exact same magnet and file hints.
-  const warm = new Map<string, { abort: AbortController; handle: Promise<TorrentHandle> }>()
+  type Candidate = { abort: AbortController; opening: Promise<TorrentSession>; rank: number }
+  const warm = new Map<string, Candidate>()
   const keyFor = (request: TorrentRequest) => JSON.stringify([magnetFor(request), request.fileIdx, request.filename])
 
   function discard(key: string) {
@@ -82,20 +83,21 @@ export function createTorrentEngine(backend: TorrentBackend): TorrentEngine {
     if (!entry) return
     warm.delete(key)
     entry.abort.abort()
-    void entry.handle.then(({ id }) => quietly(backend.close(id)), () => undefined)
+    void entry.opening.then(({ id }) => quietly(backend.close(id)), () => undefined)
   }
 
-  async function prepare(request: TorrentRequest, signal?: AbortSignal, candidate?: number) {
+  async function prepare(request: TorrentRequest, signal?: AbortSignal, candidate?: Candidate) {
     const magnet = magnetFor(request)
     const ticket = generation
-    const opening = backend.open(magnet, candidate)
+    const opening = candidate?.opening ?? backend.open(magnet, 0, signal)
 
     let session: TorrentSession
     try {
       session = await abortable(opening, signal)
     } catch (error) {
-      // The native call cannot be cancelled; close the session if metadata still resolves.
+      // A completed native response can cross the cancellation in transit.
       if (signal?.aborted) {
+        candidate?.abort.abort()
         void opening.then((late) => backend.close(late.id).catch(() => undefined), () => undefined)
       }
       throw error
@@ -106,7 +108,7 @@ export function createTorrentEngine(backend: TorrentBackend): TorrentEngine {
       await quietly(backend.close(id))
       throw abortReason(signal)
     }
-    if (!candidate && ticket !== generation) {
+    if (ticket !== generation) {
       await quietly(backend.close(id))
       throw superseded()
     }
@@ -117,7 +119,7 @@ export function createTorrentEngine(backend: TorrentBackend): TorrentEngine {
       throw new Error('This torrent has no playable file.')
     }
 
-    const activating = backend.activate(magnet, id, fileIdx, candidate)
+    const activating = backend.activate(magnet, id, fileIdx, candidate?.rank)
     try {
       session = await abortable(activating, signal)
     } catch (error) {
@@ -142,7 +144,7 @@ export function createTorrentEngine(backend: TorrentBackend): TorrentEngine {
       await quietly(backend.close(id))
       throw abortReason(signal)
     }
-    if (!candidate && ticket !== generation) {
+    if (ticket !== generation) {
       await quietly(backend.close(id))
       throw superseded()
     }
@@ -161,10 +163,12 @@ export function createTorrentEngine(backend: TorrentBackend): TorrentEngine {
         hashes.add(hash)
         const key = keyFor(request)
         const abort = new AbortController()
-        const handle = prepare(request, abort.signal, hashes.size)
-        warm.set(key, { abort, handle })
+        // Match Android preloadTopSource. Resolve metadata and discover peers
+        // concurrently, but keep both candidates off disk until explicitly chosen.
+        const opening = backend.open(magnetFor(request), hashes.size, abort.signal)
+        warm.set(key, { abort, opening, rank: hashes.size })
         group.set(key, abort)
-        void handle.catch(() => {
+        void opening.catch(() => {
           if (warm.get(key)?.abort === abort) warm.delete(key)
         })
         if (hashes.size === 2) break
@@ -184,20 +188,7 @@ export function createTorrentEngine(backend: TorrentBackend): TorrentEngine {
       const chosen = warm.get(key)
       warm.delete(key)
       for (const other of warm.keys()) discard(other)
-      let handle: TorrentHandle
-      if (chosen) {
-        try {
-          handle = await abortable(chosen.handle, signal)
-        } catch (error) {
-          if (signal?.aborted) {
-            chosen.abort.abort()
-            void chosen.handle.then(({ id }) => quietly(backend.close(id)), () => undefined)
-          }
-          throw error
-        }
-      } else {
-        handle = await prepare(request, signal)
-      }
+      const handle = await prepare(request, signal, chosen)
       if (signal?.aborted || ticket !== generation) {
         await quietly(backend.close(handle.id))
         throw signal?.aborted ? abortReason(signal) : superseded()

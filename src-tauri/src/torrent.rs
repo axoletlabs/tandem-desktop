@@ -5,8 +5,8 @@
 //! HEAD and one `Range: bytes=` exactly as a media element needs.
 //!
 //! The frontend calls `torrent_start` twice per source. The first call resolves metadata and
-//! leaves the torrent paused, so the TypeScript `FileSelection` port can pick the file; the
-//! second call selects that file (`update_only_files`) and unpauses it. `torrent_status` and
+//! keeps just the descriptor in memory, so the TypeScript `FileSelection` port can pick the file; the
+//! second call opens storage for the chosen file and unpauses it. `torrent_status` and
 //! `torrent_stop` complete the contract. `torrent_start` therefore takes `fileIdx: number | null`
 //! and `id: string | null`.
 //!
@@ -15,13 +15,14 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    path::PathBuf,
     sync::Arc,
     time::Duration,
 };
 
 use librqbit::{
     AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, ListenerOptions,
-    Magnet, ManagedTorrent, Session, SessionOptions, TorrentStatsState,
+    ListOnlyResponse, Magnet, ManagedTorrent, Session, SessionOptions, TorrentStatsState,
     api::TorrentIdOrHash,
 };
 use serde::Serialize;
@@ -36,7 +37,9 @@ const DHT_ROUTERS: [&str; 4] = [
     "dht.libtorrent.org:25401",
 ];
 
-const METADATA_TIMEOUT: Duration = Duration::from_secs(120);
+const METADATA_TIMEOUT: Duration = Duration::from_secs(60);
+const PRELOAD_TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_WARM_BYTES: usize = 12 * 1024 * 1024;
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
@@ -46,6 +49,8 @@ pub struct TorrentEngineState {
 
 struct TorrentRuntime {
     session: Arc<Session>,
+    directory: PathBuf,
+    lookups: tokio::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>,
     leases: tokio::sync::Mutex<TorrentLeases>,
     /// `http://127.0.0.1:<port>/torrents`, the librqbit stream API prefix.
     endpoint: String,
@@ -55,6 +60,7 @@ struct TorrentRuntime {
 struct TorrentLeases {
     next: u64,
     torrents: HashMap<u64, usize>,
+    descriptors: HashMap<u64, ListOnlyResponse>,
 }
 
 impl TorrentLeases {
@@ -128,6 +134,7 @@ pub async fn torrent_start(
     file_idx: Option<usize>,
     id: Option<String>,
     candidate: Option<u8>,
+    open_key: Option<String>,
 ) -> Result<TorrentSessionResponse, String> {
     let candidate = candidate.unwrap_or(0);
     let runtime = engine(&app, &state).await?;
@@ -153,43 +160,62 @@ pub async fn torrent_start(
         list_only: true,
         ..Default::default()
     };
-    let added = tokio::time::timeout(
-        METADATA_TIMEOUT,
-        runtime
-            .session
-            .add_torrent(AddTorrent::from_url(magnet.as_str()), Some(options)),
-    )
-    .await
-    .map_err(|_| "The torrent took too long to find peers. Try another source.".to_string())?
-    .map_err(|_| "The torrent could not start. Try another source.".to_string())?;
+    let key = open_key.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let (cancel, cancelled) = tokio::sync::oneshot::channel();
+    runtime.lookups.lock().await.insert(key.clone(), cancel);
+    let lookup = runtime.session.add_torrent(AddTorrent::from_url(magnet.as_str()), Some(options));
+    let timeout = if candidate == 0 { METADATA_TIMEOUT } else { PRELOAD_TIMEOUT };
+    let result = tokio::select! {
+        _ = cancelled => {
+            trace("lookup-cancelled", candidate);
+            return Err("The torrent request was cancelled.".to_string());
+        }
+        result = tokio::time::timeout(timeout, lookup) => result,
+    };
+    runtime.lookups.lock().await.remove(&key);
+    let added = result
+        .map_err(|_| "The torrent took too long to find peers. Try another source.".to_string())?
+        .map_err(|_| "The torrent could not start. Try another source.".to_string())?;
 
     trace("metadata", candidate);
-    // Pausing a magnet directly discards the peer stream in librqbit. Import
-    // the resolved metadata with those endpoints as seeds for unpause instead.
-    let added = match added {
-        AddTorrentResponse::ListOnly(resolved) => {
-            let options = AddTorrentOptions {
-                paused: true,
-                overwrite: true,
-                initial_peers: Some(resolved.seen_peers),
-                ..Default::default()
-            };
-            runtime.session.add_torrent(AddTorrent::from_bytes(resolved.torrent_bytes), Some(options))
-                .await
-                .map_err(|_| "The torrent metadata could not be opened.".to_string())?
-        }
-        managed => managed,
+    let AddTorrentResponse::ListOnly(resolved) = added else {
+        return Err("The torrent metadata could not be opened.".to_string());
     };
-    match added {
-        AddTorrentResponse::Added(id, handle) | AddTorrentResponse::AlreadyManaged(id, handle) => {
-            let mut leases = runtime.leases.lock().await;
-            if runtime.session.get(TorrentIdOrHash::Id(id)).is_none() {
-                return Err("The torrent session ended. Play the source again.".to_string());
-            }
-            describe(&runtime, leases.register(id), &handle)
-        }
-        AddTorrentResponse::ListOnly(_) => Err("The torrent did not start.".to_string()),
+    let mut leases = runtime.leases.lock().await;
+    let used = leases.descriptors.values().map(|d| d.torrent_bytes.len()).sum::<usize>();
+    if candidate != 0 && (leases.descriptors.len() >= 2 ||
+        used.saturating_add(resolved.torrent_bytes.len()) > MAX_WARM_BYTES) {
+        return Err("The preview cache is full. Select the source to open it.".to_string());
     }
+    leases.next += 1;
+    let lease = leases.next;
+    let response = TorrentSessionResponse {
+        id: lease.to_string(),
+        base_url: String::new(), // Only activation creates a stream.
+        info_hash: resolved.info_hash.as_string(),
+        name: resolved.info.name().map(|name| name.into_owned()),
+        files: resolved.info.iter_file_details().enumerate().map(|(index, file)| {
+            let path = file.filename.to_vec().join("/");
+            TorrentFileResponse {
+                index,
+                name: path.rsplit('/').next().unwrap_or_default().to_owned(),
+                path,
+                length: file.len,
+                is_pad: file.attrs().padding,
+            }
+        }).collect(),
+    };
+    leases.descriptors.insert(lease, resolved);
+    Ok(response)
+}
+
+#[tauri::command]
+pub async fn torrent_cancel(state: State<'_, TorrentEngineState>, open_key: String) -> Result<(), String> {
+    let runtime = current(&state).await?;
+    if let Some(cancel) = runtime.lookups.lock().await.remove(&open_key) {
+        let _ = cancel.send(());
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -261,18 +287,20 @@ pub async fn torrent_stop(
         return Ok(());
     };
     let mut leases = runtime.leases.lock().await;
+    if leases.descriptors.remove(&lease).is_some() {
+        crate::timing::mark("descriptor-released");
+        return Ok(());
+    }
     let Some(id) = leases.torrents.remove(&lease) else {
         return Ok(());
     };
     if leases.torrents.values().any(|other| *other == id) {
         return Ok(());
     }
-    // Forget the torrent and keep the cached bytes, so replaying it is fast. Stopping is
-    // idempotent: a room switch can race the start it cancels.
-    let _ = runtime
-        .session
-        .delete(TorrentIdOrHash::Id(id), false)
-        .await;
+    // Each download has a private directory. Only its last lease may remove it.
+    runtime.session.delete(TorrentIdOrHash::Id(id), true).await
+        .map_err(|_| "Tandem could not remove the stream cache.".to_string())?;
+    crate::timing::mark("stream-removed");
     Ok(())
 }
 
@@ -286,11 +314,30 @@ async fn activate(
         .ok_or_else(|| "The torrent session is invalid.".to_string())?
         .parse()
         .map_err(|_| "The torrent session is invalid.".to_string())?;
-    let id = runtime.leases.lock().await.torrent(lease)?;
-    let handle = runtime
-        .session
-        .get(TorrentIdOrHash::Id(id))
-        .ok_or_else(|| "The torrent session ended. Play the source again.".to_string())?;
+    let (id, handle) = {
+        let mut leases = runtime.leases.lock().await;
+        if let Some(resolved) = leases.descriptors.remove(&lease) {
+            // Importing a paused magnet loses the peers discovered during resolution.
+            // Reuse the descriptor and those endpoints without a second DHT lookup.
+            let options = AddTorrentOptions {
+                paused: true,
+                sub_folder: Some(format!("torrent-{}", uuid::Uuid::new_v4())),
+                only_files: Some(vec![file_idx]),
+                initial_peers: Some(resolved.seen_peers),
+                ..Default::default()
+            };
+            let added = runtime.session.add_torrent(AddTorrent::from_bytes(resolved.torrent_bytes), Some(options))
+                .await.map_err(|_| "The torrent metadata could not be opened.".to_string())?;
+            let handle = added.into_handle().ok_or_else(|| "The torrent did not start.".to_string())?;
+            leases.torrents.insert(lease, handle.id());
+            (handle.id(), handle)
+        } else {
+            let id = leases.torrent(lease)?;
+            let handle = runtime.session.get(TorrentIdOrHash::Id(id))
+                .ok_or_else(|| "The torrent session ended. Play the source again.".to_string())?;
+            (id, handle)
+        }
+    };
 
     tokio::time::timeout(INITIALIZE_TIMEOUT, handle.wait_until_initialized())
         .await
@@ -406,7 +453,22 @@ async fn engine(
             .map_err(|_| "Tandem could not find its cache folder.".to_string())?
             .join("torrents")
     };
-    std::fs::create_dir_all(&cache)
+    // Android TorrentStorage.kt keeps media private to a single live session.
+    // The single-instance plugin runs before warmup. Recover crashed sessions
+    // only inside our own namespace, leaving legacy and unrelated files alone.
+    let streams = cache.join("streams");
+    if let Ok(entries) = std::fs::read_dir(&streams) {
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().strip_prefix("session-")
+                .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+                && entry.file_type().is_ok_and(|kind| kind.is_dir())
+            {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+    let directory = streams.join(format!("session-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&directory)
         .map_err(|_| "Tandem could not create its torrent cache.".to_string())?;
 
     let options = SessionOptions {
@@ -419,7 +481,7 @@ async fn engine(
         client_name_and_version: Some("Tandem/0.1 (Desktop)".to_string()),
         ..Default::default()
     };
-    let session = Session::new_with_opts(cache, options)
+    let session = Session::new_with_opts(directory.clone(), options)
         .await
         .map_err(|_| "The torrent engine could not start.".to_string())?;
 
@@ -427,6 +489,8 @@ async fn engine(
 
     let runtime = Arc::new(TorrentRuntime {
         session,
+        directory,
+        lookups: Default::default(),
         leases: tokio::sync::Mutex::default(),
         endpoint,
     });
@@ -443,4 +507,18 @@ async fn current(state: &TorrentEngineState) -> Result<Arc<TorrentRuntime>, Stri
         .as_ref()
         .cloned()
         .ok_or_else(|| "The torrent engine is not running.".to_string())
+}
+
+pub async fn shutdown(state: &TorrentEngineState) {
+    let Some(runtime) = state.runtime.lock().await.take() else { return };
+    runtime.lookups.lock().await.clear();
+    let mut leases = runtime.leases.lock().await;
+    leases.descriptors.clear();
+    let ids = runtime.session.with_torrents(|all| all.map(|(id, _)| id).collect::<Vec<_>>());
+    for id in ids {
+        let _ = runtime.session.delete(TorrentIdOrHash::Id(id), true).await;
+    }
+    if std::fs::remove_dir_all(&runtime.directory).is_ok() {
+        crate::timing::mark("session-removed");
+    }
 }

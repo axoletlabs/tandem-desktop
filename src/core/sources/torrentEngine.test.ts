@@ -173,7 +173,10 @@ test('the first two distinct swarms start together and a click claims only its o
   const second = { infoHash: 'b'.repeat(40) }
   const release = engine.preload?.([{ infoHash: hash }, { infoHash: hash, fileIdx: 1 }, second, { infoHash: 'c'.repeat(40) }])
   expect(calls.opened).toHaveLength(2)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(calls.activated).toEqual([])
   const selection = await engine.start(second)
+  expect(calls.activated).toEqual([['2', 2]])
   release?.()
   expect(selection.id).toBe('2')
   expect(calls.opened).toHaveLength(2)
@@ -212,4 +215,20 @@ test('an aborted click on a warming torrent releases its pending lease', async (
   opening.resolve(session('9'))
   await new Promise((resolve) => setTimeout(resolve, 0))
   expect(calls.closed).toEqual(['9'])
+})
+
+test('a selection cancels peer discovery for the unused source', async () => {
+  const lookups: AbortSignal[] = []
+  const { engine } = makeBackend({
+    open: (_magnet, rank, signal) => {
+      if (signal) lookups.push(signal)
+      return rank === 1 ? Promise.resolve(session('1')) : new Promise<TorrentSession>((_, reject) => {
+        signal?.addEventListener('abort', () => reject(new Error('cancelled')))
+      })
+    },
+  })
+  const release = engine.preload?.([{ infoHash: hash }, { infoHash: 'b'.repeat(40) }])
+  await engine.start({ infoHash: hash })
+  release?.()
+  expect(lookups.map((signal) => signal.aborted)).toEqual([false, true])
 })

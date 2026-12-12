@@ -68,6 +68,7 @@ pub fn run() {
             lan_media::lan_media_open,
             lan_media::lan_media_close,
             torrent::torrent_start,
+            torrent::torrent_cancel,
             torrent::torrent_status,
             torrent::torrent_stop,
             #[cfg(not(all(windows, target_env = "msvc")))]
@@ -101,6 +102,11 @@ pub fn run() {
             #[cfg(all(windows, target_env = "msvc"))]
             mpv::mpv_close,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Tandem");
+        .build(tauri::generate_context!())
+        .expect("error while building Tandem")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                tauri::async_runtime::block_on(torrent::shutdown(&app.state::<torrent::TorrentEngineState>()));
+            }
+        });
 }
