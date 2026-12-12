@@ -3,7 +3,10 @@
 //! libmpv renders into its own child HWND inside the Tauri window. The window
 //! handle is passed to mpv as `wid` before initialization, then mpv's child is
 //! pushed to the bottom of the z-order so the transparent WebView2 surface (and
-//! the React UI it paints) stays above the video. This is the same embedding
+//! the React UI it paints) stays above the video. The Windows configuration sets
+//! a black window background with zero alpha for WebView2. Windows ignores
+//! the alpha for the native window itself, so an unavailable video frame leaves
+//! black behind the controls. This is the same embedding
 //! model documented by nini22P/tauri-plugin-libmpv; see
 //! `vendor/libmpv-plugin/` for the MPL-2.0 reference files.
 //!
@@ -538,9 +541,6 @@ pub async fn mpv_init(
         .hwnd()
         .map_err(|error| format!("Could not read the Tandem window handle: {error}"))?;
     let window_handle = handle.0 as i64;
-    // Re-assert the transparent client area before the video output parents
-    // itself to the window; otherwise an opaque client area would cover mpv.
-    windows::ensure_transparent(window_handle);
     *instance = Some(MpvInstance::create(window_handle)?);
     Ok(())
 }
@@ -887,14 +887,6 @@ mod windows {
     const SWP_ASYNCWINDOWPOS: u32 = 0x4000;
     const HWND_BOTTOM: isize = 1;
 
-    #[repr(C)]
-    struct BlurBehind {
-        flags: u32,
-        enable: i32,
-        region: *mut c_void,
-        transition_on_maximized: i32,
-    }
-
     #[link(name = "user32")]
     unsafe extern "system" {
         fn SetWindowPos(
@@ -906,42 +898,6 @@ mod windows {
             height: i32,
             flags: u32,
         ) -> i32;
-    }
-
-    #[link(name = "dwmapi")]
-    unsafe extern "system" {
-        fn DwmEnableBlurBehindWindow(window: *mut c_void, blur: *const BlurBehind) -> i32;
-    }
-
-    #[link(name = "gdi32")]
-    unsafe extern "system" {
-        fn CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> *mut c_void;
-        fn DeleteObject(object: *mut c_void) -> i32;
-    }
-
-    /// Re-asserts the transparent client area tao sets when the window is
-    /// created. Some Windows versions only start compositing the DWM blur
-    /// region after the window is shown or resized, which would leave the mpv
-    /// child hidden behind an opaque client area.
-    pub fn ensure_transparent(window: i64) {
-        if window <= 0 {
-            return;
-        }
-        const DWM_BB_ENABLE: u32 = 0x1;
-        const DWM_BB_BLURREGION: u32 = 0x2;
-        unsafe {
-            let region = CreateRectRgn(0, 0, -1, -1);
-            let blur = BlurBehind {
-                flags: DWM_BB_ENABLE | DWM_BB_BLURREGION,
-                enable: 1,
-                region,
-                transition_on_maximized: 0,
-            };
-            let _ = DwmEnableBlurBehindWindow(window as usize as *mut c_void, &blur);
-            if !region.is_null() {
-                let _ = DeleteObject(region);
-            }
-        }
     }
 
     pub fn set_bottom(window: i64) {
