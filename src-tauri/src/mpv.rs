@@ -676,10 +676,13 @@ pub async fn mpv_set_subtitle_style(
 // Invalidate mpv's OSD with a zero-width glyph to present its retained frame
 // without seeking, resuming sound or changing the room clock.
 #[tauri::command]
-pub async fn mpv_redraw(state: State<'_, MpvState>) {
-    if let Some(player) = state.lock().as_ref() {
-        let _ = player.context.command("show-text", &["\u{200b}", "100", "0"]);
-    }
+pub async fn mpv_redraw(state: State<'_, MpvState>) -> Result<(), String> {
+    let instance = state.lock();
+    let Some(player) = instance.as_ref() else {
+        return Ok(());
+    };
+    player.context.command("show-text", &["\u{200b}", "100", "0"])
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
