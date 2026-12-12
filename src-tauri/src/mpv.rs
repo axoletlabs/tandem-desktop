@@ -292,6 +292,14 @@ impl MpvInstance {
             && !path.is_empty()
             && (duration > 0.0 || width > 0 || ended || position > 0.0);
 
+        if self.awaiting_frame {
+            let cache = context.get_property::<f64>("demuxer-cache-duration").unwrap_or(-1.0);
+            let buffering = context.get_property::<bool>("paused-for-cache").unwrap_or(false);
+            crate::timing::mark(&format!(
+                "probe idle={idle} ready={ready} width={width} pos={position:.3} cache={cache:.3} buffering={buffering}"
+            ));
+        }
+
         // The bundled mpv has no video-pts property. Sample configured video
         // output and an advancing clock, including black opening frames.
         if self.awaiting_frame && ready && position > 0.0

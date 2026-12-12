@@ -4,6 +4,7 @@ mod lan_media;
 #[cfg(all(windows, target_env = "msvc"))]
 mod mpv;
 mod torrent;
+mod torrent_stream;
 mod timing;
 
 use tauri::Manager;

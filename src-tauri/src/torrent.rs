@@ -1,6 +1,6 @@
 //! Torrent playback for Tandem desktop.
 //!
-//! One librqbit [`Session`] owns the downloads, and one read-only librqbit HTTP API on
+//! One librqbit [`Session`] owns the downloads, and one read-only HTTP endpoint on
 //! `127.0.0.1:<ephemeral>` serves `/torrents/{id}/stream/{file_idx}`. That route answers GET,
 //! HEAD and one `Range: bytes=` exactly as a media element needs.
 //!
@@ -15,18 +15,15 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    net::{Ipv4Addr, SocketAddr},
     sync::Arc,
     time::Duration,
 };
 
 use librqbit::{
-    AddTorrent, AddTorrentOptions, AddTorrentResponse, Api, DhtSessionConfig, ListenerOptions,
+    AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, ListenerOptions,
     Magnet, ManagedTorrent, Session, SessionOptions, TorrentStatsState,
     api::TorrentIdOrHash,
-    http_api::{HttpApi, HttpApiOptions},
 };
-use librqbit_dualstack_sockets::{BindOpts, TcpListener};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -308,6 +305,7 @@ async fn activate(
     }
 
     trace("stream-ready", candidate);
+    crate::torrent_stream::trace_pieces(runtime.session.clone(), id, file_idx, candidate);
     if let Some(mut head) = head {
         tauri::async_runtime::spawn(async move {
             // Release the priority cursor after the first verified piece. Later
@@ -408,30 +406,12 @@ async fn engine(
         .await
         .map_err(|_| "The torrent engine could not start.".to_string())?;
 
-    let listener = TcpListener::bind_tcp(
-        SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
-        BindOpts::default(),
-    )
-    .map_err(|_| "The torrent engine could not open its local stream port.".to_string())?;
-    let port = listener.bind_addr().port();
-
-    // Read-only keeps add/delete off the loopback API; the app drives the session directly.
-    let api = HttpApi::new(
-        Api::new(session.clone(), None, None),
-        Some(HttpApiOptions {
-            read_only: true,
-            allow_create: false,
-            ..Default::default()
-        }),
-    );
-    tauri::async_runtime::spawn(async move {
-        let _ = api.make_http_api_and_run(listener, None).await;
-    });
+    let endpoint = crate::torrent_stream::listen(session.clone()).await?;
 
     let runtime = Arc::new(TorrentRuntime {
         session,
         leases: tokio::sync::Mutex::default(),
-        endpoint: format!("http://127.0.0.1:{port}/torrents"),
+        endpoint,
     });
     crate::timing::mark("session-up");
     *slot = Some(runtime.clone());
