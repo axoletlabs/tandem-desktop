@@ -181,6 +181,18 @@ impl MpvInstance {
         let autoplay = request.autoplay.unwrap_or(true);
         let _ = self.context.set_property("pause", if autoplay { "no" } else { "yes" });
 
+        // The loopback server already buffers torrent pieces. Avoid waiting
+        // for an extra network cache at startup or probing the far end of
+        // a Matroska stream for its index before decoding the first frame.
+        let local = request.url.starts_with("http://127.0.0.1:") && request.url.contains("/torrents/");
+        for (name, value) in [
+            ("cache-pause-initial", "no"),
+            ("cache-pause-wait", if local { "0.35" } else { "1" }),
+            ("demuxer-readahead-secs", if local { "4" } else { "1" }),
+            ("demuxer-mkv-probe-video-duration", if local { "no" } else { "auto" }),
+        ] {
+            let _ = self.context.set_property(name, value);
+        }
         self.awaiting_frame = crate::timing::enabled();
         crate::timing::mark("mpv-load");
         self.context.command("loadfile", &[&request.url, "replace"]).map_err(|error| error.to_string())?;
@@ -283,9 +295,10 @@ impl MpvInstance {
             && !path.is_empty()
             && (duration > 0.0 || width > 0 || ended || position > 0.0);
 
-        // Count black opening frames too. Metadata alone does not mean video is playing.
-        if self.awaiting_frame && ready && width > 0
-            && context.get_property::<f64>("video-pts").is_ok_and(f64::is_finite)
+        // The bundled mpv has no video-pts property. Sample configured video
+        // output and an advancing clock, including black opening frames.
+        if self.awaiting_frame && ready && position > 0.0
+            && context.get_property::<i64>("video-out-params/dw").is_ok_and(|w| w > 0)
         {
             self.awaiting_frame = false;
             crate::timing::mark("first-frame");

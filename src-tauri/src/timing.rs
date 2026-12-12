@@ -25,7 +25,7 @@ pub fn timing_mark(stage: String) -> bool {
     }
     match stage.as_str() {
         "frontend" | "fonts-ready" | "discover" | "detail" | "sources-open" | "sources-ready"
-        | "source-chosen" | "magnet-built" | "subtitles-ready" | "video-load" => mark(&stage),
+        | "source-chosen" | "magnet-built" | "magnet-built-1" | "magnet-built-2" | "subtitles-ready" | "video-load" => mark(&stage),
         _ => return false,
     }
     true

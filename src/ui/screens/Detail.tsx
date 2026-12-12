@@ -3,6 +3,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Episode, MediaType, MetaDetail, MetaPreview, StreamSource } from '../../core/models/stremio'
+import { sourceForStream } from '../../core/playback/source'
 import type { PlayableTitle } from '../../core/playback/source'
 import { mediaItemFromPreview, progressKey } from '../../core/library/stremioLibrary'
 import type { ContinueItem, MediaItem } from '../../core/library/stremioLibrary'
@@ -128,6 +129,27 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
     : [...detail.videos].sort((left, right) => left.episode - right.episode)
   const selected = episodes.find((episode) => episode.id === episodeId) ?? episodes[0]
   const canPlay = detail.type === 'movie' || Boolean(selected)
+  const sourceId = selected?.id ?? detail.id
+  const stopWarmup = useRef<() => void>(undefined)
+  const mayWarm = canPlay && !onRequestTitle && Boolean(onSelectSource)
+  useEffect(() => {
+    if (!mayWarm) return
+    const controller = new AbortController()
+    let release: (() => void) | undefined
+    stopWarmup.current = () => {
+      controller.abort()
+      release?.()
+    }
+    void repository.sources(detail.type, sourceId, controller.signal).then((entries) => {
+      if (controller.signal.aborted) return
+      release = native.engine.preload?.(entries.flatMap(({ source }) => {
+        const stream = sourceForStream(source)
+        return stream?.kind === 'torrent' ? [stream.request] : []
+      }))
+    }).catch(() => undefined) // The sheet retries failures and presents its own error state.
+    return stopWarmup.current
+  }, [repository, detail.type, sourceId, mayWarm])
+
   const item = mediaItemFromPreview(detail, detail.videos)
   const key = progressKey(detail.id, selected ?? null)
   const watched = library.watched.has(key)
@@ -257,7 +279,7 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
       </div>
 
       {showSources && <Sources repository={repository} type={detail.type} id={selected?.id ?? detail.id}
-        title={selected?.title ?? detail.name} onClose={() => setShowSources(false)}
+        title={selected?.title ?? detail.name} onClose={() => { stopWarmup.current?.(); setShowSources(false) }}
         onSelectSource={onSelectSource ? (source) => {
           const error = onSelectSource(source, {
             title: selected ? `${detail.name} · ${selected.title}` : detail.name,
@@ -267,7 +289,10 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
             library: { item, episode: selected ?? null },
             resumeAt: resume ? resume.positionMs / 1_000 : undefined,
           })
-          if (!error) setShowSources(false)
+          if (!error) {
+            if (source.url) stopWarmup.current?.()
+            setShowSources(false)
+          }
           return error
         } : undefined} />}
       {overviewOpen && detail.description && (

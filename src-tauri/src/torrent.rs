@@ -29,6 +29,7 @@ use librqbit::{
 use librqbit_dualstack_sockets::{BindOpts, TcpListener};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 /// Mirrors `DHT_ROUTERS` in `src/core/sources/defaultTrackers.ts`.
 const DHT_ROUTERS: [&str; 4] = [
@@ -103,6 +104,23 @@ pub struct TorrentStatusResponse {
     message: Option<String>,
 }
 
+pub fn warm(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        // A failed warm-up leaves the slot empty. A later selection can retry.
+        let _ = engine(&app, &app.state::<TorrentEngineState>()).await;
+    });
+}
+
+fn trace(stage: &str, candidate: u8) {
+    if crate::timing::enabled() {
+        if candidate == 0 {
+            crate::timing::mark(stage);
+        } else {
+            crate::timing::mark(&format!("{stage}-{candidate}"));
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn torrent_start(
     app: AppHandle,
@@ -110,14 +128,16 @@ pub async fn torrent_start(
     magnet: String,
     file_idx: Option<usize>,
     id: Option<String>,
+    candidate: Option<u8>,
 ) -> Result<TorrentSessionResponse, String> {
+    let candidate = candidate.unwrap_or(0);
     let runtime = engine(&app, &state).await?;
 
     if let Some(file_idx) = file_idx {
-        return activate(&runtime, file_idx, id.as_deref()).await;
+        return activate(&runtime, file_idx, id.as_deref(), candidate).await;
     }
 
-    crate::timing::mark("session-ready");
+    trace("session-ready", candidate);
     let hash = Magnet::parse(&magnet)
         .map_err(|_| "That source has an invalid info hash.".to_string())?
         .as_id20()
@@ -131,8 +151,7 @@ pub async fn torrent_start(
     }
 
     let options = AddTorrentOptions {
-        paused: true,
-        overwrite: true,
+        list_only: true,
         ..Default::default()
     };
     let added = tokio::time::timeout(
@@ -145,7 +164,23 @@ pub async fn torrent_start(
     .map_err(|_| "The torrent took too long to find peers. Try another source.".to_string())?
     .map_err(|_| "The torrent could not start. Try another source.".to_string())?;
 
-    crate::timing::mark("metadata");
+    trace("metadata", candidate);
+    // Pausing a magnet directly discards the peer stream in librqbit. Import
+    // the resolved metadata with those endpoints as seeds for unpause instead.
+    let added = match added {
+        AddTorrentResponse::ListOnly(resolved) => {
+            let options = AddTorrentOptions {
+                paused: true,
+                overwrite: true,
+                initial_peers: Some(resolved.seen_peers),
+                ..Default::default()
+            };
+            runtime.session.add_torrent(AddTorrent::from_bytes(resolved.torrent_bytes), Some(options))
+                .await
+                .map_err(|_| "The torrent metadata could not be opened.".to_string())?
+        }
+        managed => managed,
+    };
     match added {
         AddTorrentResponse::Added(id, handle) | AddTorrentResponse::AlreadyManaged(id, handle) => {
             let mut leases = runtime.leases.lock().await;
@@ -231,13 +266,13 @@ async fn activate(
     runtime: &Arc<TorrentRuntime>,
     file_idx: usize,
     id: Option<&str>,
+    candidate: u8,
 ) -> Result<TorrentSessionResponse, String> {
     let lease: u64 = id
         .ok_or_else(|| "The torrent session is invalid.".to_string())?
         .parse()
         .map_err(|_| "The torrent session is invalid.".to_string())?;
-    let leases = runtime.leases.lock().await;
-    let id = leases.torrent(lease)?;
+    let id = runtime.leases.lock().await.torrent(lease)?;
     let handle = runtime
         .session
         .get(TorrentIdOrHash::Id(id))
@@ -248,7 +283,7 @@ async fn activate(
         .map_err(|_| "The torrent took too long to start. Try another source.".to_string())?
         .map_err(|_| "The torrent could not start. Try another source.".to_string())?;
 
-    crate::timing::mark("file-checked");
+    trace("file-checked", candidate);
     let file_count = handle
         .with_metadata(|metadata| metadata.file_infos.len())
         .map_err(|_| "The torrent did not report its files. Try another source.".to_string())?;
@@ -261,6 +296,9 @@ async fn activate(
         .update_only_files(&handle, &HashSet::from([file_idx]))
         .await
         .map_err(|_| "The torrent could not open that file.".to_string())?;
+    // Register the head before connecting peers. librqbit gives streams
+    // priority over the general file queue, even before mpv opens its URL.
+    let head = handle.clone().stream(file_idx).await.ok();
     if matches!(handle.stats().state, TorrentStatsState::Paused) {
         runtime
             .session
@@ -269,23 +307,33 @@ async fn activate(
             .map_err(|_| "The torrent could not start.".to_string())?;
     }
 
-    crate::timing::mark("stream-ready");
-    if crate::timing::enabled() {
-        // Observe the verified bit for the selected file without starting another reader.
-        if let Ok(piece) = handle.with_metadata(|m| m.file_infos[file_idx].piece_range.start as usize) {
-            let api = Api::new(runtime.session.clone(), None, None);
-            tauri::async_runtime::spawn(async move {
-                for _ in 0..600 {
-                    let Ok((bits, count)) = api.api_dump_haves(TorrentIdOrHash::Id(id)) else { break };
-                    if piece < count as usize && bits[piece] {
-                        crate::timing::mark("first-piece");
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                }
-            });
-        }
+    trace("stream-ready", candidate);
+    if let Some(mut head) = head {
+        tauri::async_runtime::spawn(async move {
+            // Release the priority cursor after the first verified piece. Later
+            // seeks should only compete with the player's own range requests.
+            let mut first = [0u8; 1];
+            if let Ok(Ok(1)) = tokio::time::timeout(Duration::from_secs(30), head.read(&mut first)).await {
+                trace("first-piece", candidate);
+            }
+        });
     }
+    // Match StandaloneEngine.TAIL_BYTES. MP4 indexes can live at EOF.
+    // Overlap this small read with the initial probe rather than waiting
+    // for the demuxer to seek there after it has consumed the header.
+    let tail_handle = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        const TAIL: u64 = 2 * 1024 * 1024;
+        let _ = tokio::time::timeout(Duration::from_secs(20), async move {
+            let Ok(mut tail) = tail_handle.stream(file_idx).await else { return };
+            let size = tail.len();
+            if size > TAIL && tail.seek(std::io::SeekFrom::Start(size - TAIL)).await.is_ok() {
+                if tokio::io::copy(&mut tail, &mut tokio::io::sink()).await.is_ok() {
+                    trace("tail-ready", candidate);
+                }
+            }
+        }).await;
+    });
     describe(runtime, lease, &handle)
 }
 

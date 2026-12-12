@@ -167,3 +167,49 @@ test('the browser engine refuses torrent sources without engine activity', async
     .rejects.toThrow('Torrent sources need the desktop app.')
   await expect(browserTorrentEngine.stop('1')).resolves.toBeUndefined()
 })
+
+test('the first two distinct swarms start together and a click claims only its own lease', async () => {
+  const { engine, calls } = makeBackend()
+  const second = { infoHash: 'b'.repeat(40) }
+  const release = engine.preload?.([{ infoHash: hash }, { infoHash: hash, fileIdx: 1 }, second, { infoHash: 'c'.repeat(40) }])
+  expect(calls.opened).toHaveLength(2)
+  const selection = await engine.start(second)
+  release?.()
+  expect(selection.id).toBe('2')
+  expect(calls.opened).toHaveLength(2)
+  expect(calls.closed).toEqual(['1'])
+})
+
+test('an episode change cannot claim a different file of the same swarm', async () => {
+  const { engine, calls } = makeBackend()
+  const release = engine.preload?.([{ infoHash: hash, fileIdx: 2 }])
+  const selection = await engine.start({ infoHash: hash, fileIdx: 1 })
+  release?.()
+  expect(selection.fileIdx).toBe(1)
+  expect(calls.closed).toEqual(['1'])
+})
+
+test('disposal releases late metadata and never activates the abandoned download', async () => {
+  const opening = deferred<TorrentSession>()
+  const { engine, calls } = makeBackend({ open: () => opening.promise })
+  const release = engine.preload?.([{ infoHash: hash }])
+  release?.()
+  opening.resolve(session('8'))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(calls.closed).toEqual(['8'])
+  expect(calls.activated).toEqual([])
+})
+
+test('an aborted click on a warming torrent releases its pending lease', async () => {
+  const opening = deferred<TorrentSession>()
+  const { engine, calls } = makeBackend({ open: () => opening.promise })
+  const release = engine.preload?.([{ infoHash: hash }])
+  const controller = new AbortController()
+  const selection = engine.start({ infoHash: hash }, controller.signal)
+  controller.abort()
+  await expect(selection).rejects.toMatchObject({ name: 'AbortError' })
+  release?.()
+  opening.resolve(session('9'))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(calls.closed).toEqual(['9'])
+})

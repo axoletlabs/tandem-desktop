@@ -39,7 +39,7 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
 
   useEffect(() => {
     const controller = new AbortController()
-    void repository.sources(type, id, controller.signal).then(
+    void repository.sources(type, id, controller.signal, attempt > 0).then(
       (entries) => {
         if (controller.signal.aborted) return
         mark('sources-ready')

@@ -146,6 +146,9 @@ export function Player(props: PlayerProps) {
     async function prepare() {
       try {
         const { source } = selection
+        const subtitles = selection.media
+          ? repository.subtitles(selection.media.type, selection.media.id, abort.signal).catch(() => [])
+          : []
         if (source.kind === 'torrent') {
           torrent = await native.engine.start(source.request, abort.signal)
           if (abort.signal.aborted) {
@@ -180,9 +183,7 @@ export function Player(props: PlayerProps) {
         if (!guest && selection.library) checkpointTimer = window.setInterval(checkpoint, 15_000)
         next.setVolume(savedVolume())
         next.setSubtitleStyle(currentStyle.current)
-        const subtitleOptions = selection.media
-          ? await repository.subtitles(selection.media.type, selection.media.id, abort.signal)
-          : []
+        const subtitleOptions = await subtitles
         if (abort.signal.aborted) return
         mark('subtitles-ready')
         const options = new Map((selection.subtitles ?? []).map((track) => [track.url, track]))

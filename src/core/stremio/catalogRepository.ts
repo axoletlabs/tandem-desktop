@@ -1,4 +1,5 @@
 import type { AddonCatalog, AddonManifest, MediaType, MetaDetail, MetaPreview, SubtitleOption } from '../models/stremio'
+import type { SourceEntry } from '../sources/sourceRanking'
 import { indexSources } from '../sources/sourceRanking'
 import {
   buildAddonUrl, catalogSupportsSearch, findCatalog, isPlainCatalog, parseCatalog,
@@ -228,7 +229,46 @@ export class CatalogRepository {
     return null
   }
 
-  async sources(type: MediaType, id: string, signal: AbortSignal) {
+  // TandemViewModel.rankedSources keeps the last 24 non-empty lists for a minute.
+  // The cache belongs to this provider set and never persists signed stream URLs.
+  private sourceCache = new Map<string, { at: number; entries: SourceEntry[] }>()
+  private sourceLoads = new Map<string, {
+    work: Promise<SourceEntry[]>; controller: AbortController; readers: number
+  }>()
+
+  async sources(type: MediaType, id: string, signal: AbortSignal, refresh = false) {
+    signal.throwIfAborted()
+    const key = type + '|' + id
+    const cached = this.sourceCache.get(key)
+    if (!refresh && cached && Date.now() - cached.at < 60_000) return cached.entries
+    this.sourceCache.delete(key)
+    let load = this.sourceLoads.get(key)
+    if (!load || load.controller.signal.aborted) {
+      const controller = new AbortController()
+      const work = this.fetchSources(type, id, controller.signal).then((entries) => {
+        if (entries.length && !controller.signal.aborted) {
+          this.sourceCache.set(key, { entries, at: Date.now() })
+          if (this.sourceCache.size > 24) this.sourceCache.delete(this.sourceCache.keys().next().value!)
+        }
+        return entries
+      }).finally(() => {
+        if (this.sourceLoads.get(key)?.controller === controller) this.sourceLoads.delete(key)
+      })
+      load = { work, controller, readers: 0 }
+      this.sourceLoads.set(key, load)
+    }
+    const shared = load
+    shared.readers++
+    return new Promise<SourceEntry[]>((resolve, reject) => {
+      const cancel = () => reject(signal.reason instanceof Error ? signal.reason : new DOMException('Cancelled', 'AbortError'))
+      signal.addEventListener('abort', cancel, { once: true })
+      shared.work.then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel))
+    }).finally(() => {
+      if (--shared.readers === 0 && signal.aborted) shared.controller.abort()
+    })
+  }
+
+  private async fetchSources(type: MediaType, id: string, signal: AbortSignal) {
     const outcomes = await Promise.allSettled(this.providers('stream', type, id).map(async (manifest) => {
       try {
         return parseStreams(await this.read(buildAddonUrl(manifest.baseUrl, 'stream', type, id), streamTimeoutMs, signal))

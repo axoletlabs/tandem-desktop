@@ -1,7 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 
 type Stage = 'fonts-ready' | 'discover' | 'detail' | 'sources-open' | 'sources-ready'
-  | 'source-chosen' | 'magnet-built' | 'subtitles-ready' | 'video-load'
+  | 'source-chosen' | 'magnet-built' | 'magnet-built-1' | 'magnet-built-2' | 'subtitles-ready' | 'video-load'
 
 let enabled = false
 

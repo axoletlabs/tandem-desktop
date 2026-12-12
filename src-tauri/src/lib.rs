@@ -42,11 +42,14 @@ pub fn run() {
         .manage(torrent::TorrentEngineState::default());
     #[cfg(all(windows, target_env = "msvc"))]
     let builder = builder.manage(mpv::MpvState::default());
-    #[cfg(all(windows, debug_assertions))]
     let builder = builder.setup(|app| {
-        use tauri_plugin_deep_link::DeepLinkExt;
         timing::mark("webview-created");
-        app.deep_link().register_all()?;
+        torrent::warm(app.handle().clone());
+        #[cfg(all(windows, debug_assertions))]
+        {
+            use tauri_plugin_deep_link::DeepLinkExt;
+            app.deep_link().register_all()?;
+        }
         timing::mark("setup-complete");
         Ok(())
     });

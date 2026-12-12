@@ -185,3 +185,26 @@ describe('Detail and sources', () => {
     await expect(repository.details('movie', film.id, signal())).rejects.toThrow('Details could not load')
   })
 })
+
+test('Detail and Sources share one request and retry bypasses the warm result', async () => {
+  const { transport, calls } = fakeTransport(() => ({ body: { streams: [{ url: 'https://media.example/movie.mp4' }] } }))
+  const repository = new CatalogRepository(transport)
+  const reading = new AbortController()
+  const preview = repository.sources('movie', film.id, reading.signal)
+  const sheet = repository.sources('movie', film.id, signal())
+  reading.abort()
+  await expect(preview).rejects.toMatchObject({ name: 'AbortError' })
+  expect(await sheet).toHaveLength(1)
+  await repository.sources('movie', film.id, signal())
+  expect(calls).toHaveLength(1)
+  await repository.sources('movie', film.id, signal(), true)
+  expect(calls).toHaveLength(2)
+})
+
+test('empty source lists do not mask newly available streams', async () => {
+  const { transport, calls } = fakeTransport(() => ({ body: { streams: [] } }))
+  const repository = new CatalogRepository(transport)
+  await repository.sources('movie', film.id, signal())
+  await repository.sources('movie', film.id, signal())
+  expect(calls).toHaveLength(2)
+})
