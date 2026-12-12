@@ -360,6 +360,7 @@ async fn activate(
             let added = runtime.session.add_torrent(AddTorrent::from_bytes(resolved.torrent_bytes), Some(options))
                 .await.map_err(|_| "The torrent metadata could not be opened.".to_string())?;
             let handle = added.into_handle().ok_or_else(|| "The torrent did not start.".to_string())?;
+            trace("descriptor-opened", candidate);
             leases.torrents.insert(lease, handle.id());
             (handle.id(), handle)
         } else {

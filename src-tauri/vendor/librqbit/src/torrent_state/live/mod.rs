@@ -190,6 +190,8 @@ pub struct TorrentStateLive {
 
     stats: AtomicStats,
     payload_timeouts: AtomicU64,
+    opened: Instant,
+    early_retries: AtomicU64,
     lengths: Lengths,
 
     // Limits how many active (occupying network resources) peers there are at a moment in time.
@@ -283,6 +285,8 @@ impl TorrentStateLive {
             }),
             files: paused.files,
             payload_timeouts: AtomicU64::new(0),
+            opened: Instant::now(),
+            early_retries: AtomicU64::new(0),
             stats: AtomicStats {
                 have_bytes: AtomicU64::new(have_bytes),
                 ..Default::default()
@@ -588,9 +592,30 @@ impl TorrentStateLive {
             .counters
             .outgoing_connection_attempts
             .fetch_add(1, Ordering::Relaxed);
-        let res = tokio::select! {
-            r = requester => {r}
-            r = conn_manager => {r}
+        // A cold swarm can fill every permit with unanswered handshakes.
+        // During the opening only, let another queued batch try sooner.
+        // Never interrupt an established connection or a sparse swarm.
+        let res = {
+            tokio::pin!(requester, conn_manager);
+            let mut opening = state.opened.elapsed() < Duration::from_secs(8);
+            loop {
+                tokio::select! {
+                    r = &mut requester => break r,
+                    r = &mut conn_manager => break r,
+                    _ = tokio::time::sleep(Duration::from_secs(3)), if opening => {
+                        opening = false;
+                        let pending = state.peers.with_peer(addr, |p| {
+                            matches!(p.get_state(), PeerState::Connecting(_))
+                        }).unwrap_or(false);
+                        if pending && state.peers.stats().queued as usize >= state.shared.options.peer_limit.unwrap_or(128)
+                            && state.stats.fetched_bytes.load(Ordering::Relaxed) < 4 * 1024 * 1024
+                        {
+                            state.early_retries.fetch_add(1, Ordering::Relaxed);
+                            break Err(Error::Timeout("opening peer handshake"));
+                        }
+                    }
+                }
+            }
         };
 
         match res {
@@ -774,7 +799,8 @@ impl TorrentStateLive {
             }
         }
         let expired = self.payload_timeouts.load(Ordering::Relaxed);
-        format!("timeouts={expired} unchoked={unchoked} useful={useful} outstanding={requests} busy={busy} full={full} capacity={capacity} silent_5s={silent} max_idle_ms={oldest}")
+        let rotated = self.early_retries.load(Ordering::Relaxed);
+        format!("rotated={rotated} timeouts={expired} unchoked={unchoked} useful={useful} outstanding={requests} busy={busy} full={full} capacity={capacity} silent_5s={silent} max_idle_ms={oldest}")
     }
 
     pub fn stats_snapshot(&self) -> StatsSnapshot {
