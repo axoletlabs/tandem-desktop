@@ -12,6 +12,7 @@
 }
 
 .player-surface .player-media,
+.player-surface .player-backdrop,
 .player-surface .player-poster {
   position: absolute;
   inset: 0;
@@ -22,6 +23,18 @@
 .player-surface .player-media { object-fit: contain; }
 .player-surface .player-poster { pointer-events: none; }
 .player-poster img { width: 100%; height: 100%; object-fit: contain; opacity: .48; }
+
+/* The title's own wide art darkens the opening frame; when the addon has none,
+   the poster fills the same space as quiet blurred colour. */
+.player-backdrop { overflow: hidden; pointer-events: none; background: #000; }
+.player-backdrop img { width: 100%; height: 100%; object-fit: cover; opacity: .52; }
+.player-backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to bottom, rgb(0 0 0 / 46%), rgb(0 0 0 / 72%));
+}
+.player-backdrop--fallback img { filter: blur(28px) saturate(1.08); opacity: .3; transform: scale(1.12); }
 .player-surface--embedded,
 html:has(.player-surface--embedded),
 body:has(.player-surface--embedded) { background: transparent; }
@@ -50,20 +63,22 @@ body:has(.player-surface--embedded) { background: transparent; }
 .player-feedback .feedback { min-height: 180px; }
 .player-working {
   color: var(--label);
+  border: 1px solid rgb(255 255 255 / 12%);
   border-radius: var(--radius-control);
   display: grid;
-  gap: 6px;
+  gap: 8px;
   width: min(460px, calc(100% - 32px));
   text-align: center;
   font-variant-numeric: tabular-nums;
-  background: rgb(12 12 14 / 88%);
-  padding: 16px 24px;
+  background: #0c0c0e;
+  box-shadow: 0 24px 64px rgb(0 0 0 / 55%);
+  padding: 18px 24px;
   pointer-events: none;
-  font-size: var(--size-sub);
+  font-size: var(--size-body);
 }
 .player-working strong { font-weight: 600; }
 .player-working .control { justify-self: center; margin-top: 8px; pointer-events: auto; }
-.player-working span { color: var(--caption); min-height: 1.4em; font-size: var(--size-micro); }
+.player-working span { color: var(--caption); min-height: 1.4em; font-size: var(--size-sub); }
 .player-notice {
   position: absolute;
   z-index: 4;

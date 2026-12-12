@@ -204,6 +204,12 @@
 }
 .player-time--end { text-align: end; }
 
+/* While the stream opens the timeline is a quiet rule, not an invitation to
+   scrub; the clocks stay crisp, and the end stays a dash until the duration lands. */
+.player-progress.is-starting .player-rail { opacity: .42; }
+.player-progress.is-starting .player-rail-meter { box-shadow: none; }
+.player-progress.is-starting .player-time { color: rgb(255 255 255 / 72%); }
+
 .player-rail { position: relative; display: flex; align-items: center; height: var(--player-rail-h); }
 .player-rail-meter {
   position: absolute;

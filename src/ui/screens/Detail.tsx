@@ -284,6 +284,7 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
           const error = onSelectSource(source, {
             title: selected ? `${detail.name} · ${selected.title}` : detail.name,
             poster: selected?.thumbnail ?? detail.poster ?? undefined,
+            background: detail.background ?? undefined,
             media: { type: detail.type, id: selected?.id ?? detail.id },
             episode: selected ? { season: selected.season, episode: selected.episode } : undefined,
             library: { item, episode: selected ?? null },

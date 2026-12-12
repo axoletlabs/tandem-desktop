@@ -5,6 +5,7 @@ import {
 import { useRef, useState } from 'react'
 import { displayTime } from '../../core/playback/timeline'
 import type { VideoState } from '../../core/playback/video'
+import { openingTimeline } from './startupStatus'
 import './player.css'
 
 export interface PlayerChromeProps {
@@ -40,15 +41,17 @@ export function PlayerChrome({
   const [hoverTime, setHoverTime] = useState<number | null>(null)
   const seekMeter = useRef<HTMLDivElement>(null)
   const duration = Math.max(0, state.duration)
+  const timeline = openingTimeline(state.ready, duration)
+  const starting = timeline.disabled
   const position = duration > 0
     ? Math.min(Math.max(0, state.position), duration)
     : Math.max(0, state.position)
   const shown = duration > 0 ? Math.min(scrub ?? position, duration) : scrub ?? position
   const played = duration > 0 ? shown / duration : 0
-  const canSeek = !guest && duration > 0
+  const canSeek = !guest && !starting && duration > 0
   const preview = canSeek ? scrub ?? hoverTime : null
   const previewPercent = preview === null ? 0 : Math.min(preview / duration, 1) * 100
-  const endTime = duration > 0 ? displayTime(duration) : '—'
+  const endTime = timeline.end
   const silent = state.muted || state.volume === 0
   const subtitlesOn = state.tracks.some((track) => track.kind === 'subtitle' && track.selected)
   const playLabel = guest
@@ -119,7 +122,7 @@ export function PlayerChrome({
       )}
 
       <div className="player-bar player-bottom">
-        <div className="player-progress">
+        <div className={`player-progress${starting ? ' is-starting' : ''}`} aria-disabled={starting || undefined}>
           <span className="player-time">{displayTime(shown)}</span>
           <div className={scrub === null ? 'player-rail' : 'player-rail is-scrubbing'}>
             <div className="player-rail-meter" ref={seekMeter} aria-hidden="true">

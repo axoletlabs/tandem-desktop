@@ -13,6 +13,8 @@ export interface PlayableTitle {
   source: PlaybackSource
   title: string
   poster?: string
+  /** The title's wide art, shown darkened behind the poster while a stream opens. */
+  background?: string
   media?: { type: 'movie' | 'series'; id: string }
   episode?: { season: number; episode: number }
   library?: { item: MediaItem; episode: Episode | null }

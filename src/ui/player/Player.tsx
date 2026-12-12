@@ -17,7 +17,7 @@ import { native } from '../../native'
 import type { LanMediaLease } from '../../native/types'
 import { Feedback } from '../components/Feedback'
 import { Sources } from '../screens/Sources'
-import { startupStatus } from './startupStatus'
+import { startupRetry, startupStatus } from './startupStatus'
 import { PlayerChrome } from './PlayerChrome'
 import { SubtitleAppearance } from './SubtitleAppearance'
 import { TogetherPanel } from './TogetherPanel'
@@ -483,6 +483,10 @@ export function Player(props: PlayerProps) {
   }
 
   const failure = error || interactionError || state.error
+  const opening = !state.ready || Boolean(state.error || error)
+  const [unavailable, setUnavailable] = useState<string>()
+  const backdrop = selection.background === unavailable ? undefined : selection.background
+  const openingArtwork = backdrop || selection.poster
   return (
     <section className={`player-surface${embedded && state.ready ? ' player-surface--embedded' : ''}${picture ? ' player-surface--picture' : ''}`}
       role="dialog" aria-modal="true" aria-label="Player" ref={surface} tabIndex={-1}
@@ -508,7 +512,12 @@ export function Player(props: PlayerProps) {
       }}>
       <video ref={videoElement} className="player-media" aria-label={purpose === 'solo' ? 'Video' : 'Room video'}
         playsInline preload="metadata" />
-      {(!state.ready || state.error || error) && selection.poster && (
+      {openingArtwork && opening && (
+        <div className={`player-backdrop${backdrop ? '' : ' player-backdrop--fallback'}`} aria-hidden="true">
+          <img src={native.artworkUrl(openingArtwork)} alt="" onError={() => setUnavailable(openingArtwork)} />
+        </div>
+      )}
+      {opening && selection.poster && (
         <div className="player-poster" aria-hidden="true"><img src={native.artworkUrl(selection.poster)} alt="" /></div>
       )}
       {!embedded && Boolean(state.cues?.length) && <Captions cues={state.cues ?? []} style={style} />}
@@ -597,12 +606,16 @@ function Opening({ torrent, ready, status, retry }: {
     const timer = window.setInterval(() => setSeconds(Math.floor((performance.now() - start) / 1000)), 1000)
     return () => window.clearInterval(timer)
   }, [])
+  const prefix = status?.verifiedPrefixBytes ?? 0
+  const [progress, setProgress] = useState({ prefix, at: 0 })
+  if (progress.prefix !== prefix) setProgress({ prefix, at: seconds })
+  const showRetry = startupRetry(Boolean(retry), ready, seconds - progress.at, status?.downloadBytesPerSecond ?? 0, seconds)
   const { stage, detail } = startupStatus(torrent, ready, status)
   return (
     <div className="player-working">
       <strong role="status">{stage}</strong>
       <span>{[...detail, seconds > 0 && `${seconds} s elapsed`].filter(Boolean).join(' · ')}</span>
-      {retry && <button className="control" onClick={retry}>Retry video</button>}
+      {showRetry && <button className="control" onClick={retry}>Retry video</button>}
     </div>
   )
 }
