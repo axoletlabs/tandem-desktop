@@ -17,6 +17,7 @@ export interface PlayerChromeProps {
   fullscreen: boolean
   pictureInPicture: boolean
   showSources: boolean
+  showTransport: boolean
   onBack: () => void
   onPlayToggle: () => void
   onSeek: (seconds: number) => void
@@ -32,7 +33,7 @@ export interface PlayerChromeProps {
 const seekKeys = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
 
 export function PlayerChrome({
-  title, state, guest, hostPlaying, visible, canPictureInPicture, fullscreen, pictureInPicture, showSources,
+  title, state, guest, hostPlaying, visible, canPictureInPicture, fullscreen, pictureInPicture, showSources, showTransport,
   onBack, onPlayToggle, onSeek, onMute, onVolume, onFullscreen, onPictureInPicture, onTracks, onTogether, onSources,
 }: PlayerChromeProps) {
   const [scrub, setScrub] = useState<number | null>(null)
@@ -43,6 +44,7 @@ export function PlayerChrome({
   const shown = duration > 0 ? Math.min(scrub ?? position, duration) : scrub ?? position
   const played = duration > 0 ? shown / duration : 0
   const silent = state.muted || state.volume === 0
+  const subtitlesOn = state.tracks.some((track) => track.kind === 'subtitle' && track.selected)
   const playLabel = guest
     ? hostPlaying ? 'Ask the host to pause' : 'Ask the host to play'
     : state.playing ? 'Pause' : 'Play'
@@ -75,10 +77,54 @@ export function PlayerChrome({
         </div>
       </header>
 
+      {showTransport && (
+        <div className="player-bar player-transport">
+          {!guest && <button
+            type="button"
+            className="player-icon player-skip" disabled={duration <= 0}
+            aria-label="Back 10 seconds"
+            title="Back 10 seconds"
+            onClick={() => onSeek(Math.max(0, position - 10))}
+          >
+            <RotateCcw size={30} aria-hidden="true" />
+            <span aria-hidden="true">10</span>
+          </button>}
+          <button
+            type="button"
+            className="player-play"
+            aria-label={playLabel}
+            title={playLabel}
+            onClick={onPlayToggle}
+          >
+            {state.buffering
+              ? <span className="player-spinner" aria-hidden="true" />
+              : (guest ? hostPlaying : state.playing)
+                ? <Pause fill="currentColor" size={30} aria-hidden="true" />
+                : <Play size={30} aria-hidden="true" fill="currentColor" />}
+          </button>
+          {!guest && <button
+            type="button"
+            className="player-icon player-skip" disabled={duration <= 0}
+            aria-label="Forward 10 seconds"
+            title="Forward 10 seconds"
+            onClick={() => onSeek(Math.min(duration, position + 10))}
+          >
+            <RotateCw size={30} aria-hidden="true" />
+            <span aria-hidden="true">10</span>
+          </button>}
+        </div>
+      )}
+
       <div className="player-bar player-bottom">
         <div className="player-progress">
           <span className="player-time">{displayTime(shown)}</span>
-          <div className="player-rail">
+          <div className={scrub === null ? 'player-rail' : 'player-rail is-scrubbing'}>
+            {scrub !== null && (
+              <span className="player-seek-bubble" aria-hidden="true"
+                style={{ left: `clamp(36px, ${played * 100}%, 100% - 36px)` }}>
+                {displayTime(shown)}
+              </span>
+            )}
             {duration > 0 && state.buffered.map(({ start, end }) => (
               <span className="player-rail-buffer" key={start}
                 style={{ left: `${start / duration * 100}%`, width: `${(end - start) / duration * 100}%` }} />
@@ -94,6 +140,7 @@ export function PlayerChrome({
               aria-label="Seek"
               aria-valuetext={`${displayTime(shown)} of ${displayTime(duration)}`}
               onChange={(event) => setScrub(Number(event.currentTarget.value))}
+              onPointerCancel={() => setScrub(null)}
               onPointerUp={() => { if (scrub !== null) commitSeek(scrub) }}
               onKeyUp={(event) => { if (seekKeys.has(event.key) && scrub !== null) commitSeek(scrub) }}
               onBlur={() => { if (scrub !== null) commitSeek(scrub) }}
@@ -103,47 +150,16 @@ export function PlayerChrome({
         </div>
 
         <div className="player-controls">
-          {!guest && <button
-            type="button"
-            className="player-icon player-skip"
-            aria-label="Back 10 seconds"
-            title="Back 10 seconds"
-            onClick={() => onSeek(Math.max(0, position - 10))}
-          >
-            <RotateCcw size={24} aria-hidden="true" />
-            <span aria-hidden="true">10</span>
-          </button>}
-          <button
-            type="button"
-            className="player-play"
-            aria-label={playLabel}
-            title={playLabel}
-            onClick={onPlayToggle}
-          >
-            {state.buffering
-              ? <span className="player-spinner" aria-hidden="true" />
-              : state.playing
-                ? <Pause size={22} aria-hidden="true" />
-                : <Play size={22} aria-hidden="true" fill="currentColor" />}
-          </button>
-          {!guest && <button
-            type="button"
-            className="player-icon player-skip"
-            aria-label="Forward 10 seconds"
-            title="Forward 10 seconds"
-            onClick={() => onSeek(duration > 0 ? Math.min(duration, position + 10) : position + 10)}
-          >
-            <RotateCw size={24} aria-hidden="true" />
-            <span aria-hidden="true">10</span>
-          </button>}
-
           <div className="player-volume">
             <button
               type="button"
               className="player-icon"
               aria-label={silent ? 'Unmute' : 'Mute'}
               title={silent ? 'Unmute' : 'Mute'}
-              onClick={onMute}
+              onClick={() => {
+                if (state.volume === 0) onVolume(.5)
+                if (state.volume > 0 || state.muted) onMute()
+              }}
             >
               {silent ? <VolumeX size={20} aria-hidden="true" /> : <Volume2 size={20} aria-hidden="true" />}
             </button>
@@ -155,7 +171,7 @@ export function PlayerChrome({
               step={.05}
               value={silent ? 0 : state.volume}
               aria-label="Volume"
-              aria-valuetext={`${Math.round(state.volume * 100)}%`}
+              aria-valuetext={`${Math.round((silent ? 0 : state.volume) * 100)}%`}
               onChange={(event) => {
                 const volume = Number(event.currentTarget.value)
                 if (state.muted && volume > 0) onMute()
@@ -165,11 +181,12 @@ export function PlayerChrome({
           </div>
 
           <div className="player-controls-end">
-            <button type="button" className="player-tab" onClick={() => onTracks('subtitle')}>
+            <button type="button" className="player-tab" aria-label="Subtitles" aria-haspopup="dialog"
+              data-active={subtitlesOn} onClick={() => onTracks('subtitle')}>
               <Subtitles size={18} aria-hidden="true" />
               <span>Subtitles</span>
             </button>
-            <button type="button" className="player-tab" onClick={() => onTracks('audio')}>
+            <button type="button" className="player-tab" aria-label="Audio" aria-haspopup="dialog" onClick={() => onTracks('audio')}>
               <AudioLines size={18} aria-hidden="true" />
               <span>Audio</span>
             </button>

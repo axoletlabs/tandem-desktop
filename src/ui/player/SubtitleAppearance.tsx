@@ -1,9 +1,10 @@
 import { Check, ChevronDown, X } from 'lucide-react'
-import { useEffect, useId, useRef } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { subtitlePresets } from '../../core/playback/subtitles'
 import type { SubtitleStyle } from '../../core/playback/subtitles'
 import './player.css'
+import './subtitlePreview.css'
 
 type SubtitleFont = SubtitleStyle['font']
 type SubtitleWeight = SubtitleStyle['weight']
@@ -68,6 +69,14 @@ const fontFamilies: Record<SubtitleFont, string> = {
 
 const fontWeights: Record<SubtitleWeight, number> = { normal: 400, medium: 500, bold: 700 }
 
+const previewScenes = [
+  { id: 'mixed', label: 'Mixed scene', dot: '#7d8c9f' },
+  { id: 'bright', label: 'Bright scene', dot: '#c9d1db' },
+  { id: 'dark', label: 'Dark scene', dot: '#24272e' },
+] as const
+
+type PreviewSceneId = (typeof previewScenes)[number]['id']
+
 export interface SubtitleAppearanceProps {
   style: SubtitleStyle
   onChange: (style: SubtitleStyle) => void
@@ -77,20 +86,21 @@ export interface SubtitleAppearanceProps {
 export function SubtitleAppearance({ style, onChange, onClose }: SubtitleAppearanceProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useId()
+  const [sceneIndex, setSceneIndex] = useState(0)
+  const scene = previewScenes[sceneIndex]
   const set = <K extends keyof SubtitleStyle>(key: K, value: SubtitleStyle[K]) =>
     onChange({ ...style, [key]: value })
   const activePreset = subtitlePresets.find((preset) => sameStyle(preset.style, style))?.name
   const hasEdge = style.edge !== 'none'
-  const stageStyle = { '--subtitle-top': `${style.position}%` } as CSSProperties
-  const sampleStyle: CSSProperties = {
+  const captionStyle: CSSProperties = {
     color: style.foreground,
     fontFamily: fontFamilies[style.font],
     fontWeight: fontWeights[style.weight],
-    fontSize: `${16 * style.scale}px`,
+    fontSize: `calc(clamp(8px, 7.3cqh, 22px) * ${style.scale})`,
     textShadow: edgeShadow(style),
     textAlign: style.alignment,
   }
-  const sampleBox: CSSProperties = {
+  const captionBox: CSSProperties = {
     background: withAlpha(style.backgroundColor, style.backgroundOpacity),
   }
 
@@ -116,12 +126,38 @@ export function SubtitleAppearance({ style, onChange, onClose }: SubtitleAppeara
           </button>
         </div>
 
-        <div className="subtitle-preview">
-          <div className="subtitle-stage" style={stageStyle}>
-            <p className="subtitle-sample" style={sampleStyle}>
-              <span className="subtitle-sample-box" style={sampleBox}>Wait for me. The sky is changing.</span>
-            </p>
-          </div>
+        <div className="subtitle-preview subtitle-scene-wrap">
+          <button
+            type="button"
+            className="subtitle-scene"
+            aria-label={`Preview scene: ${scene.label}. Change preview scene.`}
+            title="Change preview scene"
+            onClick={() => setSceneIndex((index) => (index + 1) % previewScenes.length)}
+          >
+            <span className="subtitle-scene-backdrop" aria-hidden="true">
+              {previewScenes.map((option) => (
+                <SceneArt key={option.id} scene={option.id} active={option.id === scene.id} />
+              ))}
+            </span>
+            <span className="subtitle-scene-captions" style={captionStyle}>
+              <span className="subtitle-scene-gap" style={{ flexGrow: style.position }} aria-hidden="true" />
+              <span className="subtitle-scene-line">
+                <span className="subtitle-scene-box" style={captionBox}>
+                  <em>Wait for me.</em>
+                  <br />
+                  The sky is <span className="subtitle-scene-accent">changing.</span>
+                </span>
+              </span>
+              <span className="subtitle-scene-gap" style={{ flexGrow: 100 - style.position }} aria-hidden="true" />
+            </span>
+            <span
+              className={`subtitle-scene-badge${style.position < 50 ? ' subtitle-scene-badge--bottom' : ''}`}
+              aria-hidden="true"
+            >
+              <span className="subtitle-scene-dot" style={{ background: scene.dot }} />
+              {scene.label}
+            </span>
+          </button>
         </div>
 
         <div className="preset-row" role="group" aria-label="Subtitle preset">
@@ -221,6 +257,46 @@ export function SubtitleAppearance({ style, onChange, onClose }: SubtitleAppeara
         </div>
       </div>
     </dialog>
+  )
+}
+
+function SceneArt({ scene, active }: { scene: PreviewSceneId; active: boolean }) {
+  return (
+    <svg
+      className={`subtitle-scene-art${active ? ' is-active' : ''}`}
+      viewBox="0 0 160 90"
+      preserveAspectRatio="none"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {scene === 'mixed' && (
+        <g>
+          <rect width="160" height="90" fill="#52637b" />
+          <circle cx="43.2" cy="27" r="9.45" fill="#e7eef7" />
+          <path
+            fill="#39434f"
+            d="M0 59.4C35.2 54 64 46.8 92.8 52.2 121.6 57.6 140.8 49.5 160 54.9V90H0Z"
+          />
+          <path
+            fill="#1d2430"
+            d="M0 72C41.6 64.8 76.8 77.4 105.6 70.2 131.2 63.9 147.2 72 160 68.4V90H0Z"
+          />
+        </g>
+      )}
+      {scene === 'bright' && (
+        <g>
+          <rect width="160" height="90" fill="#e1e7ef" />
+          <path fill="#8996a6" d="M0 63C48 55.8 96 66.6 160 59.4V90H0Z" />
+          <path fill="#6f7c8b" d="M0 77.4C54.4 71.1 105.6 81 160 73.8V90H0Z" />
+        </g>
+      )}
+      {scene === 'dark' && (
+        <g>
+          <rect width="160" height="90" fill="#101319" />
+          <path fill="#161a20" d="M0 70.2C44.8 63 92.8 75.6 160 66.6V90H0Z" />
+        </g>
+      )}
+    </svg>
   )
 }
 

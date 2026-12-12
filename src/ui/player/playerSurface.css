@@ -38,7 +38,7 @@ body:has(.player-surface--embedded) { background: transparent; }
   z-index: 4;
   top: 50%;
   left: 50%;
-  transform: translate(-50%, -50%);
+  translate: -50% -50%;
 }
 
 .player-feedback {
@@ -72,15 +72,18 @@ body:has(.player-surface--embedded) { background: transparent; }
   position: absolute;
   z-index: 1;
   width: min(78%, 1080px);
-  top: min(var(--caption-position), calc(100% - var(--caption-clearance, 40px)));
-  translate: 0 -50%;
+  /* Position the entire cue inside the space between the controls. */
+  top: calc(var(--caption-top, 12px) + (100% - var(--caption-top, 12px) - var(--caption-bottom, 12px)) * var(--caption-fraction));
+  translate: 0 calc(-100% * var(--caption-fraction));
+  transition: top 180ms var(--ease-out);
   line-height: 1.3;
   pointer-events: none;
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
-.player-surface:has(.player-chrome.is-visible, .player-chrome :focus-visible):not(:has(.sheet[open])) {
-  --caption-clearance: 128px;
+.player-surface:has(.player-chrome.is-visible, .player-chrome :focus-visible, .is-scrubbing):not(:has(.sheet[open])) {
+  --caption-top: 72px;
+  --caption-bottom: 128px;
 }
 .player-captions span {
   display: table;
@@ -90,9 +93,12 @@ body:has(.player-surface--embedded) { background: transparent; }
 }
 .player-captions--start span { margin-inline: 0 auto; }
 .player-captions--end span { margin-inline: auto 0; }
-.player-picture-back {
-  position: absolute;
-  z-index: 5;
-  top: 12px;
-  left: 12px;
+
+.player-surface:has(.player-chrome:not(.is-visible)):not(:has(.player-chrome :focus-visible, .is-scrubbing)) { cursor: none; }
+
+@media (max-height: 420px) {
+  .player-surface:has(.player-chrome.is-visible, .player-chrome :focus-visible, .is-scrubbing):not(:has(.sheet[open])) {
+    --caption-top: 40px;
+    --caption-bottom: 72px;
+  }
 }

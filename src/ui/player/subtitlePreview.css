@@ -1,0 +1,109 @@
+/* Subtitle appearance preview: a port of the Android SubtitleSheet ridge scenes.
+   Scoped to the appearance sheet only, so player chrome and preset styles stay untouched. */
+
+.subtitle-scene-wrap {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  padding: 12px 16px 0;
+}
+
+.subtitle-scene {
+  /* Keeps the 16:9 scene whole on short windows instead of clipping it. */
+  --subtitle-scene-height: min(220px, 30dvh);
+  position: relative;
+  display: block;
+  width: min(100%, calc(var(--subtitle-scene-height) * 16 / 9));
+  aspect-ratio: 16 / 9;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-control);
+  background: #101319;
+  color: #eef1f5;
+  text-align: start;
+  container-type: size;
+  transition: transform var(--press-release) var(--ease-spring), border-color var(--state-change) var(--ease-out);
+}
+.subtitle-scene-wrap button.subtitle-scene:active {
+  transform: scale(.994);
+  transition-duration: var(--press-in);
+  transition-timing-function: var(--ease-out);
+}
+.subtitle-scene:focus-visible { outline-offset: 2px; }
+
+.subtitle-scene-backdrop,
+.subtitle-scene-captions {
+  position: absolute;
+  inset: 0;
+}
+.subtitle-scene-backdrop { display: block; background: #101319; }
+
+.subtitle-scene-art {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity 240ms var(--ease-out);
+}
+.subtitle-scene-art.is-active { opacity: 1; }
+
+.subtitle-scene-captions {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 8px 6%;
+  line-height: 1.3;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.subtitle-scene-gap { flex: 0 1 0; }
+.subtitle-scene-line { flex: none; }
+.subtitle-scene-box {
+  display: inline;
+  padding: .05em .3em;
+  border-radius: .3em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.subtitle-scene-accent { color: #ffd60a; }
+
+.subtitle-scene-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: .45em;
+  padding: .36em .8em;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 53%);
+  color: #f2f5f9;
+  font-size: clamp(9px, 5.2cqh, 12px);
+  font-weight: 500;
+  line-height: 1;
+  pointer-events: none;
+  transition: background-color var(--state-change) var(--ease-out);
+}
+.subtitle-scene-badge--bottom { top: auto; bottom: 8px; }
+.subtitle-scene-dot {
+  flex: none;
+  width: .64em;
+  height: .64em;
+  border-radius: 50%;
+}
+
+@media (hover: hover) {
+  .subtitle-scene:hover { border-color: color-mix(in srgb, var(--label) 30%, var(--separator)); }
+  .subtitle-scene:hover .subtitle-scene-badge { background: rgb(0 0 0 / 68%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .subtitle-scene,
+  .subtitle-scene-art,
+  .subtitle-scene-badge { transition: none; }
+  .subtitle-scene-wrap button.subtitle-scene:active { transform: none; }
+}

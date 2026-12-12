@@ -1,6 +1,7 @@
 import { Check, ChevronRight, SlidersHorizontal, X } from 'lucide-react'
 import { useEffect, useId, useRef } from 'react'
 import type { VideoTrack } from '../../core/playback/video'
+import { trackLabel } from './trackLabel'
 import './player.css'
 
 export interface TrackSheetProps {
@@ -8,6 +9,7 @@ export interface TrackSheetProps {
   tracks: VideoTrack[]
   onSelect: (id: string | null) => void
   onClose: () => void
+  appearanceSummary?: string
   onAppearance?: () => void
 }
 
@@ -18,7 +20,7 @@ interface Row {
   selected: boolean
 }
 
-export function TrackSheet({ kind, tracks, onSelect, onClose, onAppearance }: TrackSheetProps) {
+export function TrackSheet({ kind, tracks, onSelect, onClose, onAppearance, appearanceSummary }: TrackSheetProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useId()
   const kindTracks = tracks.filter((track) => track.kind === kind)
@@ -52,10 +54,11 @@ export function TrackSheet({ kind, tracks, onSelect, onClose, onAppearance }: Tr
         </div>
         {kind === 'subtitle' && onAppearance && (
           <div className="track-action">
-            <button type="button" className="track-row" onClick={onAppearance}>
+            <button type="button" className="track-row" aria-label="Subtitle appearance" onClick={onAppearance}>
               <SlidersHorizontal className="track-leading" size={18} aria-hidden="true" />
               <span className="track-copy">
                 <span className="track-label">Subtitle appearance</span>
+                <span className="track-detail">{appearanceSummary}</span>
               </span>
               <ChevronRight className="track-chevron" size={18} aria-hidden="true" />
             </button>
@@ -63,9 +66,9 @@ export function TrackSheet({ kind, tracks, onSelect, onClose, onAppearance }: Tr
         )}
         <div className="player-sheet-body">
           {rows.length === 0
-            ? <p className="player-empty">No {kind} tracks in this stream</p>
+            ? <p className="player-empty">This stream reports no audio tracks.</p>
             : (
-              <ul className="track-list">
+              <ul className="track-list" aria-label={kind === 'audio' ? 'Audio tracks' : 'Subtitle tracks'}>
                 {rows.map((row) => (
                   <li key={row.id ?? 'off'}>
                     <button
@@ -91,15 +94,5 @@ export function TrackSheet({ kind, tracks, onSelect, onClose, onAppearance }: Tr
 }
 
 function toRow(track: VideoTrack): Row {
-  let language = track.language?.trim()
-  if (language) {
-    try { language = new Intl.DisplayNames(['en'], { type: 'language' }).of(language) ?? language }
-    catch { /* The provider can supply a language name. */ }
-  }
-  return {
-    id: track.id,
-    label: track.label,
-    detail: language && language.toLowerCase() !== track.label.toLowerCase() ? language : undefined,
-    selected: track.selected,
-  }
+  return { id: track.id, selected: track.selected, ...trackLabel(track.label, track.language) }
 }

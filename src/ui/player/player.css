@@ -12,10 +12,17 @@
   color: var(--label);
   pointer-events: none;
 
+  transition: background-color 180ms var(--ease-out);
   --player-hit: 40px;
+  --player-gutter: clamp(20px, 2.5vw, 48px);
   --player-line: rgb(255 255 255 / 14%);
   --player-hover: rgb(255 255 255 / 10%);
 }
+
+.player-chrome:is(.is-visible, :has(:focus-visible, .is-scrubbing)) { background: rgb(0 0 0 / 12%); }
+.player-surface:has(.sheet[open]) .player-chrome { background: transparent; }
+/* Keep the same dimming layer when moving between tracks and appearance. */
+.player-surface:has(.player-sheet[open]) .player-chrome { background: rgb(0 0 0 / 74%); }
 
 /* Controls leave on the visible prop, and come back the moment a keyboard
    user tabs into them. */
@@ -23,20 +30,21 @@
   position: relative;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 180ms var(--ease-out);
+  transition: opacity 160ms var(--ease-out), transform 220ms var(--ease-out);
 }
 .player-chrome.is-visible .player-bar,
-.player-chrome:has(:focus-visible) .player-bar { opacity: 1; }
-.player-chrome.is-visible .player-bar *,
-.player-chrome:has(:focus-visible) .player-bar * { pointer-events: auto; }
+.player-chrome:has(:focus-visible) .player-bar,
+.player-chrome:has(.is-scrubbing) .player-bar { opacity: 1; transform: none; }
+.player-chrome:is(.is-visible, :has(:focus-visible, .is-scrubbing)) .player-bar { pointer-events: auto; }
 /* A sheet takes the frame: the transport goes away while it is open. */
-.player-surface:has(.player-sheet[open]) .player-bar { opacity: 0; }
+.player-surface:has(.sheet[open]) .player-bar { opacity: 0; }
 
 .player-top {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px 16px 32px 12px;
+  padding: 20px var(--player-gutter) 40px;
+  transform: translateY(-4px);
   background: linear-gradient(to bottom,
     rgb(0 0 0 / 88%) 0%,
     rgb(0 0 0 / 52%) 58%,
@@ -113,7 +121,8 @@
 .player-bottom {
   display: grid;
   gap: 8px;
-  padding: 40px 20px 16px;
+  padding: 48px var(--player-gutter) 24px;
+  transform: translateY(4px);
   background: linear-gradient(to top,
     rgb(0 0 0 / 92%) 0%,
     rgb(0 0 0 / 62%) 52%,
@@ -134,7 +143,7 @@
   color: var(--label);
   white-space: nowrap;
 }
-.player-time--end { text-align: end; color: var(--secondary); }
+.player-time--end { text-align: end; color: var(--caption); }
 
 .player-rail { position: relative; display: flex; align-items: center; height: 32px; }
 .player-rail::before {
@@ -160,12 +169,31 @@
 .player-rail-buffer { background: rgb(255 255 255 / 34%); }
 .player-rail-played { background: var(--accent); }
 
+.player-seek-bubble {
+  position: absolute;
+  bottom: 36px;
+  translate: -50% 0;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--raised);
+  color: var(--label);
+  font-size: var(--size-micro);
+  font-weight: 600;
+  line-height: var(--line-micro);
+  pointer-events: none;
+}
+.player-rail::before, .player-rail-buffer, .player-rail-played {
+  transition: height var(--state-change) var(--ease-out);
+}
+.player-rail.is-scrubbing::before, .player-rail.is-scrubbing :is(.player-rail-buffer, .player-rail-played) { height: 6px; }
+
 .player-rail input {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 32px;
   margin: 0;
+  cursor: pointer;
   appearance: none;
   -webkit-appearance: none;
   background: none;
@@ -180,7 +208,6 @@
   border: 0;
   border-radius: 50%;
   background: var(--label);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 55%);
   opacity: 0;
   transition: opacity 120ms var(--ease-out);
 }
@@ -190,7 +217,6 @@
   border: 0;
   border-radius: 50%;
   background: var(--label);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 55%);
   opacity: 0;
   transition: opacity 120ms var(--ease-out);
 }
@@ -200,14 +226,36 @@
 
 .player-controls { display: flex; align-items: center; gap: 4px; min-width: 0; }
 
+.player-transport {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  transform: scale(.97);
+  display: flex;
+  gap: clamp(24px, 3vw, 56px);
+  align-items: center;
+}
+.player-transport .player-skip {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: rgb(11 11 12 / 66%);
+}
+.player-skip svg { transition: rotate var(--press-release) var(--ease-spring); }
+.player-skip:active svg { rotate: 24deg; transition-duration: var(--press-in); }
+.player-skip:first-child:active svg { rotate: -24deg; }
+.player-tab[data-active='true'] { background: var(--accent-tint); color: var(--label); }
+.player-tab[data-active='true'] svg { color: var(--accent); }
+
 .player-play {
   display: grid;
   place-items: center;
   flex: none;
-  width: 48px;
-  height: 48px;
+  width: 72px;
+  height: 72px;
   padding: 0;
-  border: 0;
+  border: 1px solid rgb(0 0 0 / 28%);
   border-radius: 50%;
   background: var(--label);
   color: var(--canvas);
@@ -221,7 +269,7 @@
   display: grid;
   place-items: center;
   padding-top: 1px;
-  font-size: 10px;
+  font-size: var(--size-caption);
   line-height: 1;
   font-weight: 600;
   letter-spacing: 0;
@@ -239,7 +287,7 @@
 
 .player-volume { display: flex; align-items: center; margin-inline-start: 4px; }
 .player-volume-slider {
-  width: 84px;
+  width: clamp(88px, 8vw, 144px);
   height: 24px;
   margin: 0;
   appearance: none;
@@ -290,10 +338,10 @@
 /* One sheet family: floating on the trailing edge over the film. */
 .sheet.player-sheet {
   position: fixed;
-  inset: auto 24px 24px auto;
+  inset: auto clamp(24px, 2.5vw, 48px) 24px auto;
   margin: 0;
-  width: min(380px, calc(100vw - 32px));
-  max-width: none;
+  width: clamp(380px, 28vw, 448px);
+  max-width: calc(100vw - 48px);
   max-height: min(680px, calc(100dvh - 48px));
   padding: 0;
   overflow: hidden;
@@ -301,11 +349,10 @@
   background: var(--group);
   border: 1px solid var(--separator);
   border-radius: var(--radius-group);
-  box-shadow: 0 24px 64px rgb(0 0 0 / 55%);
   scrollbar-gutter: auto;
 }
 .sheet.player-sheet[open] { display: flex; flex-direction: column; }
-.sheet.player-sheet::backdrop { background: rgb(0 0 0 / 74%); }
+.player-surface .player-sheet::backdrop { background: transparent; }
 .sheet.player-sheet > .player-sheet-inner {
   display: flex;
   flex-direction: column;
@@ -314,12 +361,12 @@
   max-height: min(680px, calc(100dvh - 48px));
 }
 
-.player-sheet--together { width: min(360px, calc(100vw - 32px)); }
-.player-sheet--appearance {
-  width: min(420px, calc(100vw - 32px));
-  height: min(720px, calc(100dvh - 48px));
+.sheet.player-sheet--appearance {
+  width: clamp(432px, 30vw, 480px);
+  height: min(864px, calc(100dvh - 48px));
   max-height: calc(100dvh - 48px);
 }
+.settings-page .player-sheet--appearance { inset: 0; margin: auto; }
 .sheet.player-sheet--appearance > .player-sheet-inner { height: 100%; max-height: none; }
 
 .player-sheet-head {
@@ -349,8 +396,14 @@
   scrollbar-color: var(--raised) transparent;
 }
 
-.track-action { flex: none; border-bottom: 1px solid var(--separator); }
-.track-list { margin: 0; padding: 0 0 8px; list-style: none; }
+.track-action { flex: none; padding: 12px 12px 0; }
+.track-action .track-row, .track-list {
+  border-radius: var(--radius-control);
+  background: var(--raised);
+  overflow: hidden;
+}
+.track-action .track-leading { color: var(--accent); }
+.track-list { margin: 12px; padding: 0; list-style: none; }
 .track-list li + li { border-top: 1px solid var(--separator); }
 
 .track-row {
@@ -367,7 +420,7 @@
   text-align: start;
   transition: background-color var(--state-change) var(--ease-out), transform var(--press-release) var(--ease-spring);
 }
-.track-row[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 18%, var(--group)); }
+.track-row[aria-pressed='true'] { background: var(--accent-tint); }
 .track-row:focus-visible { outline-offset: -2px; }
 .track-row:active { transform: scale(.97); transition-duration: var(--press-in); }
 .track-copy { display: grid; gap: 2px; flex: 1; min-width: 0; }
@@ -378,7 +431,8 @@
   color: var(--label);
   overflow-wrap: anywhere;
 }
-.track-detail { font-size: var(--size-micro); line-height: var(--line-micro); color: var(--secondary); }
+.track-detail { overflow-wrap: anywhere; font-size: var(--size-micro); line-height: var(--line-micro); color: var(--secondary); }
+.track-row[aria-pressed='true'] .track-detail { color: var(--caption); }
 .track-check { flex: none; color: var(--accent); }
 .track-leading,
 .track-chevron { flex: none; color: var(--secondary); }
@@ -393,36 +447,10 @@
   line-height: var(--line-sub);
 }
 
-.subtitle-preview { flex: none; padding: 12px 16px 0; }
-.subtitle-stage {
-  position: relative;
-  overflow: hidden;
-  aspect-ratio: 16 / 9;
-  border: 1px solid var(--separator);
-  border-radius: var(--radius-control);
-  background: #42464d;
-}
-.subtitle-sample {
-  position: absolute;
-  left: 8%;
-  right: 8%;
-  top: clamp(8px, var(--subtitle-top, 84%), calc(100% - 48px));
-  margin: 0;
-  line-height: 1.35;
-  letter-spacing: 0;
-}
-.subtitle-sample-box {
-  display: inline;
-  padding: 3px 8px;
-  border-radius: 6px;
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
-}
-
 .preset-row {
   flex: none;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: 1fr 1fr minmax(max-content, 1.32fr) 1fr;
   gap: 2px;
   margin: 12px 16px 0;
   padding: 3px;
@@ -432,7 +460,7 @@
 .preset {
   min-width: 0;
   height: 34px;
-  padding: 0 2px;
+  padding: 0 6px;
   border: 0;
   border-radius: 9px;
   background: transparent;
@@ -510,6 +538,7 @@
   width: 100%;
   height: 32px;
   margin: 0;
+  cursor: pointer;
   appearance: none;
   -webkit-appearance: none;
   background: transparent;
@@ -527,7 +556,6 @@
   border: 0;
   border-radius: 50%;
   background: var(--label);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 40%);
 }
 .player-slider::-moz-range-track { height: 4px; border-radius: 2px; background: var(--separator); }
 .player-slider::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--accent); }
@@ -669,12 +697,43 @@
   .player-tab:hover,
   .player-together:hover { background: var(--player-hover); }
   .player-play:hover { background: #fff; }
-  .track-row:hover:not(:disabled):not([aria-pressed='true']) { background: var(--raised); }
+  .player-transport .player-skip:enabled:hover { background: var(--raised); }
+  .track-row:hover:not(:disabled):not([aria-pressed='true']) { background: var(--pressed-raised); }
   .preset:hover:not([aria-pressed='true']) { color: var(--label); }
   .setting-select select:hover { background: var(--pressed-raised); color: var(--label); }
   .swatch:hover:not([aria-pressed='true']) .swatch-dot { border-color: rgb(255 255 255 / 45%); }
   .request-accept:hover { background: color-mix(in srgb, var(--accent) 88%, white); }
   .request-decline:hover { background: var(--pressed-raised); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .player-sheet[open] { animation: player-sheet-in 200ms var(--ease-out); }
+  .settings-page .player-sheet[open]::backdrop { animation: player-dim 160ms var(--ease-out); }
+  .player-play svg, .track-check, .swatch[aria-pressed='true'] svg {
+    animation: player-confirm 240ms var(--ease-spring);
+  }
+  .player-seek-bubble { animation: player-sheet-in 120ms var(--ease-out); }
+  @keyframes player-sheet-in { from { opacity: 0; transform: translateY(8px) scale(.99); } }
+  @keyframes player-dim { from { background: transparent; } }
+  @keyframes player-confirm { from { scale: .8; opacity: .5; } }
+}
+
+@media (max-height: 420px) {
+  .player-chrome { --player-hit: 32px; }
+  .player-chrome .player-top { padding: 4px 12px 12px; }
+  .player-chrome .player-bottom { padding: 8px 12px 4px; gap: 0; }
+  .player-transport { top: 43%; gap: 16px; }
+  .player-transport .player-skip { width: 36px; height: 36px; }
+  .player-play { width: 44px; height: 44px; }
+  .player-play svg { width: 22px; height: 22px; }
+  .player-sheet-head { padding-block: 4px; }
+  .player-sheet-head .icon-button { min-height: 28px; height: 28px; width: 28px; }
+  .player-sheet--appearance .preset { height: 26px; }
+  .track-row { min-height: 40px; padding: 6px 12px; }
+  .track-action { padding: 4px 8px 0; }
+  .track-list { margin: 4px 8px; }
+  .player-sheet--appearance .subtitle-scene-wrap { padding-top: 4px; }
+  .player-sheet--appearance .preset-row { margin-top: 4px; }
 }
 
 @media (max-width: 1000px) {
@@ -700,19 +759,60 @@
   .sheet.player-sheet {
     inset: auto 12px 12px;
     width: auto;
+    max-width: calc(100vw - 24px);
     max-height: calc(100dvh - 24px);
     border-radius: var(--radius-group);
   }
   .sheet.player-sheet > .player-sheet-inner { max-height: calc(100dvh - 24px); }
-  .player-sheet--appearance { width: auto; height: min(720px, calc(100dvh - 24px)); }
+  .sheet.player-sheet--appearance { width: auto; height: min(720px, calc(100dvh - 24px)); }
   .player-guest { display: none; }
   .preset-row { margin-inline: 12px; }
 }
 
 @media (max-width: 420px) {
-  .preset { font-size: 11px; }
+  .preset { font-size: 11px; padding-inline: 2px; }
+}
+
+/* In the floating window, keep the preview and close button on one row.
+   The list below the presets still has space for a complete control. */
+@media (max-height: 320px) {
+  .player-sheet--appearance .player-sheet-head {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    border: 0;
+    padding: 0;
+  }
+  .player-sheet--appearance .player-sheet-head h2,
+  .player-sheet--appearance .player-group-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .player-sheet--appearance .subtitle-scene-wrap { padding: 6px 44px 0; }
+  .player-sheet--appearance .subtitle-scene {
+    width: min(100%, 240px);
+    height: clamp(52px, 30dvh, 88px);
+    border-radius: 10px;
+  }
+  .player-sheet--appearance .subtitle-scene-art { height: auto; top: 50%; translate: 0 -54%; }
+  .player-sheet--appearance .subtitle-scene-badge { display: none; }
+  .player-sheet--appearance .subtitle-scene-captions { padding: 3px 4px; }
+  .player-sheet--appearance .preset-row { margin-inline: 8px; }
+  .subtitle-settings { padding: 4px 8px; gap: 8px; }
+  .subtitle-settings .setting-row { padding: 4px 8px; gap: 0; }
+  .subtitle-settings .setting-row--select { min-height: 40px; }
+  .subtitle-settings .player-slider { height: 24px; }
+}
+
+@media (max-height: 220px) {
+  .player-sheet--appearance .subtitle-scene-box :is(em, br) { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .player-spinner { animation-duration: 1600ms; }
+  .player-spinner { animation: none; }
+  .player-transport .player-skip:active svg { rotate: none; }
+  .player-chrome .player-bar { transform: none; }
 }

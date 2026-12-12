@@ -707,6 +707,140 @@ test('Sources dialog shows the error state', async ({ page }, testInfo) => {
   await capture(page, testInfo, 'sources-error', { fullPage: false })
 })
 
+test('player switches audio selections and previews a seek without jumping', async ({ page }, testInfo) => {
+  // Chrome exposes no switchable tracks for this MP4. Supply only the track list,
+  // leaving loading, playback, keyboard input and seeking with the video element.
+  await page.addInitScript(() => {
+    localStorage.setItem('tandem.player-autoplay', 'off')
+    const tracks = Object.assign(new EventTarget(), {
+      length: 2,
+      0: { label: 'Audio 1', language: 'eng', enabled: true },
+      1: { label: 'Commentary', language: 'hi', enabled: false },
+    })
+    Object.defineProperty(HTMLVideoElement.prototype, 'audioTracks', { value: tracks })
+  })
+  await openDetail(page, 'Fixture Movie One', { streams: 'direct' })
+  await page.getByRole('button', { name: 'Play', exact: true }).click()
+  await page.getByRole('button', { name: /Big Buck Bunny trailer/ }).click()
+  const player = page.getByRole('dialog', { name: 'Player', exact: true })
+  const seek = player.getByRole('slider', { name: 'Seek' })
+  await expect(seek).toBeEnabled()
+  const play = player.getByRole('button', { name: 'Play', exact: true })
+  await expect(play).toBeVisible()
+  const center = await play.evaluate((button) => {
+    const rect = button.getBoundingClientRect()
+    return Math.hypot(rect.x + rect.width / 2 - innerWidth / 2, rect.y + rect.height / 2 - innerHeight / 2)
+  })
+  expect(center).toBeLessThan(1)
+  await player.getByRole('button', { name: 'Forward 10 seconds' }).click()
+  await expect(player.locator('video')).toHaveJSProperty('currentTime', 10)
+  await page.keyboard.press('m')
+  await expect(player.locator('video')).toHaveJSProperty('muted', true)
+  await page.keyboard.press('m')
+  await expect(player.locator('video')).toHaveJSProperty('muted', false)
+  await seek.focus()
+  await page.keyboard.down('ArrowRight')
+  await expect(player.locator('.player-seek-bubble')).toHaveText('0:11')
+  await expect(player.locator('video')).toHaveJSProperty('currentTime', 10)
+  await capture(page, testInfo, 'player-scrub')
+  await page.keyboard.up('ArrowRight')
+  await expect(player.locator('.player-seek-bubble')).toHaveCount(0)
+  await expect(player.locator('video')).toHaveJSProperty('currentTime', 11)
+  const rail = await seek.boundingBox()
+  if (!rail) throw new Error('Seek bar is missing')
+  await page.mouse.move(rail.x + rail.width / 2, rail.y + rail.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(rail.x + rail.width * .75, rail.y + rail.height / 2)
+  await expect(player.locator('.player-seek-bubble')).toBeVisible()
+  await expect(player.locator('video')).toHaveJSProperty('currentTime', 11)
+  const target = Number(await seek.inputValue())
+  expect(target).toBeGreaterThan(11)
+  await page.mouse.up()
+  await expect(player.locator('video')).toHaveJSProperty('currentTime', target)
+  await player.getByRole('button', { name: 'Audio', exact: true }).click()
+  const audio = page.getByRole('dialog', { name: 'Audio tracks' })
+  await audio.getByRole('button', { name: /Commentary Hindi/ }).click()
+  await expect(audio.getByRole('button', { name: /English Audio 1/ })).toHaveAttribute('aria-pressed', 'false')
+  await expect(audio.getByRole('button', { name: /Commentary Hindi/ })).toHaveAttribute('aria-pressed', 'true')
+  await capture(page, testInfo, 'player-audio-selection')
+})
+
+test('picture in picture keeps the controls reachable at desktop window limits', async ({ page }, testInfo) => {
+  // Simulate just the window capability. Native always-on-top and restoration require Windows.
+  await page.route((url) => url.pathname === '/src/main.tsx', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, body: `
+      import { native as pipFixture } from '/src/native/index.ts'
+      pipFixture.window.canPictureInPicture = true
+      ${await response.text()}` })
+  })
+  await page.addInitScript(() => localStorage.setItem('tandem.player-autoplay', 'off'))
+  await openDetail(page, 'Fixture Movie One', { streams: 'direct' })
+  await page.getByRole('button', { name: 'Play', exact: true }).click()
+  await page.getByRole('button', { name: /Big Buck Bunny trailer/ }).click()
+  const player = page.getByRole('dialog', { name: 'Player', exact: true })
+  await expect(player.getByRole('button', { name: 'Play', exact: true })).toBeVisible()
+  await player.getByRole('button', { name: 'Picture in picture' }).click()
+  for (const viewport of [{ width: 424, height: 262 }, { width: 320, height: 180 }]) {
+    await page.setViewportSize(viewport)
+    await capture(page, testInfo, `player-picture-${viewport.width}`)
+    for (const button of await player.locator('.player-chrome button').all()) {
+      await expect(button).toBeInViewport({ ratio: 1 })
+      await button.click({ trial: true })
+    }
+    await player.getByRole('button', { name: 'Subtitles' }).click()
+    await page.getByRole('button', { name: 'Subtitle appearance' }).click()
+    const appearance = page.getByRole('dialog', { name: 'Subtitle appearance' })
+    await capture(page, testInfo, `player-picture-appearance-${viewport.width}`)
+    await expect(appearance.locator('.preset')).toHaveCount(4)
+    expect(await appearance.locator('.preset').evaluateAll((buttons) =>
+      buttons.every((button) => button.scrollWidth <= button.clientWidth))).toBe(true)
+    const size = appearance.getByRole('slider', { name: 'Size', exact: true })
+    await expect(size).toBeInViewport({ ratio: 1 })
+    await size.press('End')
+    expect(await appearance.locator('.subtitle-scene-captions').evaluate((captions) =>
+      captions.scrollHeight <= captions.clientHeight && captions.scrollWidth <= captions.clientWidth)).toBe(true)
+    await appearance.getByRole('button', { name: 'Default', exact: true }).click()
+    await appearance.getByRole('slider', { name: 'Position', exact: true }).press('Home')
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+  }
+  await player.getByRole('button', { name: 'Exit picture in picture' }).click()
+  await expect(player.getByRole('button', { name: 'Picture in picture', exact: true })).toBeVisible()
+})
+
+test('subtitle preview cycles scenes and stays in view at the largest size', async ({ page }, testInfo) => {
+  await installFixtures(page)
+  await page.goto('/#settings')
+  await page.getByRole('button', { name: 'Subtitle appearance' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Subtitle appearance' })
+  const scene = sheet.getByRole('button', { name: /Change preview scene/ })
+  await expect(scene).toHaveAccessibleName(/Mixed scene/)
+  await expect(sheet.locator('.preset')).toHaveCount(4)
+  expect(await sheet.locator('.preset').evaluateAll((buttons) =>
+    buttons.every((button) => button.scrollWidth <= button.clientWidth))).toBe(true)
+  await scene.click()
+  await expect(scene).toHaveAccessibleName(/Bright scene/)
+  await sheet.getByRole('slider', { name: 'Size', exact: true }).press('End')
+  await capture(page, testInfo, 'settings-preview-bright')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await scene.click()
+  await expect(scene).toHaveAccessibleName(/Dark scene/)
+  await expect(scene.locator('.is-active')).toHaveCSS('transition-duration', '0s')
+  const position = sheet.getByRole('slider', { name: 'Position', exact: true })
+  for (const key of ['Home', 'End']) {
+    await position.press(key)
+    expect(await scene.evaluate((button) => {
+      const bounds = button.getBoundingClientRect()
+      const text = button.querySelector('.subtitle-scene-line')?.getBoundingClientRect()
+      return text !== undefined && text.top >= bounds.top && text.bottom <= bounds.bottom
+    })).toBe(true)
+  }
+  await capture(page, testInfo, 'settings-preview-dark')
+  await scene.click()
+  await expect(scene).toHaveAccessibleName(/Mixed scene/)
+})
+
 test('the direct player responds to shortcuts and keeps its picture behind sheets', async ({ page }, testInfo) => {
   await openDetail(page, 'Fixture Movie One', { streams: 'direct' })
   await page.route(caption, (route) => route.fulfill({
@@ -735,6 +869,9 @@ test('the direct player responds to shortcuts and keeps its picture behind sheet
   await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(true)
   await player.press('f')
   await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(false)
+  // Use the same decoded frame even on a busy runner.
+  await video.evaluate((element: HTMLVideoElement) => { element.currentTime = 13 })
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => !element.seeking && element.readyState >= 2)).toBe(true)
   await capture(page, testInfo, 'player-controls')
 
   await player.getByRole('button', { name: 'Audio', exact: true }).click()
@@ -753,6 +890,8 @@ test('the direct player responds to shortcuts and keeps its picture behind sheet
   const presets = appearance.getByRole('group', { name: 'Subtitle preset' }).getByRole('button')
   await expect(presets).toHaveText(['Default', 'Cinema', 'High contrast', 'Minimal'])
   const preview = appearance.locator('.subtitle-preview')
+  await expect(appearance.locator('.subtitle-scene')).toBeVisible()
+  await appearance.evaluate((dialog) => Promise.all(dialog.getAnimations().map((animation) => animation.finished)))
   const initialY = (await preview.boundingBox())?.y
   await appearance.locator('.subtitle-settings').evaluate((element) => { element.scrollTop = element.scrollHeight })
   await expect.poll(async () => (await preview.boundingBox())?.y).toBe(initialY)
@@ -764,9 +903,10 @@ test('the direct player responds to shortcuts and keeps its picture behind sheet
   await appearance.getByRole('button', { name: 'Close', exact: true }).click()
   await subtitles.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(page.locator('.player-captions')).toContainText('A quiet morning in the forest.')
-  const captionBounds = await page.locator('.player-captions').boundingBox()
   const timelineBounds = await player.locator('.player-progress').boundingBox()
-  expect(captionBounds && timelineBounds && captionBounds.y + captionBounds.height < timelineBounds.y).toBe(true)
+  if (!timelineBounds) throw new Error('Timeline is missing')
+  await expect.poll(() => page.locator('.player-captions').evaluate((element) =>
+    element.getBoundingClientRect().bottom)).toBeLessThan(timelineBounds.y)
   await capture(page, testInfo, 'player-captions')
 
   await player.getByRole('button', { name: 'Watch together' }).click()

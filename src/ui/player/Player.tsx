@@ -1,4 +1,3 @@
-import { ArrowLeft } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { playbackSourceKey, videoSubtitles } from '../../core/playback/source'
@@ -427,10 +426,13 @@ export function Player(props: PlayerProps) {
   return (
     <section className={`player-surface${embedded ? ' player-surface--embedded' : ''}${picture ? ' player-surface--picture' : ''}`}
       role="dialog" aria-modal="true" aria-label="Player" ref={surface} tabIndex={-1}
-      onPointerMove={reveal} onFocus={reveal}
+      onPointerMove={reveal} onPointerDown={reveal} onPointerUp={reveal} onFocus={reveal}
       onKeyDown={(event) => {
         if (event.defaultPrevented || sheet || event.altKey || event.ctrlKey || event.metaKey) return
-        if (event.target instanceof HTMLElement && event.target.closest('input, button, select, textarea')) return
+        if (event.target instanceof HTMLElement) {
+          if (event.target.closest('input, select, textarea') && event.key !== 'Escape') return
+          if (event.target.closest('button') && event.key === ' ') return
+        }
         switch (event.key.toLowerCase()) {
           case ' ': playing(); break
           case 'arrowleft': seek(state.position - 10); break
@@ -452,6 +454,7 @@ export function Player(props: PlayerProps) {
       <PlayerChrome title={selection.title} state={state} guest={guest} hostPlaying={session.lastState?.playing}
         visible={visible || Boolean(sheet) || !state.playing}
         canPictureInPicture={native.window.canPictureInPicture} fullscreen={fullscreen} pictureInPicture={picture}
+        showTransport={state.ready && !(error || state.error || interactionError || (guest && blocked))}
         showSources={!guest && Boolean(selection.media)}
         onBack={() => { void close(onBack) }} onPlayToggle={playing} onSeek={seek} onMute={mute} onVolume={changeVolume}
         onFullscreen={() => { void changeWindow('fullscreen') }} onPictureInPicture={() => { void changeWindow('picture') }}
@@ -462,7 +465,7 @@ export function Player(props: PlayerProps) {
             action={{ label: interactionError ? 'Dismiss' : 'Retry video', run: interactionError ? () => setInteractionError(undefined) : retry }} />
         </div>
       )}
-      {!sheet && !error && !state.error && !interactionError && (!state.ready || state.buffering) && (
+      {!sheet && !error && !state.error && !interactionError && (!state.ready || (state.buffering && !visible)) && (
         <div className="player-working" role="status">
           {torrentStatus ? `Buffering torrent · ${torrentStatus.peers} peers`
             : state.ready ? 'Buffering…' : selection.source.kind === 'torrent' ? 'Preparing torrent…' : 'Opening video…'}
@@ -473,6 +476,7 @@ export function Player(props: PlayerProps) {
       {(sheet === 'audio' || sheet === 'subtitle') && (
         <TrackSheet kind={sheet} tracks={state.tracks} onClose={() => setSheet(undefined)}
           onSelect={(id) => controller.current?.selectTrack(sheet, id)}
+          appearanceSummary={`${Math.round(style.scale * 100)}% · ${style.edge === 'none' ? 'No edge' : style.edge}`}
           onAppearance={sheet === 'subtitle' ? () => setSheet('appearance') : undefined} />
       )}
       {sheet === 'appearance' && <SubtitleAppearance style={style} onChange={setStyle} onClose={() => setSheet('subtitle')} />}
@@ -491,8 +495,6 @@ export function Player(props: PlayerProps) {
         <Sources type={selection.media.type} id={selection.media.id} title={selection.title} repository={repository}
           onClose={() => setSheet(undefined)} onSelectSource={(source) => onSource(source, selection)} />
       )}
-      {picture && <button className="icon-button player-picture-back" type="button" aria-label="Close player"
-        onClick={() => { void close(onBack) }}><ArrowLeft size={18} aria-hidden="true" /></button>}
     </section>
   )
 }
@@ -513,7 +515,7 @@ function Captions({ cues, style }: { cues: string[]; style: SubtitleStyle }) {
     raised: `0 ${edgeSize}px ${style.edgeColor}, 0 ${edgeSize * 2}px ${edgeSize * 2}px #0009`,
   }[style.edge]
   const placement = {
-    '--caption-position': `${Math.min(89, Math.max(10, style.position))}%`,
+    '--caption-fraction': style.position / 100,
     textAlign: style.alignment,
     fontFamily,
     fontWeight: { normal: 400, medium: 500, bold: 700 }[style.weight],
