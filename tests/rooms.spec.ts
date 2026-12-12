@@ -1,3 +1,4 @@
+import { movieUrl, serveMovie } from './videoFixture'
 import { mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
@@ -5,7 +6,6 @@ import type { Locator, Page, TestInfo } from '@playwright/test'
 import { shareJoinLink } from '../src/core/room/joinLinks'
 
 const relay = 'wss://tandem.axolet.com/relay'
-const trailer = 'https://media.w3.org/2010/05/bunny/trailer.mp4'
 
 function trackBrowser(page: Page) {
   const errors: string[] = []
@@ -163,10 +163,7 @@ test('a LAN host shares its HTTP stream address and releases it on exit', async 
   const media = new URL('/room-test.mp4', String(info.project.use.baseURL)).href
   const shared = 'http://192.168.1.12:11473/stream/lan-fixture'
   await page.route('**/_addons/**', (route) => route.fulfill({ json: { metas: [] } }))
-  await page.route(media, async (route) => {
-    const response = await route.fetch({ url: trailer })
-    await route.fulfill({ contentType: 'video/mp4', body: await response.body() })
-  })
+  await page.route(media, serveMovie)
   await page.route((url) => url.pathname === '/src/main.tsx', async (route) => {
     const response = await route.fetch()
     const fixture = `
@@ -229,6 +226,7 @@ test('two Chrome windows share a direct screening through the live relay', async
   const guestContext = await browser.newContext({ viewport: host.viewportSize() ?? undefined, baseURL: info.project.use.baseURL })
   try {
     const guest = await guestContext.newPage()
+    await Promise.all([host, guest].map((page) => page.route(movieUrl, serveMovie)))
     const guestErrors = trackBrowser(guest)
     await host.context().grantPermissions(['clipboard-read', 'clipboard-write'])
     await host.goto('/#together')
@@ -276,14 +274,14 @@ test('two Chrome windows share a direct screening through the live relay', async
     await expect(host.getByRole('alert')).toContainText('Enter a valid HTTPS stream URL')
     await shot(host, info, 'together-stream-error')
 
-    await host.getByLabel('Direct stream URL').fill(trailer)
+    await host.getByLabel('Direct stream URL').fill(movieUrl)
     await host.getByRole('button', { name: 'Open stream' }).click()
     const hostVideo = host.locator('video')
     const guestVideo = guest.locator('video')
     const hostPlayer = host.getByRole('dialog', { name: 'Player', exact: true })
     const guestPlayer = guest.getByRole('dialog', { name: 'Player', exact: true })
-    await expect(hostVideo).toHaveAttribute('src', trailer)
-    await expect(guestVideo).toHaveAttribute('src', trailer, { timeout: 25_000 })
+    await expect(hostVideo).toHaveAttribute('src', movieUrl)
+    await expect(guestVideo).toHaveAttribute('src', movieUrl, { timeout: 25_000 })
     const play = hostPlayer.getByRole('button', { name: 'Play', exact: true })
     if (await play.isVisible()) await play.click()
     const startViewing = guest.getByRole('button', { name: 'Start viewing' })
@@ -342,6 +340,7 @@ test('two relay guests keep one screening through pauses, seeks, requests and a 
     try {
       const guestA = await guestAContext.newPage()
       const guestB = await guestBContext.newPage()
+      await Promise.all([host, guestA, guestB].map((page) => page.route(movieUrl, serveMovie)))
       const guestAErrors = trackBrowser(guestA)
       const guestBErrors = trackBrowser(guestB)
 
@@ -375,16 +374,16 @@ test('two relay guests keep one screening through pauses, seeks, requests and a 
       await shot(host, info, 'together-relay-two-guests')
       await shot(guestB, info, 'together-relay-code-join')
 
-      await host.getByLabel('Direct stream URL').fill(trailer)
+      await host.getByLabel('Direct stream URL').fill(movieUrl)
       await host.getByRole('button', { name: 'Open stream' }).click()
       const hostPlayer = roomPlayer(host)
-      await expect(hostPlayer.locator('video')).toHaveAttribute('src', trailer)
+      await expect(hostPlayer.locator('video')).toHaveAttribute('src', movieUrl)
       await waitForPlaying(hostPlayer)
 
       const guestAPlayer = roomPlayer(guestA)
       const guestBPlayer = roomPlayer(guestB)
-      await expect(guestAPlayer.locator('video')).toHaveAttribute('src', trailer, { timeout: 30_000 })
-      await expect(guestBPlayer.locator('video')).toHaveAttribute('src', trailer, { timeout: 30_000 })
+      await expect(guestAPlayer.locator('video')).toHaveAttribute('src', movieUrl, { timeout: 30_000 })
+      await expect(guestBPlayer.locator('video')).toHaveAttribute('src', movieUrl, { timeout: 30_000 })
       await waitForPlaying(guestAPlayer)
       await waitForPlaying(guestBPlayer)
 

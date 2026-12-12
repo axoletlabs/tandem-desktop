@@ -1,3 +1,4 @@
+import { movieUrl, serveMovie } from './videoFixture'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, expect, type Page, type TestInfo } from '@playwright/test'
@@ -174,7 +175,6 @@ const STREAMS = [
   },
 ]
 
-const trailer = 'https://media.w3.org/2010/05/bunny/trailer.mp4'
 const hlsTrailer = 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8'
 const protectedTrailer = `${APP_ORIGIN}/__fixtures__/protected.mp4`
 const caption = `${APP_ORIGIN}/__fixtures__/trailer.srt`
@@ -332,9 +332,9 @@ async function installFixtures(page: Page, options: FixtureOptions = {}): Promis
         await fulfillJson(route, [])
         return
       }
-      const playable = { direct: trailer, broken: `${APP_ORIGIN}/__fixtures__/broken.mp4`, hls: hlsTrailer, headers: protectedTrailer }
+      const playable = { direct: movieUrl, broken: `${APP_ORIGIN}/__fixtures__/broken.mp4`, hls: hlsTrailer, headers: protectedTrailer }
       const streams = mode in playable
-        ? [{ title: 'Big Buck Bunny trailer', url: playable[mode as keyof typeof playable], subtitles: [{ url: caption, lang: 'eng' }],
+        ? [{ title: 'Fixture video', url: playable[mode as keyof typeof playable], subtitles: [{ url: caption, lang: 'eng' }],
             behaviorHints: mode === 'headers' ? { proxyHeaders: { request: { 'X-Fixture-Video': 'play' } } } : undefined }]
         : mode === 'empty' ? [] : STREAMS
       await fulfillJson(route, { streams })
@@ -488,7 +488,8 @@ type ConsoleProblem = { text: string; url: string }
 let consoleErrors: ConsoleProblem[] = []
 let pageErrors: string[] = []
 
-test.beforeEach(({ page }) => {
+test.beforeEach(async ({ page }) => {
+  await page.route(movieUrl, serveMovie)
   consoleErrors = []
   pageErrors = []
   page.on('console', (message) => {
@@ -757,7 +758,7 @@ test('player switches audio selections and previews a seek without jumping', asy
   })
   await openDetail(page, 'Fixture Movie One', { streams: 'direct' })
   await page.getByRole('button', { name: 'Play', exact: true }).click()
-  await page.getByRole('button', { name: /Big Buck Bunny trailer/ }).click()
+  await page.getByRole('button', { name: /Fixture video/ }).click()
   const player = page.getByRole('dialog', { name: 'Player', exact: true })
   const seek = player.getByRole('slider', { name: 'Seek' })
   await expect(seek).toBeEnabled()
@@ -821,7 +822,7 @@ test('picture in picture keeps the controls reachable at desktop window limits',
   await page.addInitScript(() => localStorage.setItem('tandem.player-autoplay', 'off'))
   await openDetail(page, 'Fixture Movie One', { streams: 'direct' })
   await page.getByRole('button', { name: 'Play', exact: true }).click()
-  await page.getByRole('button', { name: /Big Buck Bunny trailer/ }).click()
+  await page.getByRole('button', { name: /Fixture video/ }).click()
   const player = page.getByRole('dialog', { name: 'Player', exact: true })
   await expect(player.getByRole('button', { name: 'Play', exact: true })).toBeVisible()
   await player.getByRole('button', { name: 'Picture in picture' }).click()
@@ -892,7 +893,7 @@ test('the direct player responds to shortcuts and keeps its picture behind sheet
     body: '1\n00:00:00,000 --> 00:00:30,000\nA quiet morning in the forest.\n',
   }))
   await page.getByRole('button', { name: 'Play', exact: true }).click()
-  await page.getByRole('button', { name: /Big Buck Bunny trailer/ }).click()
+  await page.getByRole('button', { name: /Fixture video/ }).click()
   const player = page.getByRole('dialog', { name: 'Player', exact: true })
   const video = player.locator('video')
   await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState)).toBeGreaterThanOrEqual(2)
@@ -963,7 +964,7 @@ test('an unreadable direct stream shows retry and back', async ({ page }, testIn
   await openDetail(page, 'Fixture Movie One', { streams: 'broken' })
   await page.route('**/broken.mp4', (route) => route.fulfill({ contentType: 'video/mp4', body: 'invalid' }))
   await page.getByRole('button', { name: 'Play', exact: true }).click()
-  await page.getByRole('button', { name: /Big Buck Bunny trailer/ }).click()
+  await page.getByRole('button', { name: /Fixture video/ }).click()
   await expect(page.getByRole('heading', { name: 'Video could not play' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Retry video' })).toBeVisible()
   await capture(page, testInfo, 'player-direct-error')
@@ -973,11 +974,10 @@ test('the player opens a direct stream with addon request headers', async ({ pag
   await openDetail(page, 'Fixture Movie One', { streams: 'headers' })
   await page.route(protectedTrailer, async (route) => {
     expect(route.request().headers()['x-fixture-video']).toBe('play')
-    const response = await route.fetch({ url: trailer, headers: { accept: 'video/mp4' } })
-    await route.fulfill({ contentType: 'video/mp4', body: await response.body() })
+    await serveMovie(route)
   })
   await page.getByRole('button', { name: 'Play', exact: true }).click()
-  await page.getByRole('button', { name: /Big Buck Bunny trailer/ }).click()
+  await page.getByRole('button', { name: /Fixture video/ }).click()
   await expect(page.locator('video')).toHaveAttribute('src', /^blob:/)
   await expect.poll(() => page.locator('video').evaluate((element: HTMLVideoElement) => element.videoWidth)).toBeGreaterThan(1)
 })
@@ -985,7 +985,7 @@ test('the player opens a direct stream with addon request headers', async ({ pag
 test('the player opens an HLS playlist and fills the buffer', async ({ page }, testInfo) => {
   await openDetail(page, 'Fixture Movie One', { streams: 'hls' })
   await page.getByRole('button', { name: 'Play', exact: true }).click()
-  await page.getByRole('button', { name: /Big Buck Bunny trailer/ }).click()
+  await page.getByRole('button', { name: /Fixture video/ }).click()
   const video = page.locator('video')
   await expect(video).toHaveAttribute('src', /^blob:/)
   await expect.poll(() => video.evaluate((element: HTMLVideoElement) =>
