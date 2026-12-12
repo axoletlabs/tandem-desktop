@@ -3,6 +3,6 @@ https://github.com/ikatson/rqbit
 Apache License, Version 2.0
 
 Tandem changes in this distribution affect the streaming window, urgent
-piece reassignment, cancellation, partial downloads and aggregate peer
-diagnostics. The
-optional web interface, example programs and unused fixtures are omitted.
+piece reassignment, cancellation, partial downloads, payload timeouts and
+aggregate peer diagnostics. The optional web interface, example programs
+and unused fixtures are omitted.

@@ -189,6 +189,7 @@ pub struct TorrentStateLive {
     per_piece_locks: Vec<RwLock<()>>,
 
     stats: AtomicStats,
+    payload_timeouts: AtomicU64,
     lengths: Lengths,
 
     // Limits how many active (occupying network resources) peers there are at a moment in time.
@@ -281,6 +282,7 @@ impl TorrentStateLive {
                 unflushed_bitv_bytes: 0,
             }),
             files: paused.files,
+            payload_timeouts: AtomicU64::new(0),
             stats: AtomicStats {
                 have_bytes: AtomicU64::new(have_bytes),
                 ..Default::default()
@@ -771,7 +773,8 @@ impl TorrentStateLive {
                 oldest = oldest.max(idle);
             }
         }
-        format!("unchoked={unchoked} useful={useful} outstanding={requests} busy={busy} full={full} capacity={capacity} silent_5s={silent} max_idle_ms={oldest}")
+        let expired = self.payload_timeouts.load(Ordering::Relaxed);
+        format!("timeouts={expired} unchoked={unchoked} useful={useful} outstanding={requests} busy={busy} full={full} capacity={capacity} silent_5s={silent} max_idle_ms={oldest}")
     }
 
     pub fn stats_snapshot(&self) -> StatsSnapshot {
@@ -1646,16 +1649,38 @@ impl PeerHandler {
         .await;
     }
 
-    async fn wait_for_request_slot(&self) {
+    // A socket can stay readable on keepalives and HAVE messages even though
+    // requested blocks have stopped. Match StandaloneEngine's five-second
+    // request timeout. Only accepted blocks reset it, and an empty queue
+    // (including after a seek or takeover) has no deadline.
+    async fn wait_for_request_slot(&self) -> crate::Result<()> {
+        let notify = self.request_slots_changed().ok_or(Error::PeerTaskDead)?;
         loop {
-            let Some(notify) = self.request_slots_changed() else {
-                return;
-            };
             let notified = notify.notified();
-            if self.can_send_request() {
-                return;
+            let (choked, window) = {
+                let flow = self.lock_flow_control("request slot");
+                (flow.i_am_choked, flow.request_window)
+            };
+            let (pending, idle) = self.state.peers.with_live(self.addr, |live| {
+                (live.requested_inflight_count(), live.waiting_since.map(|at| at.elapsed()))
+            }).ok_or(Error::PeerTaskDead)?;
+            let remaining = payload_deadline(pending, idle);
+            if remaining == Some(Duration::ZERO) {
+                // Both connection tasks take the on_peer_died path on error,
+                // releasing the peer's pieces and waking the other readers.
+                self.state.payload_timeouts.fetch_add(1, Ordering::Relaxed);
+                return Err(Error::Timeout("waiting for requested blocks"));
             }
-            notified.await;
+            if !choked && pending < window {
+                return Ok(());
+            }
+            if let Some(wait) = remaining {
+                // Recheck the live queue even when the timer wins. A block
+                // or cancellation can arrive at the timeout boundary.
+                let _ = tokio::time::timeout(wait, notified).await;
+            } else {
+                notified.await;
+            }
         }
     }
 
@@ -1712,7 +1737,7 @@ impl PeerHandler {
             }
 
             update_interest(self, true)?;
-            aframe!(self.wait_for_request_slot()).await;
+            aframe!(self.wait_for_request_slot()).await?;
 
             // Acquire a piece using the strategy: try steal (10x) → reserve → steal (3x).
             let new_piece_notify = self.state.new_pieces_notify.notified();
@@ -1741,7 +1766,7 @@ impl PeerHandler {
                     length: chunk.size,
                 };
 
-                aframe!(self.wait_for_request_slot()).await;
+                aframe!(self.wait_for_request_slot()).await?;
 
                 self.state
                     .ratelimits
@@ -1755,7 +1780,7 @@ impl PeerHandler {
                         .await?;
                 }
 
-                aframe!(self.wait_for_request_slot()).await;
+                aframe!(self.wait_for_request_slot()).await?;
 
                 // Tandem: the piece may have changed owners during either
                 // request-slot wait. Stop this loop and reuse completed blocks.
@@ -2108,26 +2133,6 @@ impl PeerHandler {
         self.lock_flow_control("is_choked").i_am_choked
     }
 
-    fn requested_inflight_count(&self) -> Option<usize> {
-        self.state
-            .peers
-            .with_live(self.addr, |live| live.requested_inflight_count())
-    }
-
-    fn can_send_request(&self) -> bool {
-        let (i_am_choked, request_window) = {
-            let flow = self.lock_flow_control("can_send_request");
-            (flow.i_am_choked, flow.request_window)
-        };
-
-        if i_am_choked {
-            return false;
-        }
-
-        self.requested_inflight_count()
-            .is_some_and(|requested| requested < request_window)
-    }
-
     fn lock_flow_control(
         &self,
         reason: &'static str,
@@ -2146,6 +2151,21 @@ impl PeerHandler {
             notify.notify_waiters();
         }
     }
+}
+
+fn payload_deadline(pending: usize, idle: Option<Duration>) -> Option<Duration> {
+    if pending == 0 { return None; }
+    idle.map(|elapsed| Duration::from_secs(5).saturating_sub(elapsed))
+}
+
+#[cfg(test)]
+#[test]
+fn only_unanswered_payload_requests_expire() {
+    let old = Some(Duration::from_secs(29));
+    assert_eq!(payload_deadline(0, old), None);
+    assert_eq!(payload_deadline(32, old), Some(Duration::ZERO));
+    assert_eq!(payload_deadline(1, Some(Duration::from_secs(5))), Some(Duration::ZERO));
+    assert_eq!(payload_deadline(32, Some(Duration::from_secs(1))), Some(Duration::from_secs(4)));
 }
 
 fn format_peer_client_name(value: &ByteBuf<'_>) -> Option<String> {
