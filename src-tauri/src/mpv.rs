@@ -670,7 +670,17 @@ pub async fn mpv_state(state: State<'_, MpvState>) -> Result<MpvSnapshot, String
 #[tauri::command]
 pub async fn mpv_close(state: State<'_, MpvState>) -> Result<(), String> {
     let mut instance = state.lock();
-    let _ = instance.take();
+    if let Some(player) = instance.take() {
+        let output = player.context.get_property::<i64>("window-id").ok()
+            .filter(|window| *window > 0)
+            .or(player.window_below);
+        if let Some(window) = output {
+            windows::hide(window);
+        }
+        // The wrapper drops only its client handle. Explicitly quit the core so
+        // its child cannot remain painted underneath the next player.
+        let _ = player.context.command("quit", &[]);
+    }
     Ok(())
 }
 
@@ -889,6 +899,8 @@ mod windows {
 
     #[link(name = "user32")]
     unsafe extern "system" {
+        fn ShowWindowAsync(window: *mut c_void, command: i32) -> i32;
+
         fn SetWindowPos(
             window: *mut c_void,
             insert_after: *mut c_void,
@@ -898,6 +910,13 @@ mod windows {
             height: i32,
             flags: u32,
         ) -> i32;
+    }
+
+    pub fn hide(window: i64) {
+        const SW_HIDE: i32 = 0;
+        unsafe {
+            let _ = ShowWindowAsync(window as usize as *mut c_void, SW_HIDE);
+        }
     }
 
     pub fn set_bottom(window: i64) {
