@@ -658,6 +658,14 @@ h1, h2, p, dl, dd { margin: 0; }
   gap: 10px;
 }
 
+/* The page header stays anchored when a full page has no results. */
+.screen:is(.discover, .search-screen):has(> .page-header + .feedback:last-child) {
+  min-height: 100%;
+  grid-template-rows: auto 1fr;
+  align-content: stretch;
+}
+.screen:is(.discover, .search-screen) > .feedback { min-height: 0; }
+
 .feedback h2 { font-size: var(--size-rail-title); line-height: 1.23; }
 .feedback > svg { margin-bottom: 6px; width: 30px; height: 30px; color: var(--secondary); }
 .feedback--error > svg { color: var(--danger); }
