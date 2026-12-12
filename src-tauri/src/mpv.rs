@@ -186,9 +186,6 @@ impl MpvInstance {
             ("cache-pause-initial", "no"),
             ("cache-pause-wait", if local { "0.35" } else { "1" }),
             ("demuxer-readahead-secs", "1"),
-            ("demuxer-lavf-probesize", if local { "262144" } else { "0" }),
-            ("demuxer-lavf-analyzeduration", if local { "0.5" } else { "0" }),
-            ("demuxer-mkv-probe-video-duration", if local { "no" } else { "auto" }),
         ] {
             if self.context.set_property(name, value).is_err() && crate::timing::enabled() {
                 crate::timing::mark(&format!("option-unavailable name={name}"));
@@ -196,7 +193,19 @@ impl MpvInstance {
         }
         self.awaiting_frame = crate::timing::enabled();
         crate::timing::mark("mpv-load");
-        self.context.command("loadfile", &[&request.url, "replace"]).map_err(|error| error.to_string())?;
+        // Per-file options are restored by mpv even on a source switch. Its
+        // built-in probe size cannot be restored by setting the property to 0.
+        // mpv 0.38+ places the insertion index before the option list.
+        let load = if local {
+            self.context.command("loadfile", &[&request.url, "replace", "-1", concat!(
+                "demuxer-lavf-probesize=262144,",
+                "demuxer-lavf-analyzeduration=0.5,",
+                "demuxer-mkv-probe-video-duration=no"
+            )])
+        } else {
+            self.context.command("loadfile", &[&request.url, "replace"])
+        };
+        load.map_err(|error| error.to_string())?;
         Ok(())
     }
 
