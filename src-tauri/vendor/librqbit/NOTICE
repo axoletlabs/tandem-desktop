@@ -1,0 +1,7 @@
+librqbit 9.1.0, Igor Katson and contributors
+https://github.com/ikatson/rqbit
+Apache License, Version 2.0
+
+Tandem changes in this distribution affect the streaming window, urgent
+piece reassignment, cancellation and reuse of partial downloads. The
+optional web interface, example programs and unused fixtures are omitted.

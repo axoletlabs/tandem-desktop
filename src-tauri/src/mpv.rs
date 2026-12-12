@@ -185,10 +185,14 @@ impl MpvInstance {
         for (name, value) in [
             ("cache-pause-initial", "no"),
             ("cache-pause-wait", if local { "0.35" } else { "1" }),
-            ("demuxer-readahead-secs", if local { "4" } else { "1" }),
+            ("demuxer-readahead-secs", "1"),
+            ("demuxer-lavf-probesize", if local { "262144" } else { "0" }),
+            ("demuxer-lavf-analyzeduration", if local { "0.5" } else { "0" }),
             ("demuxer-mkv-probe-video-duration", if local { "no" } else { "auto" }),
         ] {
-            let _ = self.context.set_property(name, value);
+            if self.context.set_property(name, value).is_err() && crate::timing::enabled() {
+                crate::timing::mark(&format!("option-unavailable name={name}"));
+            }
         }
         self.awaiting_frame = crate::timing::enabled();
         crate::timing::mark("mpv-load");

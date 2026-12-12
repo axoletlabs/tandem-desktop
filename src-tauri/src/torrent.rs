@@ -324,6 +324,12 @@ async fn activate(
                 sub_folder: Some(format!("torrent-{}", uuid::Uuid::new_v4())),
                 only_files: Some(vec![file_idx]),
                 initial_peers: Some(resolved.seen_peers),
+                peer_opts: Some(librqbit::PeerConnectionOptions {
+                    // A seek or takeover can displace at most 512 KiB per peer.
+                    max_request_window: Some(32),
+                    read_write_timeout: Some(Duration::from_secs(8)),
+                    ..Default::default()
+                }),
                 ..Default::default()
             };
             let added = runtime.session.add_torrent(AddTorrent::from_bytes(resolved.torrent_bytes), Some(options))
@@ -360,6 +366,12 @@ async fn activate(
     // Register the head before connecting peers. librqbit gives streams
     // priority over the general file queue, even before mpv opens its URL.
     let head = handle.clone().stream(file_idx).await.ok();
+    // Give the last partial piece its own cursor: the last few bytes
+    // of an MP4 may be in a different piece than the last 2 MiB's start.
+    let mut tail = handle.clone().stream(file_idx).await.ok();
+    if let Some(reader) = &mut tail {
+        let _ = reader.seek(std::io::SeekFrom::End(-1)).await;
+    }
     if matches!(handle.stats().state, TorrentStatsState::Paused) {
         runtime
             .session
@@ -372,11 +384,23 @@ async fn activate(
     crate::torrent_stream::trace_pieces(runtime.session.clone(), id, file_idx, candidate);
     if let Some(mut head) = head {
         tauri::async_runtime::spawn(async move {
-            // Release the priority cursor after the first verified piece. Later
-            // seeks should only compete with the player's own range requests.
+            // Android's urgent opening window stays active until its first
+            // 4 MiB are verified, without delaying handoff to the player.
             let mut first = [0u8; 1];
             if let Ok(Ok(1)) = tokio::time::timeout(Duration::from_secs(30), head.read(&mut first)).await {
                 trace("first-piece", candidate);
+                let mut opening = head.take(4 * 1024 * 1024 - 1);
+                let _ = tokio::time::timeout(Duration::from_secs(5), async {
+                    tokio::io::copy(&mut opening, &mut tokio::io::sink()).await
+                }).await;
+            }
+        });
+    }
+    if let Some(mut tail) = tail {
+        tauri::async_runtime::spawn(async move {
+            let mut last = [0u8; 1];
+            if let Ok(Ok(1)) = tokio::time::timeout(Duration::from_secs(20), tail.read(&mut last)).await {
+                trace("last-piece", candidate);
             }
         });
     }
