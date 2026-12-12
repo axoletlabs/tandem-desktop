@@ -1,0 +1,30 @@
+name: Windows upgrade check
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: Installed version to upgrade from
+        required: true
+        type: string
+      sha256:
+        description: SHA256 of the previously verified installer
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install the previous version and accept its signed update
+        shell: powershell
+        env:
+          FROM_VERSION: ${{ inputs.from }}
+          FROM_HASH: ${{ inputs.sha256 }}
+        run: ./src-tauri/ci/upgrade.ps1

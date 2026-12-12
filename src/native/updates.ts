@@ -51,7 +51,9 @@ export class DesktopUpdates {
 
   start() {
     if (this.state.phase === 'idle') this.schedule(5_000)
-    return () => clearTimeout(this.timer)
+    return () => {
+      if (this.state.phase === 'idle') clearTimeout(this.timer)
+    }
   }
 
   setBusy(busy: boolean) {

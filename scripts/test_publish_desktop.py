@@ -54,8 +54,9 @@ class PublishTest(unittest.TestCase):
     def test_manifest_last_and_rollback(self):
         with patch.object(release, 'write_atomic', wraps=release.write_atomic) as write:
             self.publish()
-            self.assertEqual([call.args[0].suffix for call in write.call_args_list], ['.exe', '.sig', '.json'])
+            self.assertEqual([call.args[0].suffix for call in write.call_args_list], ['.exe', '.sig', '.html', '.json'])
         self.publish()
+        self.assertIn('./Tandem_0.1.1_x64-setup.exe', (self.root / 'index.html').read_text())
         self.prepare('0.1.2')
         self.publish()
         self.prepare()

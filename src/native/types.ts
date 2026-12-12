@@ -14,7 +14,6 @@ export interface ExternalLinks {
   subscribe?: (onOpen: (url: string) => void) => Promise<() => void>
 }
 
-
 export interface LanMediaLease {
   id: string
   url: string

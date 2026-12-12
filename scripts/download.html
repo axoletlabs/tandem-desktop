@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Tandem for Windows</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; min-height: 100svh; display: grid; place-items: center;
+    background: #0c0c0e; color: #fafafa; font: 16px/1.5 system-ui, sans-serif }
+  main { width: min(94%, 38rem); padding: 32px }
+  h1 { font-size: clamp(32px, 5vw, 48px); line-height: 1.1; letter-spacing: -.04em; margin: 0 0 16px }
+  p { color: #c9c9ce; margin: 0 0 32px; max-width: 46ch }
+  a { display: inline-block; background: #409cff; color: #071321; font-weight: 650;
+    padding: 12px 24px; text-decoration: none; border-radius: 12px; transition: transform 180ms ease-out }
+  @media (hover: hover) { a:hover { background: #68b0ff } }
+  a:active { transform: scale(.97) }
+  small { display: block; margin-top: 16px; color: #acacb4 }
+</style>
+<main>
+  <h1>Tandem for Windows</h1>
+  <p>Download the installer, close Tandem and run the file to install or update the app for your Windows account.</p>
+  <a href="./@INSTALLER@" download>Download for Windows</a>
+  <small>Version @VERSION@ · Windows x64 · @SIZE@ MB</small>
+</main>
+</html>

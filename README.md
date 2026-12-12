@@ -2,7 +2,15 @@
 
 Tandem for Windows, built with Tauri, React and TypeScript: Stremio catalogs, sources and library, plus watch-together rooms over LAN or the relay. The Android app is the reference for behaviour and design.
 
-Status: early build, nothing is released yet.
+[Download for Windows x64](https://tandem.axolet.com/desktop/index.html). Tandem checks for signed updates when idle. Open Settings → Updates to check manually or restart after the download.
+
+## Usage counts
+
+The Windows app sends an installation UUID, app version, Windows version, architecture, GPU model when available, screen size, display density and language to Tandem. Events count opens, seconds playing, starts and finishes by movie or series, and room duration by role. The app excludes titles, links, room codes, account details and file paths. Offline events stay in a capped queue in the app profile until delivery.
+
+## Publish a Windows release
+
+Keep the versions in package.json, src-tauri/Cargo.toml and src-tauri/tauri.conf.json in sync. Push a matching stable tag such as `v0.1.2`. Windows CI uploads the per-user NSIS installer, its version-bound signature and latest.json to the relay inbox. On the publish host with Python 3 and cryptography, run `python3 scripts/publish-desktop.py <installer> <signature> <manifest>` with the three matching inbox paths. The script verifies the embedded public key against the signature, refuses rollbacks, and replaces the feed last.
 
 MIT licensed, will be open sourced.
 
@@ -10,7 +18,7 @@ MIT licensed, will be open sourced.
 
 With Node.js 22.13 or later and pnpm, run `pnpm install --frozen-lockfile` and `pnpm dev`. Vite serves Tandem at `http://127.0.0.1:1420`.
 
-Run `pnpm typecheck`, `pnpm lint`, `pnpm test`, and `pnpm build` for the frontend checks. With Vite running and Google Chrome installed, `pnpm shots` captures the app at 1280×800 and 1440×900 in `captures/`.
+Run `pnpm typecheck`, `pnpm lint`, `pnpm test`, and `pnpm build` for the frontend checks. With Vite running and Google Chrome installed, `pnpm shots` captures the app at 1280×800, 1440×900 and 1920×1080 in `captures/`.
 
 ## Windows video runtime
 

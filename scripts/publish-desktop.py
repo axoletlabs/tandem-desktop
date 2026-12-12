@@ -99,6 +99,10 @@ def publish(exe, sig, manifest, root=ROOT, config=CONFIG):
         for path, data in files:
             if not path.exists():
                 write_atomic(path, data, directory)
+        page = Path(__file__).with_name('download.html').read_text(encoding='utf-8')
+        page = page.replace('@INSTALLER@', name).replace('@VERSION@', version)
+        page = page.replace('@SIZE@', f'{len(package) / 1e6:.1f}')
+        write_atomic(root / 'index.html', page.encode(), directory)
         write_atomic(latest, json.dumps(feed, indent=2).encode() + b'\n', directory)
     finally:
         os.close(directory)

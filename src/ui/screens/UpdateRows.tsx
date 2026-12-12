@@ -47,7 +47,7 @@ export function UpdateRows({ updates, state, busy }: {
     {updates && <div className="settings-note update-note" role="status">
       {phase === 'error'
         ? <>Update failed. Your version is unchanged. <button type="button" onClick={() => {
-          void native.links.open('https://tandem.axolet.com/').catch(() => undefined)
+          void native.links.open('https://tandem.axolet.com/desktop/index.html').catch(() => undefined)
         }}>Download Tandem</button></>
         : phase === 'installing' ? 'Restarting Tandem…'
           : busy || phase === 'deferred' ? 'Updates resume after playback and rooms end.'
