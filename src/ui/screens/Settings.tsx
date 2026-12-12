@@ -97,7 +97,7 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, onChec
           <div className="inset">
             <button type="button" className="settings-row" onClick={onAccount}>
               <span><UserRound size={18} aria-hidden="true" />Stremio account</span>
-              <span className="settings-value">
+              <span className={account ? 'settings-value' : 'settings-value settings-sign-in'}>
                 {account ? displayName(account) : 'Sign in'}
                 <ChevronRight size={16} aria-hidden="true" />
               </span>
@@ -139,6 +139,10 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, onChec
             <div className="settings-row">
               <span className="settings-brand"><img src="/tandem.png" width="28" height="28" alt="" />Tandem</span>
               <span className="settings-value">MIT licensed, will be open sourced</span>
+            </div>
+            <div className="settings-row">
+              <span>Android reference</span>
+              <span className="settings-value">0.1.50</span>
             </div>
           </div>
           <p className="settings-note">Tandem is independent of Stremio. Stremio is a trademark of its respective owner.</p>

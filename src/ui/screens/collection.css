@@ -44,21 +44,23 @@
 /* Addons: a two-pane manager on the same 40px rail as the rest of the app. */
 .screen .addons-content {
   display: grid;
-  gap: 28px;
+  gap: var(--desk-gap);
   width: 100%;
+  max-width: var(--desk-wide);
+  margin-inline: auto;
   grid-template-columns: minmax(0, 1fr);
 }
 .addons-header { display: grid; gap: 2px; }
 .screen .addons-header h1 { margin: 0; }
-.addons-subtitle { color: var(--secondary); font-size: var(--size-sub); line-height: var(--line-sub); }
+.addons-subtitle { color: var(--secondary); font-size: var(--size-sub); line-height: 1.4; }
 .addons-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
-  gap: 28px;
+  gap: var(--desk-gap);
 }
 .addons-layout--split { grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); }
-.addons-main { display: grid; gap: 24px; min-width: 0; }
+.addons-main { display: grid; gap: var(--desk-gap); min-width: 0; }
 
 /* Install: one inset card, a labelled field and the primary action. */
 .addon-install-card {
@@ -71,8 +73,8 @@
 }
 .addon-install-card > label { color: var(--secondary); font-size: var(--size-micro); line-height: var(--line-micro); font-weight: 500; }
 .addon-install-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
-.addon-install-controls .room-field { min-height: 40px; }
-.addon-install-card .control { min-height: 40px; }
+.addon-install-controls .room-field { min-height: var(--desk-control-height); }
+.addon-install-card .control { min-height: var(--desk-control-height); }
 .addon-notice { margin: 0; color: var(--secondary); font-size: var(--size-micro); line-height: var(--line-micro); }
 .addon-notice--error { color: var(--danger); }
 
@@ -367,8 +369,10 @@
 /* Library follows the Discover gutters. */
 .library-content {
   display: grid;
-  gap: 24px;
+  gap: var(--desk-gap);
   width: 100%;
+  max-width: var(--desk-wide);
+  margin-inline: auto;
 }
 
 .library-header {
@@ -384,7 +388,7 @@
   margin-top: 2px;
   color: var(--secondary);
   font-size: var(--size-sub);
-  line-height: var(--line-sub);
+  line-height: 1.4;
   font-variant-numeric: tabular-nums;
 }
 
@@ -394,7 +398,8 @@
   align-items: center;
   gap: 12px;
   width: 100%;
-  padding: 10px 16px;
+  min-height: var(--desk-row);
+  padding: 10px 18px;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-group);
   background: var(--group);
@@ -410,8 +415,8 @@
   color: var(--accent);
 }
 .library-source-copy { display: grid; gap: 1px; flex: 1 1 auto; min-width: 0; }
-.library-source-title { font-size: var(--size-sub); line-height: var(--line-sub); font-weight: 500; }
-.library-source-note { color: var(--secondary); font-size: var(--size-micro); line-height: var(--line-micro); }
+.library-source-title { font-size: var(--size-sub); line-height: 1.4; font-weight: 500; }
+.library-source-note { color: var(--secondary); font-size: var(--size-micro); line-height: 1.4; }
 .library-source-action {
   flex: none;
   min-height: 32px;

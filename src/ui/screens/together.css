@@ -5,7 +5,8 @@
   --room-online: #32d74b;
   --room-away: #ffd60a;
   width: 100%;
-  max-width: none;
+  max-width: var(--desk-column);
+  margin-inline: auto;
 }
 
 .together .together-heading { margin-bottom: 24px; }
@@ -13,19 +14,19 @@
 
 /* -- layout --------------------------------------------------------------------------- */
 
-.together-lobby > .feedback { min-height: 160px; margin-bottom: 28px; }
+.together-lobby > .feedback { min-height: clamp(200px, 24vh, 280px); margin-bottom: var(--desk-gap); }
 
 .together-columns {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   align-items: start;
-  gap: 24px 32px;
+  gap: var(--desk-gap) 32px;
 }
 
 .together-column {
   display: grid;
   align-content: start;
-  gap: 24px;
+  gap: var(--desk-gap);
   min-width: 0;
 }
 
@@ -114,7 +115,7 @@
 .room-field {
   min-width: 0;
   width: 100%;
-  min-height: 40px;
+  min-height: var(--desk-control-height);
   padding: 0 12px;
   border: 1px solid var(--separator);
   border-radius: var(--radius-control);

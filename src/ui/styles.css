@@ -1,3 +1,5 @@
+@import './tokens.css';
+
 @font-face {
   font-family: Inter;
   src: url('./assets/fonts/inter_regular.ttf') format('truetype');
@@ -28,61 +30,6 @@
 
 :root {
   color-scheme: dark;
-
-  /* Android Wp: Night canvas, graphite surfaces, Mist text, one Blue accent. */
-  --canvas: #0b0b0c;
-  --group: #1c1c1e;
-  --raised: #2c2c2e;
-  --pressed-raised: #3a3a3c;
-  --tertiary: #48484a;
-  --secondary: #98989f;
-  --separator: #38383a;
-  --hairline: rgb(255 255 255 / 8%);
-  --label: #e6e6ea;
-  --caption: rgb(230 230 234 / 72%);
-  --accent: #409cff;
-  --accent-pressed: #337dcc;
-  --accent-tint: color-mix(in srgb, var(--accent) 14%, var(--raised));
-  --on-accent: #0b0b0c;
-  --danger: #ff453a;
-  --scrim: rgb(0 0 0 / 82%);
-
-  /* Android WpType, 1sp to 1px. */
-  --size-large-title: 34px;
-  --line-large-title: 41px;
-  --size-rail-title: 17px;
-  --line-rail-title: 22px;
-  --size-title: 17px;
-  --line-title: 22px;
-  --size-body: 17px;
-  --line-body: 22px;
-  --size-sub: 15px;
-  --line-sub: 20px;
-  --size-micro: 13px;
-  --line-micro: 18px;
-  --size-caption: 12px;
-  --line-caption: 16px;
-
-  /* Radius family: search 8, poster 12, control 14, group 20. */
-  --radius-search: 8px;
-  --radius-poster: 12px;
-  --radius-control: 14px;
-  --radius-group: 20px;
-
-  /* Apple TV desktop rhythm mapped onto Tandem tokens. */
-  --page-gutter: 40px;
-  --sidebar-width: clamp(224px, 15vw, 288px);
-  --toolbar-height: 56px;
-  --tile-gap: 20px;
-  --rail-visible: 8;
-  --grid-columns: 7;
-
-  /* LinearOutSlowIn into the Android spring release (0.45 damping, 650 stiffness). */
-  --ease-out: cubic-bezier(0, 0, .2, 1);
-  --ease-spring: cubic-bezier(.34, 1.56, .64, 1);
-  --press-in: 80ms;
-  --press-release: 320ms;
-  --state-change: 140ms;
 
   font-family: Inter, system-ui, sans-serif;
   font-size: var(--size-body);
@@ -391,8 +338,8 @@ h1, h2, p, dl, dd { margin: 0; }
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 40px;
-  padding: 0 16px;
+  min-height: var(--desk-control-height);
+  padding: 0 18px;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-control);
   background: var(--group);
@@ -480,14 +427,14 @@ h1, h2, p, dl, dd { margin: 0; }
 .screen > h1 { margin-bottom: 24px; }
 .screen h1 {
   font-size: var(--size-large-title);
-  line-height: var(--line-large-title);
+  line-height: 1.2;
   font-weight: 700;
   letter-spacing: -.4px;
   overflow-wrap: anywhere;
 }
 .screen h2, .sheet h2 {
   font-size: var(--size-rail-title);
-  line-height: var(--line-rail-title);
+  line-height: 1.23;
   font-weight: 700;
   letter-spacing: -.15px;
 }
@@ -696,17 +643,18 @@ h1, h2, p, dl, dd { margin: 0; }
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-height: 312px;
+  min-height: var(--desk-empty);
   text-align: center;
-  padding: 24px;
-  gap: 8px;
+  padding: 32px;
+  gap: 10px;
 }
 
-.feedback > svg { margin-bottom: 4px; color: var(--secondary); }
+.feedback h2 { font-size: var(--size-rail-title); line-height: 1.23; }
+.feedback > svg { margin-bottom: 6px; width: 30px; height: 30px; color: var(--secondary); }
 .feedback--error > svg { color: var(--danger); }
 .feedback p, .screen-status { color: var(--secondary); }
-.feedback p { max-width: 44ch; font-size: var(--size-sub); line-height: var(--line-sub); }
-.feedback .control { margin-top: 8px; }
+.feedback p { max-width: 48ch; font-size: var(--size-sub); line-height: 1.4; }
+.feedback .control { margin-top: 12px; }
 .screen-status { padding: 12px 0; font-size: var(--size-sub); line-height: var(--line-sub); }
 .search-warning {
   display: flex;
@@ -730,7 +678,7 @@ h1, h2, p, dl, dd { margin: 0; }
   justify-content: space-between;
   gap: 16px;
   padding-block: 14px;
-  min-height: 52px;
+  min-height: var(--desk-row);
 }
 .inset > * + * { border-top: 1px solid var(--separator); }
 .inset dt { font-size: var(--size-sub); line-height: var(--line-sub); font-weight: 500; }
@@ -744,8 +692,8 @@ h1, h2, p, dl, dd { margin: 0; }
 
 /* Sheets: one strong scrim, one group surface, hairline border, depth by fill only. */
 .sheet {
-  width: min(560px, calc(100% - 48px));
-  max-height: min(640px, calc(100% - 64px));
+  width: min(var(--desk-sheet), calc(100% - 48px));
+  max-height: min(760px, calc(100% - 64px));
   padding: 0;
   color: var(--label);
   background: var(--group);
@@ -755,7 +703,7 @@ h1, h2, p, dl, dd { margin: 0; }
   scrollbar-gutter: stable;
 }
 .sheet::backdrop { background: var(--scrim); }
-.sheet-content { padding: 20px; }
+.sheet-content { padding: 24px; }
 .sheet-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
 .sheet-header p { color: var(--secondary); margin-top: 4px; font-size: var(--size-sub); line-height: var(--line-sub); }
 .sheet-header .icon-button { flex: none; }

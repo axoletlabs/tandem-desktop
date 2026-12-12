@@ -117,7 +117,7 @@ export function AccountSheet({ account, client, onSignIn, onSignOut, onClose }: 
           <>
             {currentLink && state.phase !== 'error' && (
               <div className="account-qr">
-                <QrImage label="Stremio sign-in QR code" size={180} value={currentLink.link} />
+                <QrImage label="Stremio sign-in QR code" size={200} value={currentLink.link} />
                 <p className="account-help">Scan the code or open the link to sign in on Stremio.</p>
               </div>
             )}

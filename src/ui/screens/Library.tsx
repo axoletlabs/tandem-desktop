@@ -107,7 +107,7 @@ export function Library({
             <p className="library-subtitle">{librarySubtitle(snapshot.library, connected)}</p>
           </div>
           {connected
-            ? <button className="control" type="button" onClick={onSync} disabled={syncing}>
+            ? <button className="control control--primary" type="button" onClick={onSync} disabled={syncing}>
                 <RefreshCw size={16} aria-hidden="true" />{syncing ? 'Syncing…' : 'Sync library'}
               </button>
             : <button className="control control--primary" type="button" onClick={onSignIn}>Sign in to Stremio</button>}

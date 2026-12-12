@@ -1,0 +1,67 @@
+/* Desktop adaptation of app/src/main/java/com/axolet/tandem/ui/Theme.kt.
+   Wp, WpType and WpMetrics supply the palette, type hierarchy, radii and motion. */
+:root {
+  /* Android Wp: Night canvas, graphite surfaces, Mist text, one Blue accent. */
+  --canvas: #0b0b0c;
+  --group: #1c1c1e;
+  --raised: #2c2c2e;
+  --pressed-raised: #3a3a3c;
+  --tertiary: #48484a;
+  --secondary: #98989f;
+  --separator: #38383a;
+  --hairline: rgb(255 255 255 / 8%);
+  --label: #e6e6ea;
+  --caption: rgb(230 230 234 / 72%);
+  --accent: #409cff;
+  --accent-pressed: #337dcc;
+  --accent-tint: color-mix(in srgb, var(--accent) 14%, var(--raised));
+  --on-accent: #0b0b0c;
+  --danger: #ff453a;
+  --scrim: rgb(0 0 0 / 82%);
+
+  /* WpType adapted for 1280–1920 logical pixels. Keep the 8px spacing rhythm. */
+  --size-large-title: clamp(34px, calc(18px + 1.25vw), 42px);
+  --line-large-title: 1.2;
+  --size-rail-title: clamp(20px, calc(12px + .625vw), 24px);
+  --line-rail-title: 1.25;
+  --size-title: clamp(17px, calc(11px + .469vw), 20px);
+  --line-title: 1.3;
+  --size-body: var(--size-title);
+  --line-body: 1.35;
+  --size-sub: clamp(15px, calc(9px + .469vw), 18px);
+  --line-sub: 1.35;
+  --size-micro: clamp(13px, calc(9px + .313vw), 15px);
+  --line-micro: 1.4;
+  --size-caption: clamp(12px, calc(8px + .313vw), 14px);
+  --line-caption: 1.35;
+
+  /* Radius family: search 8, poster 12, control 14, group 20. */
+  --radius-search: 8px;
+  --radius-poster: 12px;
+  --radius-control: 14px;
+  --radius-group: 20px;
+
+  /* Apple TV desktop rhythm mapped onto Tandem tokens. */
+  --page-gutter: 40px;
+  --sidebar-width: clamp(224px, 15vw, 288px);
+  --toolbar-height: 56px;
+  --tile-gap: 20px;
+  --rail-visible: 8;
+  --grid-columns: 7;
+
+  /* LinearOutSlowIn into the Android spring release (0.45 damping, 650 stiffness). */
+  --ease-out: cubic-bezier(0, 0, .2, 1);
+  --ease-spring: cubic-bezier(.34, 1.56, .64, 1);
+  --press-in: 80ms;
+  --press-release: 230ms;
+  --state-change: 160ms;
+
+
+  --desk-control-height: clamp(40px, 2.5vw, 48px);
+  --desk-row: clamp(52px, calc(28px + 1.875vw), 64px);
+  --desk-gap: clamp(24px, calc(8px + 1.25vw), 32px);
+  --desk-column: 1120px;
+  --desk-wide: 1320px;
+  --desk-sheet: clamp(560px, 34vw, 640px);
+  --desk-empty: clamp(312px, 40vh, 520px);
+}
