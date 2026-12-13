@@ -35,6 +35,9 @@ tokio = { version = "1", features = ["io-util", "macros", "net", "sync", "time"]
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1.19", features = ["tokio", "client-proxy", "client-proxy-system"] }
+tokio-native-tls = "0.3"
 keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
 windows-sys = { version = "0.61", features = ["Wdk_System_SystemServices", "Win32_Graphics_Gdi", "Win32_System_SystemInformation"] }
 

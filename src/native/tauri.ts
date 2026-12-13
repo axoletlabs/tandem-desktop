@@ -7,6 +7,7 @@ import { localPreferences } from './preferences'
 import { tauriTorrentEngine } from './torrentEngine'
 import { desktopPlaybackWindow } from './windowPlayback'
 import { fetchTransport } from './fetchTransport'
+import { fetchBuiltInStreams } from './addonStreams'
 import { desktopCredentials } from './credentials'
 import { desktopLinks } from './externalLinks'
 import { catalogCache } from './catalogCache'
@@ -37,6 +38,10 @@ export function tauriAdapter(): NativeAdapter {
     },
     artworkUrl: (url) => url,
     http: fetchTransport(async (url, init) => {
+      if (typeof url === 'string' && /^Win/i.test(navigator.platform)) {
+        const response = await fetchBuiltInStreams(url, init)
+        if (response) return response
+      }
       const { fetch } = await import('@tauri-apps/plugin-http')
       const headers = new Headers(init?.headers)
       headers.set('User-Agent', 'Tandem/0.1 (Desktop)')

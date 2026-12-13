@@ -1,4 +1,6 @@
 mod credentials;
+#[cfg(windows)]
+mod addon_streams;
 mod lan;
 mod lan_media;
 #[cfg(all(windows, target_env = "msvc"))]
@@ -46,6 +48,8 @@ pub fn run() {
         .manage(torrent::TorrentEngineState::default());
     #[cfg(all(windows, target_env = "msvc"))]
     let builder = builder.manage(mpv::MpvState::default());
+    #[cfg(windows)]
+    let builder = builder.manage(addon_streams::Lookups::default());
     let builder = builder.setup(|app| {
         timing::mark("webview-created");
         torrent::warm(app.handle().clone());
@@ -60,6 +64,10 @@ pub fn run() {
     builder
         .invoke_handler(tauri::generate_handler![
             timing::timing_mark,
+            #[cfg(windows)]
+            addon_streams::stream_sources,
+            #[cfg(windows)]
+            addon_streams::cancel_stream_sources,
             telemetry::telemetry_device,
             telemetry::telemetry_send,
             updates::update_prepare,
