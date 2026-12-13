@@ -46,6 +46,8 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+      - name: Test offline playback timing analysis
+        run: python3 -m unittest discover -s scripts -p 'test_*startup*.py'
       - run: pnpm build
 
   windows:
@@ -162,6 +164,11 @@ jobs:
           $endpoint = "${env:RIG_UPLOAD_URL}${separator}name=tandem-windows-smoke.zip"
           & curl.exe -fsS --output NUL --connect-timeout 10 --max-time 120 --retry 2 --request PUT --data-binary "@$archive" --url $endpoint
           if ($LASTEXITCODE -ne 0) { throw 'The screenshots could not be uploaded to the Windows rig.' }
+      - name: Test native source fallback and byte ranges
+        shell: pwsh
+        run: |
+          $env:PATH = "$(Resolve-Path src-tauri/lib);$env:PATH"
+          cargo test --manifest-path src-tauri/Cargo.toml --lib
       - name: Record Windows smoke-test scope
         if: always()
         shell: bash
