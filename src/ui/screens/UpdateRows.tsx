@@ -28,8 +28,8 @@ export function UpdateRows({ updates, state, busy }: {
       {state?.phase === 'downloading' && (
         <div className="settings-row update-download">
           <span>Tandem {state.version}</span>
-          <span className="settings-value">{downloadLabel(state)}</span>
-          {!state.verifying && state.total && <progress aria-label="Update download" value={state.received} max={state.total} />}
+          <span className="settings-value" role={state.verifying ? 'status' : undefined}>{downloadLabel(state)}</span>
+          {!state.verifying && state.total !== undefined && state.total > 0 && <progress aria-label="Update download" value={state.received} max={state.total} />}
         </div>
       )}
       {updates && state?.phase === 'ready' && (
@@ -44,7 +44,7 @@ export function UpdateRows({ updates, state, busy }: {
         </div>
       )}
     </div>
-    {updates && <div className="settings-note update-note" role="status">
+    {updates && <div className="settings-note update-note" role="status" aria-atomic="true">
       {phase === 'error'
         ? <>Update failed. Your version is unchanged. <button type="button" onClick={() => {
           void native.links.open('https://tandem.axolet.com/desktop/index.html').catch(() => undefined)

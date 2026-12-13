@@ -39,6 +39,9 @@ async function desktop(page: Page) {
             if (args.skip === version) return null
             sessionStorage.prepared = 'yes'
             args.progress.onmessage({ version, received: 3, total: 8, verifying: false })
+            window.addEventListener('verifying', () => {
+              args.progress.onmessage({ version, received: 8, total: 8, verifying: true })
+            }, { once: true })
             return new Promise(resolve => window.addEventListener('verified', () => resolve(version), { once: true }))
           }
           if (command === 'update_discard') { sessionStorage.discarded = 'yes'; return }
@@ -107,7 +110,14 @@ test('desktop updates show byte progress, remember Later and recover from a fail
   await page.goto('/#settings')
   await updates.click()
   await expect(page.getByText('37%')).toBeVisible()
+  const progress = page.getByRole('progressbar', { name: 'Update download' })
+  await expect(progress).toHaveJSProperty('position', 3 / 8)
+  await expect(progress).toHaveCSS('height', '8px')
   await shot(page, testInfo, 'progress')
+  await page.evaluate(() => window.dispatchEvent(new Event('verifying')))
+  await expect(page.getByText('Verifying signature…')).toBeVisible()
+  await expect(progress).toHaveCount(0)
+  await expect(page.getByText('Restart to update')).toHaveCount(0)
   await verify()
   await expect(page.getByText('Restart to update')).toBeVisible()
   await shot(page, testInfo, 'ready')
@@ -122,6 +132,9 @@ test('desktop updates show byte progress, remember Later and recover from a fail
   await click('Restart to update')
   await expect(page.getByText(/Your version is unchanged/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Download Tandem' })).toBeVisible()
+  const note = page.locator('.update-note')
+  expect(await note.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(17)
+  expect(await note.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   await shot(page, testInfo, 'error')
   await click('Check for updates')
   await expect(page.getByText('37%')).toBeVisible()
