@@ -1,3 +1,4 @@
+import app from '../../package.json' with { type: 'json' }
 import { Channel, invoke } from '@tauri-apps/api/core'
 import type { Preferences } from './preferences'
 import { localPreferences } from './preferences'
@@ -71,6 +72,21 @@ export class DesktopUpdates {
     void this.bridge.discard(current).catch(() => undefined)
   }
 
+  // A manual install can advance the app while leaving Later in WebView
+  // storage. Only keep a dismissal for a future stable desktop release.
+  private postponed() {
+    const saved = this.preferences.get(laterKey)
+    if (!saved) return null
+    if (/^(0|[1-9]\d{0,8})(\.(0|[1-9]\d{0,8})){2}$/.test(saved)) {
+      const current = app.version.split('.').map(Number)
+      const parts = saved.split('.').map(Number)
+      const first = parts.findIndex((value, i) => value !== current[i])
+      if (first >= 0 && parts[first] > current[first]) return saved
+    }
+    this.preferences.remove(laterKey)
+    return null
+  }
+
   async check(manual = true) {
     const phase = this.state.phase
     if (phase === 'installing' || phase === 'checking' || phase === 'downloading' || phase === 'ready') return
@@ -82,7 +98,7 @@ export class DesktopUpdates {
     }
     const request = ++this.request
     this.show({ phase: 'checking' })
-    const skip = manual ? null : this.preferences.get(laterKey)
+    const skip = manual ? null : this.postponed()
     try {
       const version = await this.bridge.prepare(request, skip, (progress) => {
         if (request === this.request && ['checking', 'downloading'].includes(this.state.phase)) {
@@ -90,8 +106,8 @@ export class DesktopUpdates {
         }
       })
       if (request !== this.request) return
+      if (version || manual) this.preferences.remove(laterKey)
       if (version) {
-        this.preferences.remove(laterKey)
         this.show({ phase: 'ready', version })
       } else {
         this.show(skip ? { phase: 'later', version: skip } : { phase: 'current' })

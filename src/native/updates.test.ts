@@ -1,3 +1,4 @@
+import app from '../../package.json' with { type: 'json' }
 import { afterEach, expect, test, vi } from 'vitest'
 import { DesktopUpdates } from './updates'
 import type { UpdateBridge } from './updates'
@@ -15,7 +16,7 @@ function setup() {
     set: (name, value) => store.set(name, value),
     remove: (name) => store.delete(name),
   })
-  return { bridge, open, updates: open() }
+  return { bridge, store, open, updates: open() }
 }
 
 afterEach(() => { vi.useRealTimers() })
@@ -61,13 +62,14 @@ test('starting playback cancels work and late native results cannot replace a ne
 
 test('Later discards the package and skips only that version on the next launch', async () => {
   const { updates, open, bridge } = setup()
-  bridge.prepare.mockResolvedValueOnce('0.2.0')
+  const future = (Number(app.version.split('.')[0]) + 1) + '.0.0'
+  bridge.prepare.mockResolvedValueOnce(future)
   await updates.check()
   updates.later()
   expect(bridge.discard).toHaveBeenCalledOnce()
   const reopened = open()
   await reopened.check(false)
-  expect(bridge.prepare).toHaveBeenLastCalledWith(1, '0.2.0', expect.any(Function))
+  expect(bridge.prepare).toHaveBeenLastCalledWith(1, future, expect.any(Function))
   expect(reopened.snapshot().phase).toBe('later')
   bridge.prepare.mockResolvedValueOnce('0.2.0')
   await reopened.check()
@@ -90,4 +92,25 @@ test('a verification or install error leaves no pending restart and a later chec
   expect(updates.snapshot().phase).toBe('error')
   await updates.check()
   expect(updates.snapshot().phase).toBe('ready')
+})
+
+test.each([app.version, '0.0.0', '0.bad.1'])('a stale Later entry for %s does not mask an up-to-date install', async (saved) => {
+  const { store, bridge, updates } = setup()
+  store.set('update-later', saved)
+  await updates.check(false)
+  expect(bridge.prepare).toHaveBeenCalledWith(1, null, expect.any(Function))
+  expect(updates.snapshot().phase).toBe('current')
+  expect(store.has('update-later')).toBe(false)
+})
+
+test('a manual check clears a withdrawn update only after a successful response', async () => {
+  const { store, bridge, updates } = setup()
+  store.set('update-later', '99.0.0')
+  bridge.prepare.mockRejectedValueOnce(new Error('offline'))
+  await updates.check()
+  expect(store.get('update-later')).toBe('99.0.0')
+  await updates.check()
+  expect(store.has('update-later')).toBe(false)
+  await updates.check(false)
+  expect(updates.snapshot().phase).toBe('current')
 })

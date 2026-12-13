@@ -11,7 +11,7 @@ const baseURL = process.env.TANDEM_URL ?? 'http://127.0.0.1:1420'
 
 export default defineConfig({
   testDir: './tests',
-  testMatch: /(?:screenshots|rooms)\.spec\.ts/,
+  testMatch: /(?:screenshots|rooms|desktop)\.spec\.ts/,
   outputDir: 'test-results',
   timeout: 90_000,
   expect: { timeout: 15_000 },
