@@ -115,11 +115,8 @@ pub async fn stream_sources(
     path: String,
 ) -> Result<Option<StreamList>, ()> {
     let uri = endpoint(&path).ok_or(())?;
-    // Preserve the plugin's proxy configuration. A diagnostic switch permits
-    // comparison on a single installer without changing any saved preferences.
-    if Matcher::from_system().intercept(&uri).is_some()
-        || (crate::timing::enabled() && std::env::var("TANDEM_SOURCE_TEST").as_deref() == Ok("serial"))
-    {
+    // Keep requests that require a system proxy on the normal HTTP plugin.
+    if Matcher::from_system().intercept(&uri).is_some() {
         return Ok(None);
     }
     let (cancel, stopped) = oneshot::channel();
@@ -167,6 +164,28 @@ mod tests {
         let start = time::Instant::now();
         assert_eq!(time::timeout(Duration::from_secs(2), dial).await.unwrap().unwrap(), 2);
         assert!(start.elapsed() >= STAGGER);
+    }
+
+    #[tokio::test]
+    async fn dropping_the_lookup_cancels_pending_connections() {
+        let (started, ready) = oneshot::channel();
+        let (guard, dropped) = oneshot::channel::<()>();
+        let task = tokio::spawn(async move {
+            let signals = Mutex::new(Some((started, guard)));
+            race(vec![pair()[0]], |addr| {
+                let (started, guard) = signals.lock().unwrap().take().unwrap();
+                async move {
+                    let _guard = guard;
+                    started.send(()).unwrap();
+                    std::future::pending::<()>().await;
+                    Ok(addr)
+                }
+            }).await
+        });
+        ready.await.unwrap();
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert!(time::timeout(Duration::from_secs(2), dropped).await.unwrap().is_err());
     }
 
     #[tokio::test]

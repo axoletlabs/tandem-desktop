@@ -37,6 +37,8 @@ test('leaves other requests and configured addons on the plugin', async () => {
     expect(await fetchBuiltInStreams(other)).toBeNull()
   }
   expect(await fetchBuiltInStreams(url, { method: 'POST' })).toBeNull()
+  expect(await fetchBuiltInStreams(url, { credentials: 'include' })).toBeNull()
+  expect(await fetchBuiltInStreams(url, { credentials: 'same-origin' })).toBeNull()
   expect(await fetchBuiltInStreams(url, { headers: { Authorization: 'private' } })).toBeNull()
   expect(call).not.toHaveBeenCalled()
   call.mockResolvedValue(null)
@@ -54,5 +56,15 @@ test('cancels the matching lookup and ignores a late completion', async () => {
   resolve({ status: 200, body: '{}' })
   await expect(lookup).rejects.toMatchObject({ name: 'AbortError' })
   await expect(fetchBuiltInStreams(url, { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' })
+  expect(call).toHaveBeenCalledTimes(2)
+})
+
+test('an aborted command keeps the caller’s reason even if the native lookup rejects', async () => {
+  const controller = new AbortController()
+  const reason = new Error('left detail')
+  call.mockRejectedValueOnce(null).mockResolvedValue(undefined)
+  const lookup = fetchBuiltInStreams(url, { signal: controller.signal })
+  controller.abort(reason)
+  await expect(lookup).rejects.toBe(reason)
   expect(call).toHaveBeenCalledTimes(2)
 })

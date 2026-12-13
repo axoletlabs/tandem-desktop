@@ -5,7 +5,8 @@ import { addonOrigins } from '../core/stremio/defaultAddons'
 // Leave configured addon URLs, credentials and proxy handling to plugin-http.
 export async function fetchBuiltInStreams(url: string, init?: RequestInit): Promise<Response | null> {
   if (!url.startsWith(addonOrigins.torrentio + '/stream/') ||
-      (init?.method ?? 'GET') !== 'GET' || init?.body != null) return null
+      (init?.method ?? 'GET') !== 'GET' || init?.body != null ||
+      (init?.credentials !== undefined && init.credentials !== 'omit')) return null
   const path = url.slice(addonOrigins.torrentio.length)
   if (!/^\/stream\/(movie|series|anime)\/[a-zA-Z0-9:_-]+\.json$/.test(path)) return null
   const headers = new Headers(init?.headers)
@@ -21,6 +22,9 @@ export async function fetchBuiltInStreams(url: string, init?: RequestInit): Prom
     signal?.throwIfAborted()
     if (!result) return null
     return new Response(result.body || null, { status: result.status })
+  } catch (error) {
+    signal?.throwIfAborted()
+    throw error
   } finally {
     signal?.removeEventListener('abort', cancel)
   }
