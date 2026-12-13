@@ -81,6 +81,7 @@ def analyze(lines):
     ready = next((ms for ms, name, args in window if name == 'probe' and args.get('ready') == 'true'), None)
     return {
         'candidate': candidate, 'piece_bytes': int(file['piece_size']), 'file_bytes': int(file['size']),
+        'file_offset': int(file['offset']),
         'metadata_relative_ms': None if metadata is None else metadata - start,
         'frame_ms': frame - start,
         'stages_ms': {
