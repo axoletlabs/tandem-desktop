@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Episode, MediaType, MetaDetail, MetaPreview, StreamSource } from '../../core/models/stremio'
 import { sourceForStream } from '../../core/playback/source'
 import type { PlayableTitle } from '../../core/playback/source'
-import { mediaItemFromPreview, progressKey } from '../../core/library/stremioLibrary'
+import { continueFraction, mediaItemFromPreview, progressKey } from '../../core/library/stremioLibrary'
 import type { ContinueItem, MediaItem } from '../../core/library/stremioLibrary'
 import type { CatalogRepository } from '../../core/stremio/catalogRepository'
 import { mark } from '../../native/timing'
@@ -153,7 +153,7 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
   const item = mediaItemFromPreview(detail, detail.videos)
   const key = progressKey(detail.id, selected ?? null)
   const watched = library.watched.has(key)
-  const resume = library.progress.find((entry) => progressKey(entry.item.id, entry.episode) === key)
+  const resume = library.progress.find((entry) => progressKey(entry.item.id, entry.episode) === key && continueFraction(entry) < .95)
   const rating = detail.imdbRating?.trim() || undefined
   const imdb = detail.id.startsWith('tt')
   const facts = [detail.type === 'series' ? 'Series' : 'Movie', detail.releaseInfo, detail.runtime].filter((value): value is string => Boolean(value))

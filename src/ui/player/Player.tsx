@@ -1,3 +1,5 @@
+import { playbackCheckpoints } from '../../core/library/playbackProgress'
+import type { Checkpoint } from '../../core/library/playbackProgress'
 import { observePlayback } from '../../native/telemetry'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
@@ -39,7 +41,7 @@ interface PlayerProps {
   onRoom: () => void
   onBrowseRequest: (movie: MovieRequest) => void
   onSource: (source: StreamSource, title: PlayableTitle) => string | void
-  onCheckpoint?: (selection: PlayableTitle, state: VideoState) => void
+  onCheckpoint?: (selection: PlayableTitle, state: Checkpoint) => void
 }
 
 interface ReadySource {
@@ -108,8 +110,7 @@ export function Player(props: PlayerProps) {
     let unsubscribe: (() => void) | undefined
     let stopMeter: (() => void) | undefined
     let statusTimer: number | undefined
-    let checkpointTimer: number | undefined
-    let lastCheckpoint = ''
+    const nextCheckpoint = playbackCheckpoints()
     let prepared = false
     initialSync.current = true
     loadedMedia.current = undefined
@@ -141,14 +142,10 @@ export function Player(props: PlayerProps) {
       statusTimer = window.setTimeout(() => { void readTorrent(id) }, 1_000)
     }
 
-    function checkpoint() {
-      if (guest || !selection.library || !open || !onCheckpoint) return
-      const current = open.getState()
-      if (!current.ready || current.duration <= 0) return
-      const stamp = `${Math.floor(current.position)}|${current.ended}`
-      if (lastCheckpoint === stamp) return
-      lastCheckpoint = stamp
-      onCheckpoint(selection, current)
+    function checkpoint(current: VideoState, closing = false) {
+      if (guest || !selection.library || !onCheckpoint) return
+      const progress = nextCheckpoint(current, closing)
+      if (progress) onCheckpoint(selection, progress)
     }
 
     async function prepare() {
@@ -187,9 +184,8 @@ export function Player(props: PlayerProps) {
         unsubscribe = next.subscribe(() => {
           const current = next.getState()
           setState(current)
-          if (current.ended) checkpoint()
+          checkpoint(current)
         })
-        if (!guest && selection.library) checkpointTimer = window.setInterval(checkpoint, 15_000)
         next.setVolume(savedVolume())
         next.setSubtitleStyle(currentStyle.current)
         const subtitleOptions = await subtitles
@@ -219,8 +215,7 @@ export function Player(props: PlayerProps) {
       abort.abort()
       unsubscribe?.()
       stopMeter?.()
-      window.clearInterval(checkpointTimer)
-      checkpoint()
+      if (open) checkpoint(open.getState(), true)
       const previous = room.getSession().lastState
       if (host && prepared && previous && open?.getState().playing) {
         room.broadcast({ ...previous, position: open.getState().position, playing: false, seq: nextSequence() })

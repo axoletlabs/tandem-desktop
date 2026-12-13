@@ -161,7 +161,7 @@ test('roughly a minute of real playback becomes one watch event of whole seconds
 
   telemetry.playerTick(true)
   for (let ms = 500; ms <= 60_000; ms += 500) {
-    vi.setSystemTime(base + ms)
+    vi.advanceTimersByTime(500)
     telemetry.playerTick(true)
   }
   await telemetry.flush()
@@ -170,14 +170,14 @@ test('roughly a minute of real playback becomes one watch event of whole seconds
   telemetry.playerTick(false)
   vi.setSystemTime(base + 600_000)
   telemetry.playerTick(true)
-  vi.setSystemTime(base + 600_500)
+  vi.advanceTimersByTime(500)
   telemetry.playerTick(true)
   telemetry.playerTick(false)
   vi.setSystemTime(base + 700_000)
   telemetry.playerTick(true)
-  vi.setSystemTime(base + 705_000)
+  vi.advanceTimersByTime(5_000)
   telemetry.playerTick(true)
-  vi.setSystemTime(base + 705_500)
+  vi.advanceTimersByTime(500)
   telemetry.playerTick(true)
   await telemetry.flush()
   expect(batches).toHaveLength(1)
@@ -413,4 +413,18 @@ test('the Android-compatible batch shape matches the shared fixture', async () =
   expect(batches).toEqual([fixture.batch])
   expect(saved.get('tandem.telemetry.queue')).toBe('[]')
   expect(saved.get('tandem.telemetry.install')).toBe(fixture.install)
+})
+
+test('watch seconds use elapsed time even when the desktop wall clock changes', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(base)
+  const { telemetry, batches } = harness()
+  telemetry.playerTick(true)
+  for (let tick = 1; tick <= 120; tick++) {
+    if (tick === 61) vi.setSystemTime(base - 3_600_000)
+    vi.advanceTimersByTime(500)
+    telemetry.playerTick(true)
+  }
+  await telemetry.flush()
+  expect(batches[0]?.events).toEqual([{ k: 'watch', s: 60, at: base - 3_570_000 }])
 })

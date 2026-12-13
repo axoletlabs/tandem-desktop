@@ -7,5 +7,13 @@
   "inLibrary": false,
   "watched": ["tt2934286:1:1", "tt2934286:1:2", "tt2934286:1:3", "tt2934286:1:4", "tt2934286:1:5"],
   "resumeKey": "tt2934286|S1E6",
-  "resumeMs": 12345
+  "resumeMs": 12345,
+  "completion": [
+    { "durationMs": 7200000, "positionMs": 6840000, "ended": false, "watched": false },
+    { "durationMs": 7200000, "positionMs": 7179999, "ended": false, "watched": false },
+    { "durationMs": 7200000, "positionMs": 7180000, "ended": false, "watched": true },
+    { "durationMs": 90000, "positionMs": 70000, "ended": false, "watched": true },
+    { "durationMs": 7200000, "positionMs": 0, "ended": true, "watched": true },
+    { "durationMs": 0, "positionMs": 0, "ended": true, "watched": false }
+  ]
 }

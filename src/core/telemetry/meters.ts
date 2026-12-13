@@ -38,13 +38,13 @@ export class RoomMeter {
  */
 export class WatchMeter {
   private accumulatedMs = 0
-  private lastTickAt = 0
+  private lastTickAt?: number
 
   constructor(private readonly reportEveryMs: number = 60_000) {}
 
   /** Whole seconds to report, or 0 while the minute is still filling up. */
   tick(nowMs: number): number {
-    if (this.lastTickAt !== 0) {
+    if (this.lastTickAt !== undefined) {
       const gap = nowMs - this.lastTickAt
       if (gap >= 1 && gap <= maxTickGapMs) this.accumulatedMs += gap
     }
@@ -57,7 +57,7 @@ export class WatchMeter {
 
   /** The player stopped: the next playing tick starts a fresh stretch. */
   pause(): void {
-    this.lastTickAt = 0
+    this.lastTickAt = undefined
   }
 }
 

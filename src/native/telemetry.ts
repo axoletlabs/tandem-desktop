@@ -1,3 +1,4 @@
+import { playbackFinished } from '../core/library/playbackProgress'
 import { invoke } from '@tauri-apps/api/core'
 import app from '../../package.json' with { type: 'json' }
 import { Telemetry } from '../core/telemetry'
@@ -66,7 +67,7 @@ export function observePlayback(meter: Telemetry | undefined, video: Pick<VideoC
       lastPlay.set(meter, key)
       meter.play(media.type)
     }
-    if (!finished && state.duration > 0 && (state.ended || state.position >= state.duration - 20)) {
+    if (!finished && playbackFinished(state)) {
       finished = true
       meter.watched(media.type)
     }

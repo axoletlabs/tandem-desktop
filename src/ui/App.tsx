@@ -9,7 +9,7 @@ import type { MouseEvent } from 'react'
 import type { Episode, MetaDetail, MetaPreview, StreamSource } from '../core/models/stremio'
 import { mediaUrl, playbackSourceKey, roomStreamError, sourceForRoom, sourceForStream, videoSubtitles } from '../core/playback/source'
 import type { PlayableTitle } from '../core/playback/source'
-import type { VideoState } from '../core/playback/video'
+import type { Checkpoint } from '../core/library/playbackProgress'
 import { mediaItemFromPreview, progressKey } from '../core/library/stremioLibrary'
 import type { ContinueItem, MediaItem } from '../core/library/stremioLibrary'
 import type { MovieRequest } from '../core/room/roomModels'
@@ -128,19 +128,19 @@ export function App() {
     }
   }, [services])
 
-  const checkpoint = useCallback((title: PlayableTitle, state: VideoState) => {
+  const checkpoint = useCallback((title: PlayableTitle, state: Checkpoint) => {
     if (!title.library) return
     const { item, episode } = title.library
     const key = progressKey(item.id, episode)
     const previous = services.library.entryFor(item.id, episode)
-    const finished = state.ended || state.position / state.duration >= .95
-    if (finished) {
+    if (state.finished) {
       services.library.finishProgress(key)
       services.library.markWatched(key)
       pushItem(item, { clearProgress: true })
       return
     }
-    services.library.saveProgress(item, episode, Math.round(state.position * 1_000), Math.round(state.duration * 1_000))
+    services.library.saveProgress(item, episode, state.positionMs, state.durationMs)
+    if (!state.sync) return
     const progress = services.library.entryFor(item.id, episode)
     if (progress || previous) pushItem(item, { progress, clearProgress: !progress })
   }, [pushItem, services])

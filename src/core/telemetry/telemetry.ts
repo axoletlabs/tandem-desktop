@@ -95,9 +95,9 @@ export class Telemetry {
       this.meter.pause()
       return
     }
-    const now = Date.now()
-    const seconds = this.meter.tick(now)
-    if (seconds > 0) this.record({ k: 'watch', s: seconds, at: now })
+    // Match Android elapsedRealtime for intervals, wall time for the event.
+    const seconds = this.meter.tick(performance.now())
+    if (seconds > 0) this.record({ k: 'watch', s: seconds, at: Date.now() })
   }
 
   /** A title started playing. `type` is movie or series, never which one. */
