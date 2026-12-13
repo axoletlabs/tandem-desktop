@@ -1,18 +1,44 @@
 # Tandem for desktop
 
+Browse, play and watch together, on Windows.
+
 Tandem for Windows, built with Tauri, React and TypeScript: Stremio catalogs, sources and library, plus watch-together rooms over LAN or the relay. The Android app is the reference for behaviour and design.
 
 [Download for Windows x64](https://tandem.axolet.com/desktop/index.html). Tandem checks for signed updates when idle. Open Settings → Updates to check manually or restart after the download.
 
-## Usage counts
+## What it does
+
+- Discover browses catalogs from the Stremio addons you add.
+- Sources ranks the available streams for a title and plays them without a separate torrent app.
+- Library keeps what you save.
+- Together hosts watch-together rooms on your local network or through the Tandem relay, and joins rooms started on Android.
+- Addons manages the Stremio addons Tandem uses.
+
+## Quick start
+
+1. Download the Windows x64 installer from [tandem.axolet.com/desktop](https://tandem.axolet.com/desktop/index.html).
+2. Run it. The installer is per-user, so no administrator rights are needed.
+3. Add your Stremio addons under Addons, or open a Together invite from a friend.
+
+## Addons and sources
+
+Catalogs and streams come from the Stremio addons you choose to add. Tandem is a client: it hosts and provides no media of its own, and what you add and play is up to you.
+
+## What the app sends
 
 The Windows app sends an installation UUID, app version, Windows version, architecture, GPU model when available, screen size, display density and language to Tandem. Events count opens, seconds playing, starts and finishes by movie or series, and room duration by role. The app excludes titles, links, room codes, account details and file paths. Offline events stay in a capped queue in the app profile until delivery.
+
+## Security
+
+Report a suspected vulnerability privately: Security tab, then Report a vulnerability. See [SECURITY.md](SECURITY.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE).
 
 ## Publish a Windows release
 
 Keep the versions in package.json, src-tauri/Cargo.toml and src-tauri/tauri.conf.json in sync. Push a matching stable tag such as `v0.1.2`. Windows CI uploads the per-user NSIS installer, its version-bound signature and latest.json to the relay inbox. On the publish host with Python 3 and cryptography, run `python3 scripts/publish-desktop.py <installer> <signature> <manifest>` with the three matching inbox paths. The script verifies the embedded public key against the signature, refuses rollbacks, and replaces the feed last.
-
-MIT licensed, will be open sourced.
 
 ## Browser development
 
