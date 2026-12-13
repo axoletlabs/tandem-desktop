@@ -779,6 +779,14 @@ test('player switches audio selections and previews a seek without jumping', asy
   await expect(player.locator('video')).toHaveJSProperty('muted', true)
   await page.keyboard.press('m')
   await expect(player.locator('video')).toHaveJSProperty('muted', false)
+  // The browser queues volumechange. Two shortcuts can arrive before it fires.
+  const muted = await player.locator('video').evaluate((video: HTMLVideoElement) => {
+    return [1, 2].map(() => {
+      video.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', bubbles: true }))
+      return video.muted
+    })
+  })
+  expect(muted).toEqual([true, false])
   await seek.focus()
   await page.keyboard.down('ArrowRight')
   await expect(player.locator('.player-seek-bubble')).toHaveText('0:11')

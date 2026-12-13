@@ -292,7 +292,11 @@ export function createHtmlVideo(video: HTMLVideoElement, fetcher: VideoFetcher =
     },
     setRate(rate) { video.playbackRate = rate },
     setVolume(volume) { video.volume = Math.min(1, Math.max(0, volume)) },
-    setMuted(muted) { video.muted = muted },
+    setMuted(muted) {
+      video.muted = muted
+      // A second shortcut can read getState() before the queued volumechange.
+      if (state.muted !== video.muted) publish()
+    },
     selectTrack,
     setSubtitleStyle,
     close() {
