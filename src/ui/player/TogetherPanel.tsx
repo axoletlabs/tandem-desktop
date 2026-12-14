@@ -25,10 +25,12 @@ export function TogetherPanel({ session, onClose, onResync, onOpenRoom, onAnswer
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useId()
   const live = session.phase === 'live'
-  const guest = session.role === 'guest'
-  const host = session.role === 'host'
-  const roleLabel = session.role === 'host' ? 'Host' : guest ? 'Guest' : undefined
-  const people = session.participants.length
+  // A terminal session can retain the last roster when the player opens again for solo playback.
+  const active = live || session.phase === 'connecting' || session.phase === 'reconnecting'
+  const guest = active && session.role === 'guest'
+  const host = active && session.role === 'host'
+  const roleLabel = host ? 'Host' : guest ? 'Guest' : undefined
+  const people = active ? session.participants.length : 0
   const meta = [roleLabel, people > 0 ? `${people} in the room` : undefined].filter(Boolean).join(' · ')
   const drift = synced === false && live
 
@@ -95,7 +97,7 @@ export function TogetherPanel({ session, onClose, onResync, onOpenRoom, onAnswer
             </ul>
           )}
 
-          {onAnswerRequest && session.requests.length > 0 && (
+          {host && onAnswerRequest && session.requests.length > 0 && (
             <ul className="together-requests" aria-label="Guest requests">
               {session.requests.map((request) => (
                 <li key={request.id}>
