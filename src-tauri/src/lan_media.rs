@@ -56,21 +56,25 @@ pub struct LanMediaLease {
     url: String,
 }
 
-struct RouteState {
-    token: String,
+/// One proxy's fixed upstream and limits. The "Use my computer" server mounts the same
+/// [`forward`] handler for a phone's torrent stream; it never listens on its own.
+pub(crate) struct RouteState {
+    pub(crate) token: String,
     source: reqwest::Url,
     client: reqwest::Client,
     slots: Arc<Semaphore>,
     cancel: watch::Receiver<bool>,
 }
 
-#[tauri::command]
-pub async fn lan_media_open(
-    url: String,
-    host: String,
-    state: State<'_, LanMedia>,
-) -> Result<LanMediaLease, String> {
-    let source = upstream_url(&url)?;
+/// A prepared range proxy: callers mount [`forward`] on their own listener.
+pub(crate) struct Proxy {
+    pub(crate) route: Arc<RouteState>,
+    /// Turning this on ends every request the proxy is serving.
+    pub(crate) cancel: watch::Sender<bool>,
+}
+
+pub(crate) fn proxy(url: &str, token: String) -> Result<Proxy, String> {
+    let source = upstream_url(url)?;
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::limited(5))
@@ -84,6 +88,27 @@ pub async fn lan_media_open(
         .read_timeout(READ_TIMEOUT)
         .build()
         .map_err(|_| "The media source could not be prepared.".to_string())?;
+    let (cancel, cancel_rx) = watch::channel(false);
+    Ok(Proxy {
+        route: Arc::new(RouteState {
+            token,
+            source,
+            client,
+            slots: Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
+            cancel: cancel_rx,
+        }),
+        cancel,
+    })
+}
+
+#[tauri::command]
+pub async fn lan_media_open(
+    url: String,
+    host: String,
+    state: State<'_, LanMedia>,
+) -> Result<LanMediaLease, String> {
+    let id = Uuid::new_v4().to_string();
+    let proxy = proxy(&url, id.clone())?;
 
     let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))
         .await
@@ -93,20 +118,11 @@ pub async fn lan_media_open(
         .map_err(|_| "Could not start the LAN media share.".to_string())?
         .port();
 
-    let id = Uuid::new_v4().to_string();
-    let (cancel, cancel_rx) = watch::channel(false);
-    let route = Arc::new(RouteState {
-        token: id.clone(),
-        source,
-        client,
-        slots: Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
-        cancel: cancel_rx.clone(),
-    });
     let app = Router::new()
         .route("/stream/{token}", any(stream))
-        .with_state(route);
+        .with_state(proxy.route.clone());
 
-    let mut shutdown = cancel_rx;
+    let mut shutdown = proxy.route.cancel.clone();
     let server = tauri::async_runtime::spawn(async move {
         let _ = axum::serve(listener, app)
             .with_graceful_shutdown(async move {
@@ -118,7 +134,7 @@ pub async fn lan_media_open(
     state.leases.lock().unwrap().insert(
         id.clone(),
         Lease {
-            cancel,
+            cancel: proxy.cancel,
             server,
         },
     );
@@ -151,6 +167,16 @@ pub async fn lan_media_close(
 async fn stream(
     AxumState(state): AxumState<Arc<RouteState>>,
     Path(token): Path<String>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    forward(state, &token, method, headers).await
+}
+
+/// Answers one media request for `state`, as long as `token` is that proxy's own.
+pub(crate) async fn forward(
+    state: Arc<RouteState>,
+    token: &str,
     method: Method,
     headers: HeaderMap,
 ) -> Response {

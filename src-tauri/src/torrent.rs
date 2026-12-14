@@ -12,6 +12,10 @@
 //!
 //! Stream URLs are loopback-only and carry no credentials. Never relay them to a room guest:
 //! the relay shares the magnet parameters (info hash and trackers) instead.
+//!
+//! The "Use my computer" server (`computer.rs`) drives the same four steps for a paired phone
+//! through [`engine`], [`open`], [`activate`], [`status`] and [`stop`], which take the runtime
+//! rather than a Tauri `State`.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -47,7 +51,7 @@ pub struct TorrentEngineState {
     runtime: tokio::sync::Mutex<Option<Arc<TorrentRuntime>>>,
 }
 
-struct TorrentRuntime {
+pub(crate) struct TorrentRuntime {
     session: Arc<Session>,
     directory: PathBuf,
     lookups: tokio::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>,
@@ -79,21 +83,22 @@ impl TorrentLeases {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TorrentSessionResponse {
-    id: String,
-    base_url: String,
+    pub(crate) id: String,
+    /// `http://127.0.0.1:<port>/torrents/<id>`; empty until a file is activated.
+    pub(crate) base_url: String,
     info_hash: String,
     name: Option<String>,
-    files: Vec<TorrentFileResponse>,
+    pub(crate) files: Vec<TorrentFileResponse>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TorrentFileResponse {
-    index: usize,
-    name: String,
-    path: String,
-    length: u64,
-    is_pad: bool,
+    pub(crate) index: usize,
+    pub(crate) name: String,
+    pub(crate) path: String,
+    pub(crate) length: u64,
+    pub(crate) is_pad: bool,
 }
 
 #[derive(Serialize)]
@@ -152,9 +157,19 @@ pub async fn torrent_start(
     if let Some(file_idx) = file_idx {
         return activate(&runtime, file_idx, id.as_deref(), candidate).await;
     }
+    open(&runtime, &magnet, candidate, open_key.as_deref()).await
+}
 
+/// Phase one: resolve the metadata and keep the descriptor under a new lease, or share the
+/// torrent when it is already in the session. Only [`activate`] starts a stream.
+pub(crate) async fn open(
+    runtime: &Arc<TorrentRuntime>,
+    magnet: &str,
+    candidate: u8,
+    open_key: Option<&str>,
+) -> Result<TorrentSessionResponse, String> {
     trace("session-ready", candidate);
-    let hash = Magnet::parse(&magnet)
+    let hash = Magnet::parse(magnet)
         .map_err(|_| "That source has an invalid info hash.".to_string())?
         .as_id20()
         .ok_or_else(|| "That source has an invalid info hash.".to_string())?;
@@ -170,10 +185,10 @@ pub async fn torrent_start(
         list_only: true,
         ..Default::default()
     };
-    let key = open_key.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let key = open_key.map(str::to_owned).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let (cancel, cancelled) = tokio::sync::oneshot::channel();
     runtime.lookups.lock().await.insert(key.clone(), cancel);
-    let lookup = runtime.session.add_torrent(AddTorrent::from_url(magnet.as_str()), Some(options));
+    let lookup = runtime.session.add_torrent(AddTorrent::from_url(magnet), Some(options));
     let timeout = if candidate == 0 { METADATA_TIMEOUT } else { PRELOAD_TIMEOUT };
     let result = tokio::select! {
         _ = cancelled => {
@@ -233,7 +248,13 @@ pub async fn torrent_status(
     state: State<'_, TorrentEngineState>,
     id: String,
 ) -> Result<TorrentStatusResponse, String> {
-    let runtime = current(&state).await?;
+    status(&current(&state).await?, &id).await
+}
+
+pub(crate) async fn status(
+    runtime: &Arc<TorrentRuntime>,
+    id: &str,
+) -> Result<TorrentStatusResponse, String> {
     let lease: u64 = id
         .parse()
         .map_err(|_| "The torrent session is invalid.".to_string())?;
@@ -293,6 +314,10 @@ pub async fn torrent_stop(
     let Some(runtime) = current(&state).await.ok() else {
         return Ok(());
     };
+    stop(&runtime, &id).await
+}
+
+pub(crate) async fn stop(runtime: &Arc<TorrentRuntime>, id: &str) -> Result<(), String> {
     let Ok(lease) = id.parse::<u64>() else {
         return Ok(());
     };
@@ -314,7 +339,7 @@ pub async fn torrent_stop(
     Ok(())
 }
 
-async fn activate(
+pub(crate) async fn activate(
     runtime: &Arc<TorrentRuntime>,
     file_idx: usize,
     id: Option<&str>,
@@ -484,7 +509,7 @@ fn describe(
     })
 }
 
-async fn engine(
+pub(crate) async fn engine(
     app: &AppHandle,
     state: &TorrentEngineState,
 ) -> Result<Arc<TorrentRuntime>, String> {

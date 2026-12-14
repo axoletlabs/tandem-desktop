@@ -1,6 +1,7 @@
 mod credentials;
 #[cfg(windows)]
 mod addon_streams;
+mod computer;
 mod lan;
 mod lan_media;
 #[cfg(all(windows, target_env = "msvc"))]
@@ -43,6 +44,7 @@ pub fn run() {
                 .build(),
         )
         .manage(updates::Updates::default())
+        .manage(computer::ComputerState::default())
         .manage(lan::LanSockets::default())
         .manage(lan_media::LanMedia::default())
         .manage(torrent::TorrentEngineState::default());
@@ -76,6 +78,11 @@ pub fn run() {
             credentials::stremio_credential_read,
             credentials::stremio_credential_save,
             credentials::stremio_credential_clear,
+            computer::computer_start,
+            computer::computer_stop,
+            computer::computer_info,
+            computer::computer_new_code,
+            computer::computer_forget_phones,
             lan::room_socket_listen,
             lan::room_socket_stop_listener,
             lan::room_socket_connect,
@@ -122,7 +129,10 @@ pub fn run() {
         .expect("error while building Tandem")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
-                tauri::async_runtime::block_on(torrent::shutdown(&app.state::<torrent::TorrentEngineState>()));
+                tauri::async_runtime::block_on(async {
+                    computer::shutdown(&app.state::<computer::ComputerState>()).await;
+                    torrent::shutdown(&app.state::<torrent::TorrentEngineState>()).await;
+                });
             }
         });
 }

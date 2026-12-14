@@ -252,7 +252,8 @@ async fn run_socket(
     }
 }
 
-fn lan_address() -> Option<Ipv4Addr> {
+/// The IPv4 address phones on the same Wi-Fi can reach this computer on.
+pub(crate) fn lan_address() -> Option<Ipv4Addr> {
     let default_address = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok().and_then(|socket| {
         socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
         match socket.local_addr().ok()?.ip() {
