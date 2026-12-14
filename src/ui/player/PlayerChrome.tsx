@@ -15,6 +15,8 @@ export interface PlayerChromeProps {
   hostPlaying?: boolean
   visible: boolean
   canPictureInPicture: boolean
+  canFullscreen?: boolean
+  showAudioTrack?: boolean
   fullscreen: boolean
   pictureInPicture: boolean
   showSources: boolean
@@ -34,7 +36,8 @@ export interface PlayerChromeProps {
 const seekKeys = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
 
 export function PlayerChrome({
-  title, state, guest, hostPlaying, visible, canPictureInPicture, fullscreen, pictureInPicture, showSources, showTransport,
+  title, state, guest, hostPlaying, visible, canPictureInPicture, canFullscreen = true, showAudioTrack = true,
+  fullscreen, pictureInPicture, showSources, showTransport,
   onBack, onPlayToggle, onSeek, onMute, onVolume, onFullscreen, onPictureInPicture, onTracks, onTogether, onSources,
 }: PlayerChromeProps) {
   const [scrub, setScrub] = useState<number | null>(null)
@@ -213,11 +216,13 @@ export function PlayerChrome({
               <Subtitles size={18} aria-hidden="true" />
               <span>Subtitles</span>
             </button>
-            <button type="button" className="player-tab" aria-label="Audio" aria-haspopup="dialog" onClick={() => onTracks('audio')}>
-              <AudioLines size={18} aria-hidden="true" />
-              <span>Audio</span>
-            </button>
-            <span className="player-divider" aria-hidden="true" />
+            {showAudioTrack && (
+              <button type="button" className="player-tab" aria-label="Audio" aria-haspopup="dialog" onClick={() => onTracks('audio')}>
+                <AudioLines size={18} aria-hidden="true" />
+                <span>Audio</span>
+              </button>
+            )}
+            {(canPictureInPicture || canFullscreen) && <span className="player-divider" aria-hidden="true" />}
             {canPictureInPicture && (
               <button
                 type="button"
@@ -229,15 +234,17 @@ export function PlayerChrome({
                 <PictureInPicture2 size={20} aria-hidden="true" />
               </button>
             )}
-            <button
-              type="button"
-              className="player-icon"
-              aria-label={fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-              aria-pressed={fullscreen}
-              onClick={onFullscreen}
-            >
-              {fullscreen ? <Minimize size={20} aria-hidden="true" /> : <Maximize size={20} aria-hidden="true" />}
-            </button>
+            {canFullscreen && (
+              <button
+                type="button"
+                className="player-icon"
+                aria-label={fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                aria-pressed={fullscreen}
+                onClick={onFullscreen}
+              >
+                {fullscreen ? <Minimize size={20} aria-hidden="true" /> : <Maximize size={20} aria-hidden="true" />}
+              </button>
+            )}
           </div>
         </div>
       </div>

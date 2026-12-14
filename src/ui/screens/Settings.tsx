@@ -11,6 +11,7 @@ import { readSubtitleStyle } from '../../core/playback/subtitles'
 import { displayName } from '../../core/stremio/account'
 import type { StremioAccount } from '../../core/stremio/account'
 import { native } from '../../native'
+import { capabilitiesOf } from '../../native/types'
 import { SubtitleAppearance } from '../player/SubtitleAppearance'
 import './settings.css'
 
@@ -46,6 +47,7 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
   const content = useRef<HTMLDivElement>(null)
   const backButton = useRef<HTMLButtonElement>(null)
   const previousPaneOpen = useRef(false)
+  const caps = capabilitiesOf(native)
   const startup = Boolean(native.window.launchAtLogin)
   const categories = useMemo<readonly Category[]>(() => [
     { id: 'account', label: 'Stremio & library', Icon: UserRound },
@@ -241,7 +243,7 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
             <h2 id="settings-playback">Playback engine</h2>
             <div className="inset">
               <div className="settings-row"><span>Torrent engine</span>
-                <span className="settings-value">{native.supportsLanRooms ? 'librqbit 9.1' : 'Available in the desktop app'}</span>
+                <span className="settings-value">{caps.torrents && caps.lanRooms ? 'librqbit 9.1' : 'Available in the desktop app'}</span>
               </div>
               <label className="settings-row">
                 <span>Start playback automatically</span>
@@ -251,7 +253,7 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
                   native.preferences.set('player-autoplay', next ? 'on' : 'off')
                 }} />
               </label>
-              {native.supportsLanRooms && (
+              {caps.mpv && (
                 <label className="settings-row">
                   <span>Video player</span>
                   <select className="control" value={player} onChange={(event) => {
@@ -288,7 +290,7 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
                 <span className="settings-value" aria-live="polite">{cacheIcon}{cacheValue}</span>
               </button>
             </div>
-            {native.supportsLanRooms && <p className="settings-note">Temporary video files are removed when playback ends or Tandem closes.</p>}
+            {caps.torrents && caps.lanRooms && <p className="settings-note">Temporary video files are removed when playback ends or Tandem closes.</p>}
             {cache === 'error' && <p className="settings-note settings-note--error" role="alert">Could not clear the catalog cache.</p>}
           </section>
 

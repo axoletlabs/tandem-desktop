@@ -22,9 +22,17 @@ export interface PlayableTitle {
   subtitles?: VideoSubtitle[]
 }
 
+function parseHttpUrl(raw: string): URL | undefined {
+  try {
+    return new URL(raw)
+  } catch {
+    return undefined
+  }
+}
+
 export function mediaUrl(raw?: string | null): string | undefined {
   if (!raw) return
-  const url = URL.parse(raw.trim())
+  const url = parseHttpUrl(raw.trim())
   if (url && (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password) return url.href
 }
 
@@ -85,7 +93,7 @@ export function playbackSourceKey(source: PlaybackSource): string {
 }
 
 export function isHls(url: string): boolean {
-  const parsed = URL.parse(url)
+  const parsed = parseHttpUrl(url)
   return parsed?.pathname.toLowerCase().endsWith('.m3u8') === true || parsed?.searchParams.get('type') === 'hls'
 }
 
@@ -93,4 +101,31 @@ export function roomStreamError(url: string, local: boolean): string | undefined
   if (url.startsWith('https:')) return
   if (!local) return 'Relay rooms need an HTTPS stream.'
   if (isHls(url)) return 'Use an HTTPS URL to share an HLS playlist.'
+}
+
+export interface WebPlaybackPolicy {
+  torrents: boolean
+  /** True when the browser can attach custom headers to HLS requests (hls.js). */
+  allowHeaderHls?: boolean
+}
+
+export function webPlaybackError(source: PlaybackSource, policy: WebPlaybackPolicy): string | undefined {
+  if (source.kind === 'torrent') {
+    return policy.torrents ? undefined : 'Torrent streams play in Tandem for Windows or Android.'
+  }
+  if (source.headers && Object.keys(source.headers).length > 0) {
+    if (!isHls(source.url)) {
+      return 'This stream needs custom headers that browsers cannot send. Try another source or open Tandem on Windows or Android.'
+    }
+    if (!policy.allowHeaderHls) {
+      return 'This HLS stream needs custom headers that this browser cannot send. Try another source or open Tandem on desktop.'
+    }
+  }
+  return undefined
+}
+
+export function webStreamUnavailableReason(stream: StreamSource, policy: WebPlaybackPolicy): string | undefined {
+  const source = sourceForStream(stream)
+  if (!source) return 'This source has no playable stream.'
+  return webPlaybackError(source, policy)
 }

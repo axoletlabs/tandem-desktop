@@ -27,6 +27,15 @@ export function isObject(value: unknown): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+/** Safe URL parser compatible with Safari 16/17 (where `URL.parse` is absent). */
+export function parseUrl(raw: string, base?: string): URL | null {
+  try {
+    return new URL(raw, base)
+  } catch {
+    return null
+  }
+}
+
 /** Parses a JSON body, turning a syntax error into the caller's UI message. */
 export function parseJson(body: string, errorMessage: string): unknown {
   try {

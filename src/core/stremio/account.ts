@@ -8,7 +8,7 @@
  */
 
 import type { HttpRequest, HttpResult, HttpTransport } from './httpTransport'
-import { intAt, isObject, stringAt, textAt, type JsonObject } from './json'
+import { intAt, isObject, parseUrl, stringAt, textAt, type JsonObject } from './json'
 import type { StremioLink, StremioLinkRead } from './stremioLink'
 
 /**
@@ -213,7 +213,7 @@ export class StremioAccountClient {
     }
     const code = textAt(body, 'code')?.trim() ?? ''
     const link = textAt(body, 'link')?.trim() ?? ''
-    const approvalUrl = URL.parse(link)
+    const approvalUrl = parseUrl(link)
     if (code === '' || approvalUrl?.origin !== 'https://link.stremio.com' || approvalUrl.username || approvalUrl.password) {
       throw new StremioApiError("Stremio didn't send a sign-in link. Try again.")
     }

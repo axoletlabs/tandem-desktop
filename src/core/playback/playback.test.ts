@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import type { StreamSource } from '../models/stremio'
 import { readSnapshot } from '../room/roomProtocol'
-import { isHls, roomStreamError, sourceForRoom, sourceForStream } from './source'
+import { isHls, roomStreamError, sourceForRoom, sourceForStream, webPlaybackError, webStreamUnavailableReason } from './source'
 import { bufferedRanges, displayTime, playbackCorrection } from './timeline'
 import { defaultSubtitleStyle, readSubtitleStyle, subtitlePresets, webVtt } from './subtitles'
 
@@ -63,4 +63,33 @@ test('converts an SRT cue to WebVTT without changing its text', () => {
   expect(webVtt('1\r\n00:00:01,100 --> 00:00:02,200\r\nHello!\r\n')).toBe(
     'WEBVTT\n\n1\n00:00:01.100 --> 00:00:02.200\nHello!\n',
   )
+})
+
+test('web playback policy rejects torrents and header-gated non-HLS sources with clear messages', () => {
+  const direct: StreamSource = {
+    name: 'Debrid 1080p', title: '', description: null, infoHash: null, fileIdx: null,
+    url: 'https://debrid.example/movie.mp4', sources: [], behaviorHints: { cached: true },
+  }
+  const hlsHeaders: StreamSource = {
+    ...direct, url: 'https://cdn.example/master.m3u8',
+    behaviorHints: { proxyHeaders: { request: { Referer: 'https://cdn.example/' } } },
+  }
+  const mp4Headers: StreamSource = {
+    ...direct, url: 'https://cdn.example/movie.mp4',
+    behaviorHints: { proxyHeaders: { request: { Authorization: 'Bearer token' } } },
+  }
+  const torrent: StreamSource = { ...direct, url: null, infoHash: 'a'.repeat(40), sources: [] }
+
+  const chromiumWeb = { torrents: false, allowHeaderHls: true }
+  const safariWeb = { torrents: false, allowHeaderHls: false }
+  const desktop = { torrents: true, allowHeaderHls: true }
+
+  expect(webStreamUnavailableReason(direct, chromiumWeb)).toBeUndefined()
+  expect(webStreamUnavailableReason(direct, safariWeb)).toBeUndefined()
+  expect(webStreamUnavailableReason(torrent, chromiumWeb)).toBe('Torrent streams play in Tandem for Windows or Android.')
+  expect(webStreamUnavailableReason(torrent, desktop)).toBeUndefined()
+  expect(webStreamUnavailableReason(mp4Headers, chromiumWeb)).toContain('custom headers')
+  expect(webStreamUnavailableReason(hlsHeaders, chromiumWeb)).toBeUndefined()
+  expect(webStreamUnavailableReason(hlsHeaders, safariWeb)).toContain('HLS stream needs custom headers')
+  expect(webPlaybackError({ kind: 'direct', url: 'https://debrid.example/stream.m3u8' }, safariWeb)).toBeUndefined()
 })

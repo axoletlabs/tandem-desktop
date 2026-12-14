@@ -1,9 +1,12 @@
 import { Check, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { MediaType, StreamSource } from '../../core/models/stremio'
+import { webStreamUnavailableReason } from '../../core/playback/source'
 import type { SourceEntry } from '../../core/sources/sourceRanking'
 import type { CatalogRepository } from '../../core/stremio/catalogRepository'
+import { native } from '../../native'
 import { mark } from '../../native/timing'
+import { capabilitiesOf } from '../../native/types'
 import { Feedback } from '../components/Feedback'
 import {
   NO_FILTER, buildChips, formatCount, isChipSelected, matchesFilter, selectChip, shouldShowFilterRow,
@@ -57,7 +60,12 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
     setSelectionError(onSelectSource?.(entry.source) || undefined)
   }
 
+  const caps = capabilitiesOf(native)
+  const webPolicy = { torrents: caps.torrents, allowHeaderHls: !caps.nativeHls }
   const entries = state.status === 'ready' ? state.entries : []
+  const playableCount = caps.torrents
+    ? entries.length
+    : entries.filter((entry) => !webStreamUnavailableReason(entry.source, webPolicy)).length
   const chips = buildChips(entries.map((entry) => entry.info))
   const visible = entries.filter((entry) => matchesFilter(entry.info, filter))
 
@@ -75,7 +83,12 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
             <X size={20} aria-hidden="true" />
           </button>
         </div>
-        {selectionError && <p className="source-note" role="alert">{selectionError}</p>}
+        {selectionError && <p className="source-note source-note--error" role="alert">{selectionError}</p>}
+        {state.status === 'ready' && entries.length > 0 && !caps.torrents && playableCount === 0 && (
+          <p className="source-banner" role="status">
+            Only torrent sources were found. Add a direct or debrid addon, or open Tandem on Windows or Android.
+          </p>
+        )}
         {state.status === 'loading' && <p className="screen-status" role="status">Finding sources…</p>}
         {state.status === 'error' && <Feedback title="Sources could not load" message="Check your connection and try again."
           kind="error" action={{ label: 'Retry sources', run: () => {
@@ -99,9 +112,16 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
                 : <ul className="source-list">
                     {visible.map((entry) => {
                       const selected = selectedKey === entry.key
+                      const unavailableReason = caps.torrents
+                        ? undefined
+                        : webStreamUnavailableReason(entry.source, webPolicy)
+                      const disabled = Boolean(unavailableReason)
+                      const cachedDirect = !disabled && Boolean(entry.source.url) && entry.source.behaviorHints?.cached === true
                       return (
                         <li key={entry.key}>
-                          <button type="button" className="source-row" aria-pressed={selected} onClick={() => choose(entry)}>
+                          <button type="button" className={`source-row${disabled ? ' source-row--unavailable' : ''}`}
+                            aria-pressed={selected} disabled={disabled}
+                            onClick={() => choose(entry)}>
                             <span className="source-info">
                               <span className="source-top">
                                 <span className="source-heading">{releaseHeading(entry)}</span>
@@ -109,6 +129,8 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
                               </span>
                               <span className="source-badges">
                                 {entry.info.quality && <span className="source-badge source-badge--quality">{entry.info.quality}</span>}
+                                {cachedDirect && <span className="source-badge source-badge--cached">Cached</span>}
+                                {disabled && <span className="source-badge source-badge--unavailable">Needs desktop app</span>}
                                 {entry.info.vision && <span className="source-badge">{entry.info.vision}</span>}
                                 {entry.info.languages.slice(0, 2).map((language) => (
                                   <span className="source-badge" key={language}>{language}</span>
@@ -119,7 +141,7 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
                               </span>
                               <span className="source-detail">{releaseDetail(entry)}</span>
                             </span>
-                            {selected && <Check className="source-check" size={16} aria-hidden="true" />}
+                            {selected && !disabled && <Check className="source-check" size={16} aria-hidden="true" />}
                           </button>
                         </li>
                       )

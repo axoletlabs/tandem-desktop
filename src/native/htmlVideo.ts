@@ -4,7 +4,8 @@ import { webVtt } from '../core/playback/subtitles'
 import type { SubtitleStyle } from '../core/playback/subtitles'
 import { bufferedRanges, clampTime } from '../core/playback/timeline'
 import { initialVideoState } from '../core/playback/video'
-import type { TrackKind, VideoController, VideoLoad, VideoSubtitle, VideoTrack } from '../core/playback/video'
+import type { TrackKind, VideoController, VideoLoad, VideoState, VideoSubtitle, VideoTrack } from '../core/playback/video'
+import { canPlayNativeHls } from './webCapabilities'
 
 interface BrowserAudioTrack {
   id: string
@@ -21,13 +22,35 @@ export interface HtmlVideoOptions {
   webPolicy?: boolean
 }
 
+const genericLoadError = 'Video could not load. Check the stream URL and try again.'
+const webFormatError = "This file's format can't play in a browser. Try another source or open Tandem on desktop."
+const webNetworkError = 'The video stream was interrupted. Check your connection and try again.'
+const webAbortError = 'Playback stopped before the video finished loading.'
+const webHeaderError = 'This stream needs custom headers that browsers cannot send. Try another source or open Tandem on Windows or Android.'
+const webHlsHeaderError = 'This HLS stream needs custom headers that this browser cannot send. Try another source or open Tandem on desktop.'
+const webHlsUnsupportedError = 'This HLS stream cannot play in this browser. Try another source or open Tandem on desktop.'
+
+function mediaErrorMessage(error: MediaError | null, webPolicy: boolean): string {
+  if (!webPolicy) return genericLoadError
+  switch (error?.code) {
+    case MediaError.MEDIA_ERR_DECODE:
+    case MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED:
+      return webFormatError
+    case MediaError.MEDIA_ERR_NETWORK:
+      return webNetworkError
+    case MediaError.MEDIA_ERR_ABORTED:
+      return webAbortError
+    default:
+      return webFormatError
+  }
+}
+
 export function createHtmlVideo(
   video: HTMLVideoElement,
   options: VideoFetcher | HtmlVideoOptions = fetch,
 ): VideoController {
   const fetcher: VideoFetcher = typeof options === 'function' ? options : (options.fetcher ?? fetch)
   const webPolicy = typeof options === 'function' ? false : Boolean(options.webPolicy)
-  void webPolicy
   const listeners = new Set<() => void>()
   const audio = (video as HTMLVideoElement & { audioTracks?: AudioTrackList }).audioTracks
   const tracks = video.textTracks
@@ -47,8 +70,17 @@ export function createHtmlVideo(
   let shownTrack: TextTrack | undefined
   let selectedEmbedded: string | undefined
   let mediaError: string | undefined
+  let nativeHls = false
+  let autoplayBlocked = false
   let started = false
   let closed = false
+
+  if (webPolicy) {
+    video.playsInline = true
+    video.setAttribute('playsinline', '')
+    video.setAttribute('x-webkit-airplay', 'allow')
+    video.disableRemotePlayback = false
+  }
 
   const hasHlsAudio = () => hls !== undefined && hls.audioTracks.length > 0
   const hasHlsSubtitles = () => hls !== undefined && hls.subtitleTracks.length > 0
@@ -113,7 +145,7 @@ export function createHtmlVideo(
     updateCueListener()
     const ready = video.readyState >= HTMLMediaElement.HAVE_METADATA
     const duration = Number.isFinite(video.duration) ? video.duration : 0
-    state = {
+    const next: VideoState = {
       ready,
       playing: !video.paused && !video.ended,
       buffering: Boolean(source) && (!ready || (!video.paused && (video.seeking || video.readyState < 3))),
@@ -129,17 +161,30 @@ export function createHtmlVideo(
       cues: cueText(),
       error: mediaError,
     }
+    if (nativeHls) next.nativeHls = true
+    if (autoplayBlocked) next.autoplayBlocked = true
+    state = next
     for (const listener of listeners) listener()
   }
 
   function onMediaEvent(event: Event) {
+    if (event.type === 'play' || event.type === 'playing') {
+      autoplayBlocked = false
+    }
     if (event.type === 'error' && !mediaError && video.error) {
-      mediaError = 'Video could not load. Check the stream URL and try again.'
+      mediaError = mediaErrorMessage(video.error, webPolicy)
     }
     if (event.type === 'loadedmetadata' && source && !started) {
       started = true
       if (source.position) video.currentTime = clampTime(source.position, video.duration)
-      if (source.autoplay) void video.play().catch(() => undefined)
+      if (source.autoplay) {
+        void video.play().catch((reason: unknown) => {
+          if (webPolicy && reason instanceof DOMException && reason.name === 'NotAllowedError') {
+            autoplayBlocked = true
+            publish()
+          }
+        })
+      }
     }
     publish()
   }
@@ -166,32 +211,50 @@ export function createHtmlVideo(
     selectedEmbedded = undefined
     video.pause()
     video.removeAttribute('src')
+    for (const child of Array.from(video.querySelectorAll('source'))) child.remove()
+    if (webPolicy) video.disableRemotePlayback = false
     video.load()
     if (mediaBlob) URL.revokeObjectURL(mediaBlob)
     mediaBlob = undefined
     mediaError = undefined
+    nativeHls = false
+    autoplayBlocked = false
     started = false
   }
 
-  function setHls(source: VideoLoad, Hls: typeof import('hls.js').default) {
-    const origin = new URL(source.url).origin
-    const player = new Hls(source.headers ? {
-      xhrSetup(xhr, url) {
-        if (new URL(url, source.url).origin !== origin) return
-        for (const [name, value] of Object.entries(source.headers ?? {})) xhr.setRequestHeader(name, value)
-      },
-    } : {})
+  function setHls(next: VideoLoad, HlsClass: typeof import('hls.js').default) {
+    const origin = new URL(next.url).origin
+    const hasHeaders = Boolean(next.headers && Object.keys(next.headers).length > 0)
+    // Safari ManagedMediaSource requires disabling remote playback when no native AirPlay source can carry headers.
+    if (webPolicy && hasHeaders) video.disableRemotePlayback = true
+    const player = new HlsClass({
+      ...(webPolicy ? { preferManagedMediaSource: true } : {}),
+      ...(hasHeaders ? {
+        xhrSetup(xhr, url) {
+          if (new URL(url, next.url).origin !== origin) return
+          for (const [name, value] of Object.entries(next.headers ?? {})) xhr.setRequestHeader(name, value)
+        },
+      } : {}),
+    })
     hls = player
     player.subtitleDisplay = false
-    const events = [Hls.Events.MANIFEST_PARSED, Hls.Events.AUDIO_TRACKS_UPDATED, Hls.Events.AUDIO_TRACK_SWITCHED,
-      Hls.Events.SUBTITLE_TRACKS_UPDATED, Hls.Events.SUBTITLE_TRACK_SWITCH]
+    const events = [HlsClass.Events.MANIFEST_PARSED, HlsClass.Events.AUDIO_TRACKS_UPDATED, HlsClass.Events.AUDIO_TRACK_SWITCHED,
+      HlsClass.Events.SUBTITLE_TRACKS_UPDATED, HlsClass.Events.SUBTITLE_TRACK_SWITCH]
     for (const event of events) player.on(event, publish)
-    player.on(Hls.Events.ERROR, (_event, error) => {
+    player.on(HlsClass.Events.ERROR, (_event, error) => {
       if (!error.fatal) return
-      mediaError = 'Video could not load. Check the stream URL and try again.'
+      if (webPolicy) {
+        mediaError = error.type === HlsClass.ErrorTypes.MEDIA_ERROR
+          ? webFormatError
+          : error.type === HlsClass.ErrorTypes.NETWORK_ERROR
+            ? 'This stream could not load in the browser. It may block browser access or be offline.'
+            : webFormatError
+      } else {
+        mediaError = genericLoadError
+      }
       publish()
     })
-    player.loadSource(source.url)
+    player.loadSource(next.url)
     player.attachMedia(video)
   }
 
@@ -202,19 +265,48 @@ export function createHtmlVideo(
     video.poster = next.poster ?? ''
     const controller = new AbortController()
     request = controller
+    const hasHeaders = Boolean(next.headers && Object.keys(next.headers).length > 0)
     publish()
     try {
       if (isHls(next.url)) {
-        const { default: Hls } = await import('hls.js')
-        if (controller.signal.aborted) return
-        if (Hls.isSupported()) {
-          setHls(next, Hls)
+        // Safari plays HLS natively with full AirPlay and system controls when no custom headers are required.
+        if (webPolicy && !hasHeaders && canPlayNativeHls(video)) {
+          nativeHls = true
+          video.src = next.url
+          publish()
           return
         }
+        const { default: HlsClass } = await import('hls.js')
+        if (controller.signal.aborted) return
+        if (HlsClass.isSupported()) {
+          setHls(next, HlsClass)
+          return
+        }
+        if (canPlayNativeHls(video)) {
+          if (hasHeaders) {
+            mediaError = webHlsHeaderError
+            publish()
+            throw new Error(webHlsHeaderError)
+          }
+          nativeHls = true
+          video.src = next.url
+          publish()
+          return
+        }
+        if (webPolicy) {
+          mediaError = webHlsUnsupportedError
+          publish()
+          throw new Error(webHlsUnsupportedError)
+        }
       }
-      if (!next.headers || Object.keys(next.headers).length === 0) {
+      if (!hasHeaders) {
         video.src = next.url
         return
+      }
+      if (webPolicy) {
+        mediaError = webHeaderError
+        publish()
+        throw new Error(webHeaderError)
       }
       const result = await fetcher(next.url, { headers: next.headers, signal: controller.signal, credentials: 'omit' })
       if (!result.ok) throw new Error(`HTTP ${result.status}`)
@@ -224,7 +316,7 @@ export function createHtmlVideo(
       video.src = mediaBlob
     } catch (error) {
       if (!controller.signal.aborted) {
-        mediaError = 'Video could not load. Check the stream URL and try again.'
+        if (!mediaError) mediaError = webPolicy ? webFormatError : genericLoadError
         publish()
         throw error
       }
@@ -296,7 +388,13 @@ export function createHtmlVideo(
     load,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
     getState: () => state,
-    play: () => video.play(),
+    play: async () => {
+      await video.play()
+      if (autoplayBlocked) {
+        autoplayBlocked = false
+        publish()
+      }
+    },
     pause: () => { video.pause() },
     seek(seconds) {
       if (video.readyState >= 1) video.currentTime = clampTime(seconds, video.duration)

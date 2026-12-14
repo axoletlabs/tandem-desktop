@@ -2,7 +2,7 @@ import type { AddonManifest } from '../models/stremio'
 import { addonOrigins } from './defaultAddons'
 import { parseManifest } from './addonProtocol'
 import { responseBody, type HttpTransport } from './httpTransport'
-import { AddonError, isObject, stringAt, type JsonObject } from './json'
+import { AddonError, isObject, parseUrl, stringAt, type JsonObject } from './json'
 
 export { AddonError } from './json'
 
@@ -79,7 +79,7 @@ export function normalizeAddonUrl(raw: string): string | null {
       base = base.slice(0, -suffix.length).replace(/\/+$/, '')
     }
   }
-  const parsed = URL.parse(base)
+  const parsed = parseUrl(base)
   if (!parsed || parsed.username || parsed.password) return null
   return base
 }

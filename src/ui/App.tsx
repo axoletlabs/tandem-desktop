@@ -6,7 +6,7 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { MouseEvent } from 'react'
 import type { Episode, MetaDetail, MetaPreview, StreamSource } from '../core/models/stremio'
-import { mediaUrl, playbackSourceKey, roomStreamError, sourceForRoom, sourceForStream, videoSubtitles } from '../core/playback/source'
+import { mediaUrl, playbackSourceKey, roomStreamError, sourceForRoom, sourceForStream, videoSubtitles, webPlaybackError } from '../core/playback/source'
 import type { PlayableTitle } from '../core/playback/source'
 import type { Checkpoint } from '../core/library/playbackProgress'
 import { mediaItemFromPreview, progressKey } from '../core/library/stremioLibrary'
@@ -43,7 +43,7 @@ const librarySubItems: ReadonlyArray<{ section: Exclude<LibrarySection, 'all'>; 
 
 function bootRoute(): Route {
   let coldDesktopLaunch = false
-  if (capabilitiesOf(native).platform === 'desktop') {
+  if (capabilitiesOf(native).coldStartToDiscover) {
     try {
       coldDesktopLaunch = !window.sessionStorage.getItem('tandem.launched')
       window.sessionStorage.setItem('tandem.launched', '1')
@@ -297,6 +297,11 @@ export function App() {
   function screenSource(source: StreamSource, title: Omit<PlayableTitle, 'source'>) {
     const playback = sourceForStream(source, title.episode)
     if (!playback) return 'This source has no playable stream.'
+    const caps = capabilitiesOf(native)
+    if (!caps.torrents) {
+      const issue = webPlaybackError(playback, { torrents: caps.torrents, allowHeaderHls: !caps.nativeHls })
+      if (issue) return issue
+    }
     const purpose = visiblePlayer?.purpose === 'solo' ? 'solo' : host ? 'host' : 'solo'
     if (purpose === 'host' && playback.kind === 'direct') {
       if (playback.headers) return 'This stream requires private headers. Choose a shareable source.'

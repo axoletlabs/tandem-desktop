@@ -18,6 +18,7 @@ export function tauriAdapter(): NativeAdapter {
   return {
     capabilities: {
       platform: 'desktop',
+      coldStartToDiscover: true,
       torrents: true,
       lanRooms: true,
       hostRooms: true,

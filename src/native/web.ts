@@ -47,8 +47,12 @@ function proxyAddonUrl(raw: string): string {
 }
 
 function proxyArtworkUrl(raw: string): string {
-  const url = URL.parse(raw)
-  if (!url) return raw
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    return raw
+  }
   for (const [name, origin] of Object.entries(artworkOrigins)) {
     if (url.origin === origin) return `/_artwork/${name}${url.pathname}${url.search}`
   }

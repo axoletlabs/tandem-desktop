@@ -42,6 +42,8 @@ export interface VideoState {
   volume: number
   muted: boolean
   tracks: VideoTrack[]
+  nativeHls?: boolean
+  autoplayBlocked?: boolean
   delayed?: boolean
   cues?: string[]
   error?: string

@@ -7,6 +7,7 @@ import './player.css'
 export interface TrackSheetProps {
   kind: 'audio' | 'subtitle'
   tracks: VideoTrack[]
+  nativeHls?: boolean
   onSelect: (id: string | null) => void
   onClose: () => void
   appearanceSummary?: string
@@ -20,7 +21,7 @@ interface Row {
   selected: boolean
 }
 
-export function TrackSheet({ kind, tracks, onSelect, onClose, onAppearance, appearanceSummary }: TrackSheetProps) {
+export function TrackSheet({ kind, tracks, nativeHls, onSelect, onClose, onAppearance, appearanceSummary }: TrackSheetProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useId()
   const kindTracks = tracks.filter((track) => track.kind === kind)
@@ -87,6 +88,9 @@ export function TrackSheet({ kind, tracks, onSelect, onClose, onAppearance, appe
                 ))}
               </ul>
             )}
+          {kind === 'subtitle' && nativeHls && (
+            <p className="player-empty">Embedded HLS captions and audio tracks can be switched in the system player.</p>
+          )}
         </div>
       </div>
     </dialog>

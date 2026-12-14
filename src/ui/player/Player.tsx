@@ -17,7 +17,9 @@ import type { TorrentHandle, TorrentStatus } from '../../core/sources/torrentEng
 import type { CatalogRepository } from '../../core/stremio/catalogRepository'
 import { mark } from '../../native/timing'
 import { native } from '../../native'
+import { capabilitiesOf } from '../../native/types'
 import type { LanMediaLease } from '../../native/types'
+import type { WebKitVideoElement } from '../../native/webCapabilities'
 import { Feedback } from '../components/Feedback'
 import { Sources } from '../screens/Sources'
 import { startupRetry, startupStatus } from './startupStatus'
@@ -155,6 +157,9 @@ export function Player(props: PlayerProps) {
           ? repository.subtitles(selection.media.type, selection.media.id, abort.signal).catch(() => [])
           : []
         if (source.kind === 'torrent') {
+          if (!capabilitiesOf(native).torrents) {
+            throw new Error('Torrent streams play in Tandem for Windows or Android.')
+          }
           torrent = await native.engine.start(source.request, abort.signal)
           if (abort.signal.aborted) {
             stopTorrent()
@@ -319,20 +324,59 @@ export function Player(props: PlayerProps) {
 
   useEffect(() => {
     const element = surface.current
+    const video: WebKitVideoElement | null = videoElement.current
     const mode = immersive.current
+    const webPlatform = capabilitiesOf(native).platform === 'web'
     element?.focus()
     const changed = () => {
       const next = document.fullscreenElement === surface.current
-      if (!native.window.canPictureInPicture) {
+      if (webPlatform || !native.window.canPictureInPicture) {
         immersive.current.fullscreen = next
         setFullscreen(next)
       }
     }
+    const onWebkitBeginFullscreen = () => {
+      immersive.current.fullscreen = true
+      setFullscreen(true)
+    }
+    const onWebkitEndFullscreen = () => {
+      immersive.current.fullscreen = false
+      setFullscreen(false)
+    }
+    const onEnterPiP = () => {
+      immersive.current.picture = true
+      setPicture(true)
+    }
+    const onLeavePiP = () => {
+      immersive.current.picture = false
+      setPicture(false)
+    }
+    const onPresentationMode = () => {
+      const presentation = video?.webkitPresentationMode
+      const inPiP = presentation === 'picture-in-picture'
+      const inFs = presentation === 'fullscreen'
+      immersive.current.picture = inPiP
+      setPicture(inPiP)
+      if (webPlatform) {
+        immersive.current.fullscreen = inFs
+        setFullscreen(inFs)
+      }
+    }
     document.addEventListener('fullscreenchange', changed)
+    video?.addEventListener('webkitbeginfullscreen', onWebkitBeginFullscreen)
+    video?.addEventListener('webkitendfullscreen', onWebkitEndFullscreen)
+    video?.addEventListener('enterpictureinpicture', onEnterPiP)
+    video?.addEventListener('leavepictureinpicture', onLeavePiP)
+    video?.addEventListener('webkitpresentationmodechanged', onPresentationMode)
     return () => {
       document.removeEventListener('fullscreenchange', changed)
-      const restore = mode.picture ? native.window.setPictureInPicture(false) : Promise.resolve()
-      if (element && mode.fullscreen) void restore.then(() => native.window.setFullscreen(element, false)).catch(() => undefined)
+      video?.removeEventListener('webkitbeginfullscreen', onWebkitBeginFullscreen)
+      video?.removeEventListener('webkitendfullscreen', onWebkitEndFullscreen)
+      video?.removeEventListener('enterpictureinpicture', onEnterPiP)
+      video?.removeEventListener('leavepictureinpicture', onLeavePiP)
+      video?.removeEventListener('webkitpresentationmodechanged', onPresentationMode)
+      const restore = mode.picture ? native.window.setPictureInPicture(false, video) : Promise.resolve()
+      if (element && mode.fullscreen) void restore.then(() => native.window.setFullscreen(element, false, video)).catch(() => undefined)
       else void restore.catch(() => undefined)
     }
   }, [])
@@ -425,12 +469,12 @@ export function Player(props: PlayerProps) {
     try {
       if (kind === 'fullscreen') {
         const next = !immersive.current.fullscreen
-        await native.window.setFullscreen(element, next)
+        await native.window.setFullscreen(element, next, videoElement.current)
         immersive.current.fullscreen = next
         setFullscreen(next)
       } else {
         const next = !immersive.current.picture
-        await native.window.setPictureInPicture(next)
+        await native.window.setPictureInPicture(next, videoElement.current)
         immersive.current.picture = next
         setPicture(next)
       }
@@ -445,8 +489,8 @@ export function Player(props: PlayerProps) {
     if (pendingControl.current) return
     pendingControl.current = true
     try {
-      if (immersive.current.picture) await native.window.setPictureInPicture(false)
-      if (surface.current && immersive.current.fullscreen) await native.window.setFullscreen(surface.current, false)
+      if (immersive.current.picture) await native.window.setPictureInPicture(false, videoElement.current)
+      if (surface.current && immersive.current.fullscreen) await native.window.setFullscreen(surface.current, false, videoElement.current)
       immersive.current.picture = false
       immersive.current.fullscreen = false
       leavePlayer()
@@ -486,10 +530,27 @@ export function Player(props: PlayerProps) {
   const [unavailable, setUnavailable] = useState<string>()
   const backdrop = selection.background === unavailable ? undefined : selection.background
   const openingArtwork = backdrop || selection.poster
+  const canFullscreen = native.window.canFullscreen ?? true
+  const showAudioTrack = !state.nativeHls || state.tracks.some((track) => track.kind === 'audio')
+  const soloBlocked = !guest && Boolean(state.autoplayBlocked) && !state.playing
   return (
     <section className={`player-surface${embedded && state.ready ? ' player-surface--embedded' : ''}${picture ? ' player-surface--picture' : ''}`}
       role="dialog" aria-modal="true" aria-label="Player" ref={surface} tabIndex={-1}
-      onPointerMove={reveal} onPointerDown={reveal} onPointerUp={reveal} onPointerCancel={reveal}
+      onPointerMove={(event) => { if (event.pointerType !== 'touch') reveal() }}
+      onPointerDown={(event) => {
+        if (event.pointerType === 'touch' && state.playing && !(event.target instanceof Element && event.target.closest('button, input, select, dialog'))) {
+          if (visible) {
+            window.clearTimeout(timer.current)
+            setVisible(false)
+          } else {
+            reveal()
+          }
+          return
+        }
+        reveal()
+      }}
+      onPointerUp={(event) => { if (event.pointerType !== 'touch') reveal() }}
+      onPointerCancel={reveal}
       onFocus={(event) => { if (event.target !== event.currentTarget) reveal() }}
       onKeyDown={(event) => {
         if (event.defaultPrevented || sheet || event.altKey || event.ctrlKey || event.metaKey) return
@@ -506,7 +567,7 @@ export function Player(props: PlayerProps) {
           case 'arrowleft': seek(state.position - 10); break
           case 'arrowright': seek(state.position + 10); break
           case 'm': mute(); break
-          case 'f': void changeWindow('fullscreen'); break
+          case 'f': if (canFullscreen) void changeWindow('fullscreen'); break
           case 'escape': if (fullscreen) void changeWindow('fullscreen'); else void close(onBack); break
           default: return
         }
@@ -525,8 +586,9 @@ export function Player(props: PlayerProps) {
       {!embedded && Boolean(state.cues?.length) && <Captions cues={state.cues ?? []} style={style} />}
       <PlayerChrome title={selection.title} state={state} guest={guest} hostPlaying={session.lastState?.playing}
         visible={chromeVisible || Boolean(sheet)}
-        canPictureInPicture={native.window.canPictureInPicture} fullscreen={fullscreen} pictureInPicture={picture}
-        showTransport={state.ready && !failure && !(guest && blocked)}
+        canPictureInPicture={native.window.canPictureInPicture} canFullscreen={canFullscreen}
+        showAudioTrack={showAudioTrack} fullscreen={fullscreen} pictureInPicture={picture}
+        showTransport={state.ready && !failure && !(guest && blocked) && !soloBlocked}
         showSources={!guest && Boolean(selection.media)}
         onBack={() => { void close(onBack) }} onPlayToggle={playing} onSeek={seek} onMute={mute} onVolume={changeVolume}
         onFullscreen={() => { void changeWindow('fullscreen') }} onPictureInPicture={() => { void changeWindow('picture') }}
@@ -542,9 +604,10 @@ export function Player(props: PlayerProps) {
           status={torrentStatus} retry={state.delayed ? retry : undefined} />
       )}
       {!sheet && guest && blocked && !error && <button className="control control--primary player-start-viewing" type="button" onClick={playing}>Start viewing</button>}
+      {!sheet && soloBlocked && !failure && <button className="control control--primary player-start-viewing" type="button" onClick={playing}>Tap to play</button>}
       {!sheet && shownResult?.message && <p className="player-notice" role="status">{shownResult.message}</p>}
       {(sheet === 'audio' || sheet === 'subtitle') && (
-        <TrackSheet kind={sheet} tracks={state.tracks} onClose={() => setSheet(undefined)}
+        <TrackSheet kind={sheet} tracks={state.tracks} nativeHls={state.nativeHls} onClose={() => setSheet(undefined)}
           onSelect={(id) => controller.current?.selectTrack(sheet, id)}
           appearanceSummary={`${Math.round(style.scale * 100)}% · ${style.edge === 'none' ? 'No edge' : style.edge}`}
           onAppearance={sheet === 'subtitle' ? () => setSheet('appearance') : undefined} />

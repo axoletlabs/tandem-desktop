@@ -21,6 +21,8 @@ export interface PlaybackWindow {
 
 export interface Capabilities {
   platform: 'desktop' | 'web'
+  /** True only in the installed Tauri shell where a cold launch resets stray hashes to Discover. */
+  coldStartToDiscover?: boolean
   torrents: boolean
   lanRooms: boolean
   hostRooms: boolean

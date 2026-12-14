@@ -20,7 +20,12 @@ export const browserCredentials: AccountCredentials = {
 }
 
 export function validateExternalUrl(raw: string): URL {
-  const url = URL.parse(raw)
+  let url: URL | null = null
+  try {
+    url = new URL(raw)
+  } catch {
+    url = null
+  }
   if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password) {
     throw new Error('This link is not a valid website address.')
   }
@@ -79,6 +84,7 @@ export function createBrowserPlaybackWindow(options: { enableWebPiP?: boolean } 
       throw new Error('Fullscreen is not supported in this browser.')
     },
     async setPictureInPicture(enabled, explicitVideo) {
+      if (!options.enableWebPiP) return
       const video: WebKitVideoElement | null = explicitVideo ?? document.querySelector('.player-surface video')
       if (!video) return
       if (typeof video.webkitSetPresentationMode === 'function'

@@ -1,5 +1,5 @@
 import type { StremioAccount } from './account'
-import { isObject, stringAt } from './json'
+import { isObject, parseUrl, stringAt } from './json'
 
 export interface AccountCredentials {
   read(): Promise<string | null>
@@ -23,7 +23,7 @@ function readProfile(raw: string | null): AccountProfile {
   try {
     const parsed: unknown = JSON.parse(raw)
     if (!isObject(parsed)) return empty
-    const avatar = URL.parse(stringAt(parsed, 'avatar') ?? '')
+    const avatar = parseUrl(stringAt(parsed, 'avatar') ?? '')
     return {
       email: stringAt(parsed, 'email') ?? '',
       userId: stringAt(parsed, 'userId') ?? '',

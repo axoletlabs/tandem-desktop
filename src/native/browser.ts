@@ -10,8 +10,10 @@ import { catalogCache } from './catalogCache'
 import { detectWebCapabilities } from './webCapabilities'
 
 export function browserAdapter(useProxy: boolean): NativeAdapter {
+  const webCaps = detectWebCapabilities({ hostRooms: true, telemetry: false })
   return {
-    capabilities: detectWebCapabilities({ hostRooms: true, telemetry: false }),
+    // Dev browser harness runs the desktop UI & Playwright suites against Vite.
+    capabilities: { ...webCaps, platform: 'desktop', torrents: true, hostRooms: true, coldStartToDiscover: false },
     room: browserRoomTransport,
     supportsLanRooms: false,
     preferences: localPreferences,
@@ -35,8 +37,12 @@ function proxyAddonUrl(raw: string): string {
 }
 
 function proxyArtworkUrl(raw: string): string {
-  const url = URL.parse(raw)
-  if (!url) return raw
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    return raw
+  }
   for (const [name, origin] of Object.entries(artworkOrigins)) {
     if (url.origin === origin) return `/_artwork/${name}${url.pathname}${url.search}`
   }

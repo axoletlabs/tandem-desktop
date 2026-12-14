@@ -3,13 +3,14 @@ import {
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Episode, MediaType, MetaDetail, MetaPreview, StreamSource } from '../../core/models/stremio'
-import { sourceForStream } from '../../core/playback/source'
+import { sourceForStream, webStreamUnavailableReason } from '../../core/playback/source'
 import type { PlayableTitle } from '../../core/playback/source'
 import { continueFraction, mediaItemFromPreview, progressKey } from '../../core/library/stremioLibrary'
 import type { ContinueItem, MediaItem } from '../../core/library/stremioLibrary'
 import type { CatalogRepository } from '../../core/stremio/catalogRepository'
 import { mark } from '../../native/timing'
 import { native } from '../../native'
+import { capabilitiesOf } from '../../native/types'
 import { Artwork } from '../components/Artwork'
 import { Feedback } from '../components/Feedback'
 import { Sources } from './Sources'
@@ -123,6 +124,7 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
   const [episodeId, setEpisodeId] = useState(preferredEpisode)
   const [showSources, setShowSources] = useState(false)
   const [overviewOpen, setOverviewOpen] = useState(false)
+  const [torrentOnlySourceId, setTorrentOnlySourceId] = useState<string>()
   const seasonEpisodes = detail.videos.filter((episode) => episode.season === season)
   const episodes = seasonEpisodes.length > 0
     ? seasonEpisodes
@@ -132,6 +134,8 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
   const sourceId = selected?.id ?? detail.id
   const stopWarmup = useRef<() => void>(undefined)
   const mayWarm = canPlay && !onRequestTitle && Boolean(onSelectSource)
+  const caps = capabilitiesOf(native)
+  const torrentOnly = !caps.torrents && torrentOnlySourceId === sourceId
   useEffect(() => {
     if (!mayWarm) return
     const controller = new AbortController()
@@ -142,13 +146,19 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
     }
     void repository.sources(detail.type, sourceId, controller.signal).then((entries) => {
       if (controller.signal.aborted) return
+      if (!caps.torrents) {
+        const policy = { torrents: false, allowHeaderHls: !caps.nativeHls }
+        const playable = entries.some((entry) => !webStreamUnavailableReason(entry.source, policy))
+        setTorrentOnlySourceId(entries.length > 0 && !playable ? sourceId : undefined)
+        return
+      }
       release = native.engine.preload?.(entries.flatMap(({ source }) => {
         const stream = sourceForStream(source)
         return stream?.kind === 'torrent' ? [stream.request] : []
       }))
     }).catch(() => undefined) // The sheet retries failures and presents its own error state.
     return stopWarmup.current
-  }, [repository, detail.type, sourceId, mayWarm])
+  }, [repository, detail.type, sourceId, mayWarm, caps.torrents, caps.nativeHls])
 
   const item = mediaItemFromPreview(detail, detail.videos)
   const key = progressKey(detail.id, selected ?? null)
@@ -222,6 +232,11 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
               )}
               {selected && <span className="episode-position">S{selected.season} E{selected.episode}</span>}
             </div>
+            {torrentOnly && (
+              <p className="detail-web-note" role="status">
+                Only torrent sources found. Play in Tandem for Windows or Android, or add a direct or debrid addon.
+              </p>
+            )}
           </div>
         </div>
       </header>

@@ -5,6 +5,33 @@ export interface FetchTransportOptions {
   browserCors?: boolean
 }
 
+function createTimedSignal(timeoutMs: number, callerSignal?: AbortSignal): {
+  signal: AbortSignal
+  timedOut: () => boolean
+  cleanup: () => void
+} {
+  const controller = new AbortController()
+  let expired = false
+  const onCallerAbort = () => controller.abort(callerSignal?.reason)
+  if (callerSignal?.aborted) {
+    controller.abort(callerSignal.reason)
+  } else {
+    callerSignal?.addEventListener('abort', onCallerAbort, { once: true })
+  }
+  const timer = globalThis.setTimeout(() => {
+    expired = true
+    controller.abort(new DOMException('The request timed out.', 'TimeoutError'))
+  }, timeoutMs)
+  return {
+    signal: controller.signal,
+    timedOut: () => expired,
+    cleanup: () => {
+      globalThis.clearTimeout(timer)
+      callerSignal?.removeEventListener('abort', onCallerAbort)
+    },
+  }
+}
+
 export function fetchTransport(
   fetcher: typeof fetch,
   mapUrl = (url: string) => url,
@@ -12,8 +39,7 @@ export function fetchTransport(
 ): HttpTransport {
   return {
     async execute(request, callerSignal) {
-      const timeout = AbortSignal.timeout(request.timeoutMs ?? 15_000)
-      const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout
+      const timed = createTimedSignal(request.timeoutMs ?? 15_000, callerSignal)
       const headers = new Headers(request.headers)
       if (!headers.has('Accept')) headers.set('Accept', 'application/json')
       if (request.body !== undefined && !headers.has('Content-Type')) {
@@ -26,7 +52,7 @@ export function fetchTransport(
           method: request.method ?? 'GET',
           headers,
           body: request.body,
-          signal,
+          signal: timed.signal,
           credentials: 'omit',
           redirect: request.redirect,
         })
@@ -38,15 +64,25 @@ export function fetchTransport(
         }
       } catch (error) {
         callerSignal?.throwIfAborted()
-        let message = timeout.aborted
+        let message = timed.timedOut()
           ? 'The request timed out. Check your connection.'
           : 'Could not reach the network. Check your connection and try again.'
-        if (!timeout.aborted && options.browserCors && isCrossOriginBlock(targetUrl, error)) {
+        if (!timed.timedOut() && options.browserCors && isCrossOriginBlock(targetUrl, error)) {
           message = 'This addon does not allow browser access. Add it in the desktop or Android app.'
         }
         throw new Error(message, { cause: error })
+      } finally {
+        timed.cleanup()
       }
     },
+  }
+}
+
+function safeUrl(raw: string, base?: string): URL | null {
+  try {
+    return new URL(raw, base)
+  } catch {
+    return null
   }
 }
 
@@ -54,6 +90,6 @@ function isCrossOriginBlock(url: string, error: unknown): boolean {
   if (!(error instanceof TypeError)) return false
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return false
   if (typeof window === 'undefined' || !window.location?.origin) return false
-  const parsed = URL.parse(url, window.location.origin)
+  const parsed = safeUrl(url, window.location.origin)
   return Boolean(parsed && parsed.origin !== window.location.origin)
 }

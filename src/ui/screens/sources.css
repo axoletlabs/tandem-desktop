@@ -14,6 +14,17 @@
   font-size: var(--size-micro);
   line-height: var(--line-micro);
 }
+.source-note--error { color: var(--danger); }
+.source-banner {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-control);
+  background: var(--raised);
+  color: var(--secondary);
+  font-size: var(--size-micro);
+  line-height: 1.45;
+}
 
 .source-filters {
   display: flex;
@@ -129,6 +140,19 @@
   color: var(--on-accent);
   font-weight: 500;
 }
+.source-badge--cached {
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: var(--accent-tint);
+  color: var(--accent);
+  font-weight: 500;
+}
+.source-badge--unavailable {
+  border-color: var(--separator);
+  background: var(--group);
+  color: var(--secondary);
+}
+.source-row--unavailable { opacity: .64; }
+.source-row--unavailable:disabled { opacity: .64; cursor: default; }
 .source-seeds {
   margin-inline-start: auto;
   color: var(--secondary);
@@ -147,7 +171,7 @@
 
 @media (hover: hover) {
   .source-filter:not([aria-pressed='true']):hover { background: var(--pressed-raised); color: var(--label); }
-  .source-row:hover { background: var(--pressed-raised); }
+  .source-row:not(:disabled):hover { background: var(--pressed-raised); }
 }
 
 @media (max-width: 720px) {
