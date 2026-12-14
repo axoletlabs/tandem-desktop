@@ -29,6 +29,11 @@ const forbidden = [
   'stream_sources',
   'cancel_stream_sources',
   'timing_mark',
+  'computer_start',
+  'computer_stop',
+  'computer_info',
+  'computer_new_code',
+  'computer_forget_phones',
 ]
 
 const textExtensions = new Set(['.js', '.mjs', '.css', '.html', '.json', '.webmanifest', '.txt'])

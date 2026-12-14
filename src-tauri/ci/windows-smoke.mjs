@@ -148,6 +148,109 @@ async function checkLanRoom() {
   }
 }
 
+async function checkComputer() {
+  // "Use my computer": the Settings pane starts the server phones pair with
+  // (src-tauri/src/computer.rs). The pane drives it the way a person does; the requests from here
+  // stand in for a phone on the Wi-Fi, reaching the same listener over loopback.
+  const pane = 'section[aria-labelledby="settings-computer"]'
+  const toggle = `${pane} label:has(input[role=switch])`
+  const invoke = (command, args) => evaluate(
+    `return window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}${args ? `, ${JSON.stringify(args)}` : ''})`)
+  const shownCode = () => evaluate(
+    `return (document.querySelector(${JSON.stringify(`${pane} .computer-code`)})?.textContent ?? "").replace(/\s/g, "")`)
+  const paneText = () => evaluate(`return document.querySelector(${JSON.stringify(pane)})?.textContent ?? ""`)
+  const press = (text) => evaluate(`const button = [...document.querySelectorAll(${JSON.stringify(`${pane} button`)})]
+    .find((node) => node.textContent.includes(${JSON.stringify(text)}))
+    if (button) button.click()
+    return Boolean(button)`)
+  const json = { 'content-type': 'application/json' }
+  const get = (path, headers) => fetch(path, { headers, signal: AbortSignal.timeout(10_000) })
+  const post = (path, body, headers = {}) => fetch(path, { method: 'POST', headers: { ...json, ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) })
+
+  await click('nav a[href="#settings"]')
+  await until(() => evaluate('return document.querySelector("main h1")?.textContent === "Settings"'), 'Settings did not open')
+  await click('button[aria-controls="settings-panel-computer"]')
+  await until(() => evaluate(`const control = document.querySelector(${JSON.stringify(`${pane} input[role=switch]`)})
+    return Boolean(control) && !control.disabled`), 'The Use my computer pane did not answer')
+  try {
+    // The switch starts the server; the pane then shows the address and a pairing code.
+    await click(toggle)
+    await until(async () => /^\d{6}$/.test(await shownCode()), 'The pane did not show a pairing code')
+    const info = await invoke('computer_info')
+    assert.equal(info.running, true)
+    assert.equal(info.code, await shownCode(), 'The pane shows the code the server accepts')
+    assert.deepEqual(info.phones, [])
+    assert.ok(info.codeExpiresInSeconds > 0 && info.codeExpiresInSeconds <= 600, 'The code expires')
+    assert.ok(Number.isInteger(info.port) && info.port > 0, 'The server reports its port')
+    // Loopback reaches the same listener; a phone would use info.url on the Wi-Fi.
+    const base = `http://127.0.0.1:${info.port}`
+
+    // The page phones open is this build's own bundle, marked as served by the computer.
+    const page = await get(base)
+    assert.equal(page.status, 200)
+    assert.equal(page.headers.get('referrer-policy'), 'no-referrer', 'Other servers never learn the computer address')
+    const html = await page.text()
+    assert.match(html, /<script type="application\/json" id="tandem-computer">\{"version":"[^"]+"\}<\/script>/)
+    const script = html.match(/src="(\/assets\/[^"]+\.js)"/)
+    assert.ok(script, 'index.html references a bundled script')
+    const bundled = await get(new URL(script[1], base))
+    assert.equal(bundled.status, 200)
+    assert.match(bundled.headers.get('cache-control'), /immutable/, 'Hashed files may be kept')
+
+    // Without a pairing, a caller learns the computer but cannot start anything.
+    const status = await get(`${base}/__tandem/status`)
+    assert.equal(status.status, 200)
+    assert.equal((await status.json()).paired, false)
+    const magnet = `magnet:?xt=urn:btih:${'a'.repeat(40)}`
+    assert.equal((await post(`${base}/__tandem/streams`, { magnet })).status, 401, 'No token, no torrent')
+
+    // A wrong code is refused, and the code on the pane pairs exactly one phone.
+    const pair = (code) => post(`${base}/__tandem/pair`, { code, name: 'CI phone' })
+    assert.equal((await pair(info.code === '000000' ? '000001' : '000000')).status, 400)
+    const paired = await pair(info.code)
+    assert.equal(paired.status, 200)
+    const { token } = await paired.json()
+    assert.ok(token, 'Pairing hands out a token')
+    assert.equal((await pair(info.code)).status, 400, 'The code works once')
+    const known = await get(`${base}/__tandem/status`, { authorization: `Bearer ${token}` })
+    assert.equal((await known.json()).paired, true)
+
+    // Past the token, the torrent engine answers, in a sentence the phone can show.
+    const refused = await post(`${base}/__tandem/streams`, { magnet: 'not a magnet', fileIdx: null, filename: null },
+      { authorization: `Bearer ${token}` })
+    assert.equal(refused.status, 422)
+    assert.equal((await refused.json()).message, 'That source has an invalid info hash.')
+
+    // The pane hears of the phone and lists it.
+    await until(async () => (await paneText()).includes('CI phone'), 'The pane did not list the paired phone')
+    await capture('use-my-computer')
+
+    // "New code" replaces the code on the pane.
+    assert.equal(await press('New code'), true, 'The pane has a New code button')
+    await until(async () => {
+      const code = await shownCode()
+      return /^\d{6}$/.test(code) && code !== info.code
+    }, 'New code did not change the code')
+    assert.equal((await invoke('computer_info')).code, await shownCode())
+
+    // "Forget all phones" asks for a second tap, then forgets.
+    assert.equal(await press('Forget all phones'), true, 'The pane lists the paired phones')
+    assert.equal((await invoke('computer_info')).phones.length, 1, 'One tap only asks')
+    assert.equal(await press('Forget every paired phone?'), true, 'The pane asks before forgetting')
+    await until(async () => (await invoke('computer_info')).phones.length === 0, 'The pane did not forget the phone')
+    assert.equal((await get(`${base}/__tandem/status`, { authorization: `Bearer ${token}` })).status, 401,
+      'A forgotten phone is refused at once')
+
+    // The switch stops the server, and the app remembers that for its next launch.
+    await click(toggle)
+    await until(async () => (await invoke('computer_info')).running === false, 'The server did not stop')
+    await assert.rejects(get(base), {}, 'Nothing listens on the computer port any more')
+    assert.equal(await evaluate('return localStorage.getItem("tandem.computer-enabled")'), 'off')
+  } finally {
+    await evaluate(`return window.__TAURI_INTERNALS__.invoke('computer_stop')`).catch(() => undefined)
+  }
+}
+
 const stop = (process) => {
   if (process?.pid && process.exitCode === null) {
     try { execFileSync('taskkill.exe', ['/PID', String(process.pid), '/T', '/F'], { stdio: 'ignore' }) }
@@ -205,6 +308,7 @@ try {
   await capture('together')
   await checkLanRoom()
   await checkLanMedia()
+  await checkComputer()
   await click('nav a[href="#settings"]')
   await until(() => evaluate('return document.querySelector("main h1")?.textContent === "Settings"'),
     'Settings did not open')

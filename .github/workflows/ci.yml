@@ -206,4 +206,5 @@ jobs:
         shell: bash
         run: |
           echo 'WebDriver opens the Windows debug app in WebView2 and captures Discover, Together, Settings, and a forwarded invite. The smoke test connects a loopback TCP guest, checks HTTP byte ranges through the LAN media proxy, and verifies a test entry in Windows Credential Manager.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'The smoke test also drives the Use my computer pane in Settings: its switch starts the server, the pane shows a pairing code, the test reads the phone page and a bundled script over HTTP, pairs a phone with that code, checks that starting a torrent stays behind the pairing token, uses New code and Forget all phones, and stops the server with the switch.' >> "$GITHUB_STEP_SUMMARY"
           echo 'WebDriver checks that Tandem can load the shipped libmpv runtime. mpv video output requires a GPU and is outside this smoke test.' >> "$GITHUB_STEP_SUMMARY"
