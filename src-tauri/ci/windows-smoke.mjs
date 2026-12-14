@@ -252,6 +252,9 @@ async function checkComputer() {
     throw error
   } finally {
     await evaluate(`return window.__TAURI_INTERNALS__.invoke('computer_stop')`).catch(() => undefined)
+    // Below the split breakpoint the open pane covers the category index. Leave Settings the way
+    // the check found it, with the index showing; in the wide layout there is no such button.
+    await click('button[aria-label="Back to Settings"]').catch(() => undefined)
   }
 }
 
