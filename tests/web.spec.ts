@@ -310,6 +310,18 @@ test.describe('mocked catalogs, playback and guest rooms', () => {
       const paints = performance.getEntriesByType('paint').map((entry) => [entry.name, entry.startTime] as const)
       const paint = (name: string) => paints.find(([key]) => key === name)?.[1] ?? null
       const diag = window as unknown as { __cls: number; __clsSources: unknown[] }
+      const measure = (family: string) => {
+        const span = document.createElement('span')
+        span.style.cssText = `position:absolute;white-space:nowrap;visibility:hidden;font:700 34px ${family}`
+        span.textContent = 'Discover WMWilm 123'
+        document.body.append(span)
+        const width = span.getBoundingClientRect().width
+        span.remove()
+        return width
+      }
+      const latinBold = [...document.fonts].find(
+        (face) => face.family.includes('Inter') && face.weight === '700' && face.unicodeRange !== 'U+0-10FFFF',
+      )
       return {
         shell: root.dataset.shell,
         nav: root.dataset.nav,
@@ -325,7 +337,10 @@ test.describe('mocked catalogs, playback and guest rooms', () => {
         fonts: [...new Set(performance.getEntriesByType('resource')
           .filter((entry) => entry.name.endsWith('.woff2'))
           .map((entry) => entry.name.split('/').pop() ?? ''))],
-        inter: document.fonts.check('700 34px Inter', 'Discover'),
+        // document.fonts.check() stays false while the full Inter faces are unloaded, and is skipped on a
+        // machine with a system Inter, so the proof is the subset face's status and the width Inter renders at.
+        latinBold: latinBold?.status ?? 'absent',
+        interApplied: Math.abs(measure('Inter') - measure('sans-serif')) >= 1,
         faces: [...document.fonts]
           .filter((face) => face.family.includes('Inter'))
           .map((face) => `${face.weight}:${face.status}`)
@@ -335,7 +350,8 @@ test.describe('mocked catalogs, playback and guest rooms', () => {
 
     expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.innerWidth)
     // Discover only downloads the Latin Inter subsets; the full files wait for a title in another script.
-    expect(metrics.inter, `Inter faces: ${metrics.faces}`).toBe(true)
+    expect(metrics.latinBold, `Inter faces: ${metrics.faces}`).toBe('loaded')
+    expect(metrics.interApplied, `Inter faces: ${metrics.faces}`).toBe(true)
     expect(metrics.fonts.length).toBeGreaterThanOrEqual(4)
     expect(metrics.fonts.every((name) => /\.latin-[a-f0-9]+\.woff2$/.test(name))).toBe(true)
     expect(metrics.trending).toEqual([
