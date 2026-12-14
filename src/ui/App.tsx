@@ -37,6 +37,7 @@ import { MobileNav, MobileSubpageBar } from './shell/MobileShell'
 import { useTandemLayout } from './shell/useTandemLayout'
 import { UpdateBanner } from './pwa/UpdateBanner'
 import { usePwa } from './pwa/usePwa'
+import { useTorrentsAvailable } from './useTorrentsAvailable'
 import { initialRoute, parseRoute } from './route'
 import type { Route } from './route'
 import { useStremio } from './useStremio'
@@ -66,6 +67,7 @@ const noSubscription = () => () => {}
 export function App() {
   const layout = useTandemLayout()
   const caps = capabilitiesOf(native)
+  const torrents = useTorrentsAvailable()
   const stremio = useStremio()
   const { services, pushItem } = stremio
   const repository = useMemo(() => new CatalogRepository(native.http, stremio.addonList.manifests, native.catalogCache),
@@ -207,6 +209,13 @@ export function App() {
   }, [room])
 
   useEffect(() => {
+    // The computer server comes back with the app once it was switched on.
+    if (native.computerServer && native.preferences.get('computer-enabled') === 'on') {
+      void native.computerServer.start().catch(() => undefined)
+    }
+  }, [])
+
+  useEffect(() => {
     const subscribeToLinks = native.links.subscribe
     if (!subscribeToLinks) return
     let active = true
@@ -326,8 +335,8 @@ export function App() {
   function screenSource(source: StreamSource, title: Omit<PlayableTitle, 'source'>) {
     const playback = sourceForStream(source, title.episode)
     if (!playback) return 'This source has no playable stream.'
-    if (!caps.torrents) {
-      const issue = webPlaybackError(playback, { torrents: caps.torrents, allowHeaderHls: caps.mse ?? !caps.nativeHls })
+    if (!torrents) {
+      const issue = webPlaybackError(playback, { torrents, allowHeaderHls: caps.mse ?? !caps.nativeHls })
       if (issue) return issue
     }
     const purpose = visiblePlayer?.purpose === 'solo' ? 'solo' : host ? 'host' : 'solo'

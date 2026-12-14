@@ -13,6 +13,7 @@ import { native } from '../../native'
 import { capabilitiesOf } from '../../native/types'
 import { Artwork } from '../components/Artwork'
 import { Feedback } from '../components/Feedback'
+import { useTorrentsAvailable } from '../useTorrentsAvailable'
 import { Sources } from './Sources'
 import './detail.css'
 import { openSheet } from '../components/sheet'
@@ -136,7 +137,8 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
   const stopWarmup = useRef<() => void>(undefined)
   const mayWarm = canPlay && !onRequestTitle && Boolean(onSelectSource)
   const caps = capabilitiesOf(native)
-  const webSourceNote = !caps.torrents && unavailableSourceNotice?.id === sourceId ? unavailableSourceNotice.text : undefined
+  const torrents = useTorrentsAvailable()
+  const webSourceNote = !torrents && unavailableSourceNotice?.id === sourceId ? unavailableSourceNotice.text : undefined
   useEffect(() => {
     if (!mayWarm) return
     const controller = new AbortController()
@@ -145,9 +147,10 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
       controller.abort()
       release?.()
     }
+    if (torrents) setUnavailableSourceNotice(undefined)
     void repository.sources(detail.type, sourceId, controller.signal).then((entries) => {
       if (controller.signal.aborted) return
-      if (!caps.torrents) {
+      if (!torrents) {
         const policy = { torrents: false, allowHeaderHls: caps.mse ?? !caps.nativeHls }
         const playable = entries.some((entry) => !webStreamUnavailableReason(entry.source, policy))
         if (entries.length > 0 && !playable) {
@@ -155,7 +158,9 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
           setUnavailableSourceNotice({
             id: sourceId,
             text: allTorrents
-              ? 'Only torrent sources found. Play in Tandem for Windows or Android, or add a direct or debrid addon.'
+              ? native.computer
+                ? 'Only torrent sources found. Pair this phone with your computer to play them, under Settings.'
+                : 'Only torrent sources found. Play in Tandem for Windows or Android, or add a direct or debrid addon.'
               : 'No source here can play in this browser. Try another addon or open Tandem on Windows or Android.',
           })
         } else {
@@ -169,7 +174,7 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
       }))
     }).catch(() => undefined) // The sheet retries failures and presents its own error state.
     return stopWarmup.current
-  }, [repository, detail.type, sourceId, mayWarm, caps.torrents, caps.nativeHls, caps.mse])
+  }, [repository, detail.type, sourceId, mayWarm, torrents, caps.nativeHls, caps.mse])
 
   const item = mediaItemFromPreview(detail, detail.videos)
   const key = progressKey(detail.id, selected ?? null)

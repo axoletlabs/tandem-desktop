@@ -5,9 +5,11 @@ import { webStreamUnavailableReason } from '../../core/playback/source'
 import type { SourceEntry } from '../../core/sources/sourceRanking'
 import type { CatalogRepository } from '../../core/stremio/catalogRepository'
 import { native } from '../../native'
+import { computerOfflineMessage, computerUnavailableMessage } from '../../native/computer'
 import { mark } from '../../native/timing'
 import { capabilitiesOf } from '../../native/types'
 import { Feedback } from '../components/Feedback'
+import { computerBadge, useTorrentsAvailable } from '../useTorrentsAvailable'
 import {
   NO_FILTER, buildChips, formatCount, isChipSelected, matchesFilter, selectChip, shouldShowFilterRow,
 } from './sourceFilter'
@@ -62,9 +64,10 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
   }
 
   const caps = capabilitiesOf(native)
-  const webPolicy = { torrents: caps.torrents, allowHeaderHls: caps.mse ?? !caps.nativeHls }
+  const torrents = useTorrentsAvailable()
+  const webPolicy = { torrents, allowHeaderHls: caps.mse ?? !caps.nativeHls }
   const entries = state.status === 'ready' ? state.entries : []
-  const playableCount = caps.torrents
+  const playableCount = torrents
     ? entries.length
     : entries.filter((entry) => !webStreamUnavailableReason(entry.source, webPolicy)).length
   const allTorrents = entries.length > 0 && entries.every((entry) => !entry.source.url && Boolean(entry.source.infoHash))
@@ -86,10 +89,12 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
           </button>
         </div>
         {selectionError && <p className="source-note source-note--error" role="alert">{selectionError}</p>}
-        {state.status === 'ready' && entries.length > 0 && !caps.torrents && playableCount === 0 && (
+        {state.status === 'ready' && entries.length > 0 && !torrents && playableCount === 0 && (
           <p className="source-banner" role="status">
             {allTorrents
-              ? 'Only torrent sources were found. Add a direct or debrid addon, or open Tandem on Windows or Android.'
+              ? native.computer
+                ? 'Only torrent sources were found. Pair this phone with your computer to play them, under Settings.'
+                : 'Only torrent sources were found. Add a direct or debrid addon, or open Tandem on Windows or Android.'
               : 'No source here can play in this browser. Try another addon or open Tandem on Windows or Android.'}
           </p>
         )}
@@ -116,7 +121,7 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
                 : <ul className="source-list">
                     {visible.map((entry) => {
                       const selected = selectedKey === entry.key
-                      const unavailableReason = caps.torrents
+                      const unavailableReason = torrents
                         ? undefined
                         : webStreamUnavailableReason(entry.source, webPolicy)
                       const disabled = Boolean(unavailableReason)
@@ -127,7 +132,12 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
                             aria-pressed={selected} aria-disabled={disabled || undefined}
                             onClick={() => {
                               if (unavailableReason) {
-                                setSelectionError(unavailableReason)
+                                // A torrent on a page the computer served: say how to pair, or that it went away.
+                                const computer = native.computer
+                                const torrent = !entry.source.url && Boolean(entry.source.infoHash)
+                                setSelectionError(computer && torrent
+                                  ? (computer.getState().phase === 'offline' ? computerOfflineMessage : computerUnavailableMessage)
+                                  : unavailableReason)
                                 return
                               }
                               choose(entry)
@@ -140,7 +150,11 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
                               <span className="source-badges">
                                 {entry.info.quality && <span className="source-badge source-badge--quality">{entry.info.quality}</span>}
                                 {cachedDirect && <span className="source-badge source-badge--cached">Cached</span>}
-                                {disabled && <span className="source-badge source-badge--unavailable">Needs desktop app</span>}
+                                {disabled && (
+                                  <span className="source-badge source-badge--unavailable">
+                                    {computerBadge(entry.source) ?? 'Needs desktop app'}
+                                  </span>
+                                )}
                                 {entry.info.vision && <span className="source-badge">{entry.info.vision}</span>}
                                 {entry.info.languages.slice(0, 2).map((language) => (
                                   <span className="source-badge" key={language}>{language}</span>

@@ -1,11 +1,12 @@
 import {
-  Bookmark, Check, ChevronLeft, ChevronRight, Cloud, Download, Info, Layers, Play, Power, RotateCcw,
-  Subtitles, UserRound, Users,
+  Bookmark, Check, ChevronLeft, ChevronRight, Cloud, Download, Info, Layers, MonitorSmartphone, Play, Power,
+  RotateCcw, Subtitles, UserRound, Users,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { UpdateRows } from './UpdateRows'
+import { ComputerPairPane, ComputerServerPane } from './Computer'
 import type { UpdateState } from '../../native/updates'
 import { readSubtitleStyle } from '../../core/playback/subtitles'
 import { displayName } from '../../core/stremio/account'
@@ -15,6 +16,7 @@ import { capabilitiesOf } from '../../native/types'
 import { formatBytes } from '../pwa/usePwa'
 import type { PwaController } from '../pwa/usePwa'
 import { ChunkErrorBoundary } from '../components/ChunkErrorBoundary'
+import { useTorrentsAvailable } from '../useTorrentsAvailable'
 import './settings.css'
 
 const LazySubtitleAppearance = lazy(() =>
@@ -23,7 +25,7 @@ const LazySubtitleAppearance = lazy(() =>
 
 type CacheState = 'idle' | 'clearing' | 'cleared' | 'error'
 
-type CategoryId = 'account' | 'watching' | 'playback' | 'browsing' | 'storage' | 'startup' | 'updates' | 'about'
+type CategoryId = 'account' | 'watching' | 'playback' | 'computer' | 'browsing' | 'storage' | 'startup' | 'updates' | 'about'
 
 interface Category {
   id: CategoryId
@@ -56,17 +58,20 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
   const appearanceTrigger = useRef<HTMLButtonElement>(null)
   const previousPaneOpen = useRef(false)
   const caps = capabilitiesOf(native)
+  const torrents = useTorrentsAvailable()
   const startup = Boolean(native.window.launchAtLogin)
+  const computer = native.computerServer ? 'server' : native.computer ? 'phone' : undefined
   const categories = useMemo<readonly Category[]>(() => [
     { id: 'account', label: 'Stremio & library', Icon: UserRound },
     { id: 'watching', label: 'Watching', Icon: Subtitles },
     { id: 'playback', label: 'Playback engine', Icon: Play },
+    ...(computer ? [{ id: 'computer' as const, label: 'Use my computer', Icon: MonitorSmartphone }] : []),
     { id: 'browsing', label: 'Browsing', Icon: Layers },
     { id: 'storage', label: 'Storage', Icon: Cloud },
     ...(startup ? [{ id: 'startup' as const, label: 'Startup', Icon: Power }] : []),
     { id: 'updates', label: 'Updates', Icon: Download },
     { id: 'about', label: 'About', Icon: Info },
-  ], [startup])
+  ], [startup, computer])
 
   useEffect(() => {
     const login = native.window.launchAtLogin
@@ -252,7 +257,13 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
             <h2 id="settings-playback">Playback engine</h2>
             <div className="inset">
               <div className="settings-row"><span>Torrent engine</span>
-                <span className="settings-value">{caps.torrents && caps.lanRooms ? 'librqbit 9.1' : 'Available in the desktop app'}</span>
+                <span className="settings-value">
+                  {caps.torrents && caps.lanRooms
+                    ? 'librqbit 9.1'
+                    : native.computer
+                      ? (torrents ? 'Your paired computer' : 'Pair a computer to use one')
+                      : 'Available in the desktop app'}
+                </span>
               </div>
               <label className="settings-row">
                 <span>Start playback automatically</span>
@@ -277,6 +288,15 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
               )}
             </div>
           </section>
+
+          {computer && (
+            <section className="settings-pane" id="settings-panel-computer" aria-labelledby="settings-computer"
+              data-inactive={category !== 'computer'}>
+              <h2 id="settings-computer">Use my computer</h2>
+              {computer === 'server' && native.computerServer && <ComputerServerPane server={native.computerServer} />}
+              {computer === 'phone' && native.computer && <ComputerPairPane link={native.computer} />}
+            </section>
+          )}
 
           <section className="settings-pane" id="settings-panel-browsing" aria-labelledby="settings-browsing"
             data-inactive={category !== 'browsing'}>

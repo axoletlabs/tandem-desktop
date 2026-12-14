@@ -1,0 +1,54 @@
+/* Use my computer: the desktop app's server controls and the phone's pairing form.
+   Same inset groups and rows as the rest of Settings. */
+
+.computer-pane { display: grid; gap: 14px; min-width: 0; }
+
+.computer-address { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.computer-address-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+  font-size: max(16px, var(--size-sub));
+  line-height: var(--line-sub);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.computer-copy { min-height: 36px; padding-inline: 12px; font-size: var(--size-micro); }
+
+.computer-qr {
+  justify-self: start;
+  padding: 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: #fff;
+  color-scheme: light;
+}
+.computer-qr canvas { display: block; max-width: min(168px, 100%); height: auto; }
+
+.computer-code {
+  font-size: max(22px, var(--size-rail-title));
+  line-height: 1.2;
+  font-weight: 600;
+  color: var(--label);
+  letter-spacing: .04em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.computer-danger { color: var(--danger); }
+
+.computer-form { row-gap: 0; }
+.computer-form .settings-row { border: 0; min-height: 0; padding-bottom: 4px; }
+.computer-form-row { display: flex; align-items: center; gap: 10px; padding-bottom: 16px; }
+.computer-form-row > .computer-code-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  letter-spacing: .08em;
+  font-variant-numeric: tabular-nums;
+}
+.computer-form-row > .control { flex: none; }
+
+@media (hover: hover) {
+  .computer-copy:not(:disabled):hover { background: var(--pressed-raised); }
+}

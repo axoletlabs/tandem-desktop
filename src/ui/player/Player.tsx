@@ -22,6 +22,7 @@ import type { LanMediaLease } from '../../native/types'
 import type { WebKitVideoElement } from '../../native/webCapabilities'
 import { Feedback } from '../components/Feedback'
 import { Sources } from '../screens/Sources'
+import { torrentsAvailable } from '../useTorrentsAvailable'
 import { startupRetry, startupStatus } from './startupStatus'
 import { PlayerChrome } from './PlayerChrome'
 import { SubtitleAppearance } from './SubtitleAppearance'
@@ -157,7 +158,7 @@ export function Player(props: PlayerProps) {
           ? repository.subtitles(selection.media.type, selection.media.id, abort.signal).catch(() => [])
           : []
         if (source.kind === 'torrent') {
-          if (!capabilitiesOf(native).torrents) {
+          if (!torrentsAvailable()) {
             throw new Error('Torrent streams play in Tandem for Windows or Android.')
           }
           torrent = await native.engine.start(source.request, abort.signal)
