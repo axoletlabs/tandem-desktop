@@ -318,7 +318,7 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
             <h2 id="settings-about">About</h2>
             <div className="inset">
               <div className="settings-row">
-                <span className="settings-brand"><img src="/tandem.png" width="28" height="28" alt="" />Tandem</span>
+                <span className="settings-brand"><img src={`${import.meta.env.BASE_URL}tandem.png`} width="28" height="28" alt="" />Tandem</span>
                 <span className="settings-value">MIT licensed, will be open sourced</span>
               </div>
               <div className="settings-row">

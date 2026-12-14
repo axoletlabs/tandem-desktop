@@ -1,7 +1,7 @@
 import { ChevronRight } from 'lucide-react'
 import type { DesktopUpdates, UpdateState } from '../../native/updates'
 import { native } from '../../native'
-import app from '../../../package.json' with { type: 'json' }
+import { version as appVersion } from '../../../package.json' with { type: 'json' }
 
 function downloadLabel(state: Extract<UpdateState, { phase: 'downloading' }>) {
   if (state.verifying) return 'Verifying signature…'
@@ -18,7 +18,7 @@ export function UpdateRows({ updates, state, busy }: {
   const canCheck = !phase || ['idle', 'later', 'current', 'error'].includes(phase)
   return <>
     <div className="inset">
-      <div className="settings-row"><span>Version</span><span className="settings-value">{app.version}</span></div>
+      <div className="settings-row"><span>Version</span><span className="settings-value">{appVersion}</span></div>
       {updates && (canCheck || phase === 'checking') && (
         <button className="settings-row" type="button" disabled={!canCheck || busy} onClick={() => { void updates.check() }}>
           <span>{phase === 'checking' ? 'Checking for updates…' : 'Check for updates'}</span>

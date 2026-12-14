@@ -4,10 +4,35 @@ import type { VideoController } from '../core/playback/video'
 import type { TorrentEngine } from '../core/sources/torrentEngine'
 import type { Preferences } from './preferences'
 import type { AccountCredentials } from '../core/stremio/accountStore'
-import type { PlaybackWindow } from './windowPlayback'
 import type { RoomTransportFactory } from '../core/room/roomTransport'
 import type { HttpTransport } from '../core/stremio/httpTransport'
 import type { DiskCache } from '../core/stremio/diskCache'
+
+export interface PlaybackWindow {
+  canPictureInPicture: boolean
+  canFullscreen?: boolean
+  setFullscreen(surface: HTMLElement, enabled: boolean, video?: HTMLVideoElement | null): Promise<void>
+  setPictureInPicture(enabled: boolean, video?: HTMLVideoElement | null): Promise<void>
+  launchAtLogin?: {
+    isEnabled: () => Promise<boolean>
+    setEnabled: (enabled: boolean) => Promise<void>
+  }
+}
+
+export interface Capabilities {
+  platform: 'desktop' | 'web'
+  torrents: boolean
+  lanRooms: boolean
+  hostRooms: boolean
+  mpv: boolean
+  desktopUpdater: boolean
+  telemetry: boolean
+  elementFullscreen: boolean
+  systemVideoFullscreen: boolean
+  pictureInPicture: boolean
+  airPlay: boolean
+  nativeHls: boolean
+}
 
 export interface ExternalLinks {
   open(url: string): Promise<void>
@@ -20,6 +45,7 @@ export interface LanMediaLease {
 }
 
 export interface NativeAdapter {
+  capabilities?: Capabilities
   http: HttpTransport
   preferences: Preferences
   credentials: AccountCredentials
@@ -37,4 +63,27 @@ export interface NativeAdapter {
   }
   supportsLanRooms: boolean
   artworkUrl(url: string): string
+}
+
+/**
+ * Resolves capabilities for any adapter, including partial test mocks that predate
+ * the explicit `capabilities` field.
+ */
+export function capabilitiesOf(adapter: Partial<NativeAdapter>): Capabilities {
+  if (adapter.capabilities) return adapter.capabilities
+  const desktop = Boolean(adapter.supportsLanRooms)
+  return {
+    platform: desktop ? 'desktop' : 'web',
+    torrents: desktop,
+    lanRooms: desktop,
+    hostRooms: true,
+    mpv: desktop,
+    desktopUpdater: Boolean(adapter.updater),
+    telemetry: Boolean(adapter.telemetry),
+    elementFullscreen: true,
+    systemVideoFullscreen: false,
+    pictureInPicture: Boolean(adapter.window?.canPictureInPicture),
+    airPlay: false,
+    nativeHls: false,
+  }
 }

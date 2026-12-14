@@ -16,7 +16,18 @@ interface BrowserAudioTrack {
 type AudioTrackList = EventTarget & ArrayLike<BrowserAudioTrack>
 type VideoFetcher = (url: string, init?: RequestInit) => Promise<Response>
 
-export function createHtmlVideo(video: HTMLVideoElement, fetcher: VideoFetcher = fetch): VideoController {
+export interface HtmlVideoOptions {
+  fetcher?: VideoFetcher
+  webPolicy?: boolean
+}
+
+export function createHtmlVideo(
+  video: HTMLVideoElement,
+  options: VideoFetcher | HtmlVideoOptions = fetch,
+): VideoController {
+  const fetcher: VideoFetcher = typeof options === 'function' ? options : (options.fetcher ?? fetch)
+  const webPolicy = typeof options === 'function' ? false : Boolean(options.webPolicy)
+  void webPolicy
   const listeners = new Set<() => void>()
   const audio = (video as HTMLVideoElement & { audioTracks?: AudioTrackList }).audioTracks
   const tracks = video.textTracks

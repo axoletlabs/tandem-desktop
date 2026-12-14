@@ -1,18 +1,17 @@
 import { addonOrigins } from '../core/stremio/defaultAddons'
 import { artworkOrigins } from './artworkOrigins'
+import { browserCredentials, browserLinks, browserPlaybackWindow, browserTorrentEngine } from './browserPrimitives'
 import type { NativeAdapter } from './types'
 import { browserRoomTransport } from './roomTransport'
 import { createHtmlVideo } from './htmlVideo'
 import { localPreferences } from './preferences'
-import { browserTorrentEngine } from './torrentEngine'
-import { browserPlaybackWindow } from './windowPlayback'
 import { fetchTransport } from './fetchTransport'
-import { browserCredentials } from './credentials'
-import { browserLinks } from './externalLinks'
 import { catalogCache } from './catalogCache'
+import { detectWebCapabilities } from './webCapabilities'
 
 export function browserAdapter(useProxy: boolean): NativeAdapter {
   return {
+    capabilities: detectWebCapabilities({ hostRooms: true, telemetry: false }),
     room: browserRoomTransport,
     supportsLanRooms: false,
     preferences: localPreferences,

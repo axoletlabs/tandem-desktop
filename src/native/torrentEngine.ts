@@ -17,7 +17,7 @@ type NativeTorrentSession = {
   }>
 }
 
-const desktopOnly = 'Torrent sources need the desktop app.'
+export { browserTorrentEngine } from './browserPrimitives'
 
 const backend = {
   async open(magnet: string, candidate = 0, signal?: AbortSignal): Promise<TorrentSession> {
@@ -45,13 +45,6 @@ const backend = {
 }
 
 export const tauriTorrentEngine: TorrentEngine = createTorrentEngine(backend)
-
-/** Browser development has no librqbit session; refuse clearly instead of faking progress. */
-export const browserTorrentEngine: TorrentEngine = {
-  start: () => Promise.reject(new Error(desktopOnly)),
-  status: () => Promise.reject(new Error(desktopOnly)),
-  stop: () => Promise.resolve(),
-}
 
 function toSession(session: NativeTorrentSession): TorrentSession {
   return {

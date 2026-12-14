@@ -428,3 +428,31 @@ test('watch seconds use elapsed time even when the desktop wall clock changes', 
   await telemetry.flush()
   expect(batches[0]?.events).toEqual([{ k: 'watch', s: 60, at: base - 3_570_000 }])
 })
+
+test('web platform option reports platform web in every batch envelope', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(base)
+  const { storage } = memoryStorage()
+  const batches: TelemetryBatch[] = []
+  const telemetry = new Telemetry({
+    storage,
+    version: '0.1.3',
+    platform: 'web',
+    device: () => Promise.resolve({ os: 'iOS 18', abi: 'webkit', w: 390, h: 844, dpi: 288, l: 'en' }),
+    send: (batch) => {
+      batches.push(batch)
+      return Promise.resolve(true)
+    },
+  })
+
+  telemetry.appForeground()
+  await telemetry.flush()
+  expect(batches).toHaveLength(1)
+  expect(batches[0]).toMatchObject({
+    v: '0.1.3',
+    platform: 'web',
+    device: { os: 'iOS 18', abi: 'webkit', w: 390, h: 844, dpi: 288, l: 'en' },
+    events: [{ k: 'open', at: base }],
+  })
+  expect(batches[0]?.device.gpu).toBeUndefined()
+})

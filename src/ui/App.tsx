@@ -1,5 +1,4 @@
-import { observeUsage } from '../native/telemetry'
-import { isTauri } from '@tauri-apps/api/core'
+import { observeUsage } from '../native/telemetryObserver'
 import {
   Bookmark, ChevronDown, Clock, Compass, Film, Layers,
   Search as SearchIcon, Settings as SettingsIcon, Tv, UserCircle2, Users, X,
@@ -16,6 +15,7 @@ import type { MovieRequest } from '../core/room/roomModels'
 import { parseJoinLink, shareJoinLink } from '../core/room/joinLinks'
 import { WatchRoom } from '../core/room/watchRoom'
 import { native } from '../native'
+import { capabilitiesOf } from '../native/types'
 import { displayName, initials } from '../core/stremio/account'
 import type { StremioAccount } from '../core/stremio/account'
 import { CatalogRepository } from '../core/stremio/catalogRepository'
@@ -43,7 +43,7 @@ const librarySubItems: ReadonlyArray<{ section: Exclude<LibrarySection, 'all'>; 
 
 function bootRoute(): Route {
   let coldDesktopLaunch = false
-  if (isTauri()) {
+  if (capabilitiesOf(native).platform === 'desktop') {
     try {
       coldDesktopLaunch = !window.sessionStorage.getItem('tandem.launched')
       window.sessionStorage.setItem('tandem.launched', '1')
@@ -373,7 +373,7 @@ export function App() {
     <div className="app-shell" inert={Boolean(visiblePlayer)}>
       <aside className="sidebar">
         <a className="brand" href="#discover" onClick={(event) => goToHash(event, '#discover', true)}>
-          <img src="/tandem.png" alt="" width="24" height="24" />
+          <img src={`${import.meta.env.BASE_URL}tandem.png`} alt="" width="24" height="24" />
           <span>Tandem</span>
         </a>
 

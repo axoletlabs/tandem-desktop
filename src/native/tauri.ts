@@ -14,7 +14,22 @@ import { catalogCache } from './catalogCache'
 import { desktopUpdates } from './updates'
 
 export function tauriAdapter(): NativeAdapter {
+  const telemetry = desktopTelemetry()
   return {
+    capabilities: {
+      platform: 'desktop',
+      torrents: true,
+      lanRooms: true,
+      hostRooms: true,
+      mpv: /^Win/i.test(navigator.platform),
+      desktopUpdater: true,
+      telemetry: Boolean(telemetry),
+      elementFullscreen: true,
+      systemVideoFullscreen: false,
+      pictureInPicture: true,
+      airPlay: false,
+      nativeHls: false,
+    },
     room: tauriRoomTransport,
     lanMedia: {
       open: (url, host) => invoke('lan_media_open', { url, host }),
@@ -26,7 +41,7 @@ export function tauriAdapter(): NativeAdapter {
     catalogCache,
     links: desktopLinks,
     updater: desktopUpdates,
-    telemetry: desktopTelemetry(),
+    telemetry,
     engine: tauriTorrentEngine,
     window: desktopPlaybackWindow(),
     async video(element) {

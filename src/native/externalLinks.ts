@@ -1,27 +1,10 @@
+import { validateExternalUrl } from './browserPrimitives'
 import type { ExternalLinks } from './types'
-
-function website(raw: string): URL {
-  const url = URL.parse(raw)
-  if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password) {
-    throw new Error('This link is not a valid website address.')
-  }
-  return url
-}
-
-export const browserLinks: ExternalLinks = {
-  open(raw) {
-    try {
-      window.open(website(raw).href, '_blank', 'noopener,noreferrer')
-      return Promise.resolve()
-    } catch (error) {
-      return Promise.reject(error instanceof Error ? error : new Error('The link could not open.'))
-    }
-  },
-}
+export { browserLinks } from './browserPrimitives'
 
 export const desktopLinks: ExternalLinks = {
   async open(raw) {
-    const url = website(raw)
+    const url = validateExternalUrl(raw)
     const { openUrl } = await import('@tauri-apps/plugin-opener')
     await openUrl(url.href)
   },

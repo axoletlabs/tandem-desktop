@@ -1,6 +1,6 @@
 import { playbackCheckpoints } from '../../core/library/playbackProgress'
 import type { Checkpoint } from '../../core/library/playbackProgress'
-import { observePlayback } from '../../native/telemetry'
+import { observePlayback } from '../../native/telemetryObserver'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { playbackSourceKey, videoSubtitles } from '../../core/playback/source'

@@ -1,0 +1,92 @@
+#!/usr/bin/env node
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import path from 'node:path'
+import { gzipSync } from 'node:zlib'
+
+const distDir = path.resolve(process.argv[2] ?? 'dist-web')
+
+const forbidden = [
+  '@tauri-apps',
+  '__TAURI_INTERNALS__',
+  '__TAURI_IPC__',
+  'torrent_start',
+  'torrent_status',
+  'torrent_stop',
+  'torrent_cancel',
+  'lan_media_open',
+  'lan_media_close',
+  'mpv_available',
+  'stremio_credential_read',
+  'stremio_credential_save',
+  'stremio_credential_clear',
+  'telemetry_device',
+  'telemetry_send',
+  'update_prepare',
+  'update_discard',
+  'update_install',
+  'room_socket_connect',
+  'room_socket_listen',
+  'stream_sources',
+  'cancel_stream_sources',
+  'timing_mark',
+]
+
+const textExtensions = new Set(['.js', '.mjs', '.css', '.html', '.json', '.webmanifest', '.txt'])
+
+function walk(dir) {
+  const files = []
+  for (const entry of readdirSync(dir)) {
+    const full = path.join(dir, entry)
+    const stat = statSync(full)
+    if (stat.isDirectory()) files.push(...walk(full))
+    else files.push(full)
+  }
+  return files
+}
+
+const files = walk(distDir)
+const violations = []
+let totalRaw = 0
+let totalGzip = 0
+let jsRaw = 0
+let jsGzip = 0
+let cssRaw = 0
+let cssGzip = 0
+
+for (const file of files) {
+  const rel = path.relative(distDir, file)
+  const ext = path.extname(file).toLowerCase()
+  const buf = readFileSync(file)
+  const gz = gzipSync(buf, { level: 9 }).length
+  totalRaw += buf.length
+  totalGzip += gz
+  if (ext === '.js' || ext === '.mjs') {
+    jsRaw += buf.length
+    jsGzip += gz
+  } else if (ext === '.css') {
+    cssRaw += buf.length
+    cssGzip += gz
+  }
+
+  if (!textExtensions.has(ext)) continue
+  const text = buf.toString('utf8')
+  for (const needle of forbidden) {
+    if (text.includes(needle)) {
+      violations.push({ file: rel, needle })
+    }
+  }
+}
+
+if (violations.length > 0) {
+  console.error('Web bundle check failed — forbidden desktop/Tauri markers found:')
+  for (const { file, needle } of violations) {
+    console.error(`  ${file}: ${needle}`)
+  }
+  process.exit(1)
+}
+
+const kb = (bytes) => `${(bytes / 1024).toFixed(1)} kB`
+console.log(
+  `Web bundle clean (${files.length} files): JS ${kb(jsRaw)} (${kb(jsGzip)} gzip), `
+  + `CSS ${kb(cssRaw)} (${kb(cssGzip)} gzip), total ${kb(totalRaw)} (${kb(totalGzip)} gzip).`,
+)

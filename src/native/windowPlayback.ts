@@ -1,24 +1,8 @@
 import { currentMonitor, getCurrentWindow, LogicalSize, PhysicalPosition } from '@tauri-apps/api/window'
 import type { PhysicalSize } from '@tauri-apps/api/window'
-
-export interface PlaybackWindow {
-  canPictureInPicture: boolean
-  setFullscreen(surface: HTMLElement, enabled: boolean): Promise<void>
-  setPictureInPicture(enabled: boolean): Promise<void>
-  launchAtLogin?: {
-    isEnabled: () => Promise<boolean>
-    setEnabled: (enabled: boolean) => Promise<void>
-  }
-}
-
-export const browserPlaybackWindow: PlaybackWindow = {
-  canPictureInPicture: false,
-  async setFullscreen(surface, enabled) {
-    if (enabled && document.fullscreenElement !== surface) await surface.requestFullscreen()
-    if (!enabled && document.fullscreenElement === surface) await document.exitFullscreen()
-  },
-  setPictureInPicture: () => Promise.resolve(),
-}
+import type { PlaybackWindow } from './types'
+export { browserPlaybackWindow } from './browserPrimitives'
+export type { PlaybackWindow } from './types'
 
 interface WindowPosition {
   size: PhysicalSize

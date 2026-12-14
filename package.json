@@ -10,7 +10,9 @@
   "scripts": {
     "dev": "vite",
     "preview": "vite preview",
+    "preview:web": "vite preview --mode web",
     "build": "pnpm typecheck && vite build",
+    "build:web": "pnpm typecheck && vite build --mode web && node scripts/check-web-bundle.mjs",
     "test": "vitest run",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",

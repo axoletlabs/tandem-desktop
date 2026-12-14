@@ -22,11 +22,14 @@ export interface TelemetryEvent {
   t?: string
 }
 
+/** Target platform tag reported with each telemetry batch. */
+export type TelemetryPlatform = 'desktop' | 'web'
+
 /** The POST body: the install ID, the app version, the platform tag, device facts and events. */
 export interface TelemetryBatch {
   install: string
   v: string
-  platform: 'desktop'
+  platform: TelemetryPlatform
   device: Device
   events: TelemetryEvent[]
 }
@@ -116,12 +119,18 @@ export class TelemetryQueue {
   }
 }
 
-/** The payload the server accepts, with the desktop tag next to the Android fields. */
-export function buildBatch(install: string, version: string, device: Device, events: TelemetryEvent[]): TelemetryBatch {
+/** The payload the server accepts, with the platform tag next to the Android fields. */
+export function buildBatch(
+  install: string,
+  version: string,
+  device: Device,
+  events: TelemetryEvent[],
+  platform: TelemetryPlatform = 'desktop',
+): TelemetryBatch {
   return {
     install,
     v: version,
-    platform: 'desktop',
+    platform,
     device,
     events: events.map(wireEvent),
   }

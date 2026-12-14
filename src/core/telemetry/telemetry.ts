@@ -3,7 +3,7 @@ import { sanitizeDevice } from './device'
 import type { Device } from './device'
 import { RoomMeter, WatchMeter } from './meters'
 import { buildBatch, maxBatchEvents, TelemetryQueue, telemetryEventType } from './telemetryQueue'
-import type { TelemetryBatch, TelemetryEvent } from './telemetryQueue'
+import type { TelemetryBatch, TelemetryEvent, TelemetryPlatform } from './telemetryQueue'
 
 /** The slice of localStorage the queue needs; a map in tests, the real one in the app. */
 export interface TelemetryStorage {
@@ -16,6 +16,8 @@ export interface TelemetryOptions {
   storage: TelemetryStorage
   /** The app version shown on the dashboard, for example "0.4.2". */
   version: string
+  /** Platform reported in each batch envelope; defaults to desktop. */
+  platform?: TelemetryPlatform
   /** Collects the coarse machine facts; only called once, when the first batch is built. */
   device: () => Promise<Device>
   /** POSTs one batch; true when the server stored it. */
@@ -47,6 +49,7 @@ export class Telemetry {
 
   private readonly storage: TelemetryStorage
   private readonly version: string
+  private readonly platform: TelemetryPlatform
   private readonly device: () => Promise<Device>
   private readonly send: (batch: TelemetryBatch) => Promise<boolean>
   private readonly queue: TelemetryQueue
@@ -61,6 +64,7 @@ export class Telemetry {
   constructor(options: TelemetryOptions) {
     this.storage = options.storage
     this.version = options.version
+    this.platform = options.platform ?? 'desktop'
     this.device = options.device
     this.send = options.send
     this.installId = this.restoreInstallId()
@@ -170,7 +174,7 @@ export class Telemetry {
     let delivered = false
     try {
       const device = await this.deviceFacts()
-      delivered = (await this.send(buildBatch(this.installId, this.version, device, batch))) === true
+      delivered = (await this.send(buildBatch(this.installId, this.version, device, batch, this.platform))) === true
     } catch {
       delivered = false
     }
