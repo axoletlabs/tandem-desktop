@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { continueFraction, continueKey } from '../../core/library/stremioLibrary'
 import type { ContinueItem, MediaItem } from '../../core/library/stremioLibrary'
@@ -21,7 +21,7 @@ interface RailCard {
 }
 
 export function Discover({
-  rails, states, filter, onFilterChange, continueWatching = [], library = [], onOpen, onResume, onOpenLibrary, retry,
+  rails, states, filter, onFilterChange, continueWatching = [], library = [], onOpen, onResume, onOpenLibrary, onRefresh, retry,
 }: {
   rails: readonly CatalogRail[]
   states: Readonly<Record<string, RailState>>
@@ -32,6 +32,7 @@ export function Discover({
   onOpen: (title: MetaPreview) => void
   onResume?: (entry: ContinueItem) => void
   onOpenLibrary?: () => void
+  onRefresh?: () => void
   retry: (rail?: CatalogRail) => void
 }) {
   const visible = useMemo(() => rails.filter(({ type }) => filter === 'all' || type === filter), [rails, filter])
@@ -98,7 +99,14 @@ export function Discover({
       <header className="page-header">
         <h1 id="discover-title">Discover</h1>
         {stale && <span className="catalog-note" role="status">Showing saved results for unavailable catalogs</span>}
-        <TypeFilter value={filter} onChange={onFilterChange} />
+        <div className="discover-header-actions">
+          {onRefresh && (
+            <button type="button" className="icon-button discover-refresh" aria-label="Refresh catalogs" onClick={onRefresh}>
+              <RefreshCw size={16} aria-hidden="true" />
+            </button>
+          )}
+          <TypeFilter value={filter} onChange={onFilterChange} />
+        </div>
       </header>
 
       {continueCards.length > 0 && (

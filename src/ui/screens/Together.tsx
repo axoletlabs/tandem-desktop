@@ -17,6 +17,8 @@ interface TogetherProps {
   room: WatchRoom
   session: RoomSession
   supportsLan: boolean
+  canHost?: boolean
+  torrentBlocked?: boolean
   screening?: string
   invite?: { link: string; nonce: number }
   onInviteUsed?: () => void
@@ -27,7 +29,7 @@ interface TogetherProps {
 }
 
 export function Together({
-  room, session, supportsLan, screening, invite, onInviteUsed,
+  room, session, supportsLan, canHost = true, torrentBlocked = false, screening, invite, onInviteUsed,
   onScreening, onWatchScreening, onRequestTitle, onBrowseTitles,
 }: TogetherProps) {
   const active = session.phase === 'live' || session.phase === 'reconnecting'
@@ -53,17 +55,17 @@ export function Together({
         {inRoom && <button className="control control--danger" type="button" onClick={leave}>Leave room</button>}
       </div>
       {!inRoom && (
-        <Lobby key={invite?.nonce ?? 0} room={room} supportsLan={supportsLan} session={session}
+        <Lobby key={invite?.nonce ?? 0} room={room} supportsLan={supportsLan} canHost={canHost} session={session}
           inviteLink={invite?.link} onInviteUsed={onInviteUsed} />
       )}
       {session.phase === 'connecting' && <Connecting session={session} onCancel={leave} />}
-      {active && host && (
+      {active && host && canHost && (
         <HostRoom room={room} session={session} screening={screening} share={share}
           onScreening={onScreening} onWatchScreening={onWatchScreening}
           onRequestTitle={onRequestTitle} onShowQr={() => setShowQr(true)} />
       )}
       {active && !host && (
-        <GuestRoom room={room} session={session} screening={screening}
+        <GuestRoom room={room} session={session} screening={screening} torrentBlocked={torrentBlocked}
           onWatchScreening={onWatchScreening} onBrowseTitles={onBrowseTitles} />
       )}
       {showQr && share && target && (
@@ -75,9 +77,10 @@ export function Together({
 
 // ---------------------------------------------------------------------------- lobby
 
-function Lobby({ room, supportsLan, session, inviteLink, onInviteUsed }: {
+function Lobby({ room, supportsLan, canHost, session, inviteLink, onInviteUsed }: {
   room: WatchRoom
   supportsLan: boolean
+  canHost: boolean
   session: RoomSession
   inviteLink?: string
   onInviteUsed?: () => void
@@ -115,33 +118,35 @@ function Lobby({ room, supportsLan, session, inviteLink, onInviteUsed }: {
       {session.phase === 'ended' && (
         <Feedback title="Room ended" message={roomOutcomeDetail(session) || session.message} />
       )}
-      <div className="together-columns">
-        <div className="together-column">
-          <div className="together-group">
-            <div className="together-card-heading">
-              <span className="together-tile" aria-hidden="true"><Plus size={24} strokeWidth={2} /></span>
-              <div className="together-card-copy">
-                <h2>Host a room</h2>
-                <p>{local ? 'Invite people on this Wi-Fi' : 'Invite people from anywhere'}</p>
+      <div className={`together-columns${canHost ? '' : ' together-columns--guest-only'}`}>
+        {canHost && (
+          <div className="together-column">
+            <div className="together-group">
+              <div className="together-card-heading">
+                <span className="together-tile" aria-hidden="true"><Plus size={24} strokeWidth={2} /></span>
+                <div className="together-card-copy">
+                  <h2>Host a room</h2>
+                  <p>{local ? 'Invite people on this Wi-Fi' : 'Invite people from anywhere'}</p>
+                </div>
               </div>
+              <form className="together-form" onSubmit={hostRoom}>
+                {supportsLan
+                  ? <label htmlFor="room-connection">Connection</label>
+                  : <span className="together-form-label">Internet relay</span>}
+                <div className="together-form-action">
+                  {supportsLan && (
+                    <select id="room-connection" className="control" value={local ? 'lan' : 'relay'}
+                      onChange={(event) => setLocal(event.target.value === 'lan')}>
+                      <option value="relay">Internet relay</option>
+                      <option value="lan">Local network</option>
+                    </select>
+                  )}
+                  <button className="control control--primary" type="submit">Start room</button>
+                </div>
+              </form>
             </div>
-            <form className="together-form" onSubmit={hostRoom}>
-              {supportsLan
-                ? <label htmlFor="room-connection">Connection</label>
-                : <span className="together-form-label">Internet relay</span>}
-              <div className="together-form-action">
-                {supportsLan && (
-                  <select id="room-connection" className="control" value={local ? 'lan' : 'relay'}
-                    onChange={(event) => setLocal(event.target.value === 'lan')}>
-                    <option value="relay">Internet relay</option>
-                    <option value="lan">Local network</option>
-                  </select>
-                )}
-                <button className="control control--primary" type="submit">Start room</button>
-              </div>
-            </form>
           </div>
-        </div>
+        )}
         <div className="together-column">
           <div className="together-group">
             <div className="together-card-heading">
@@ -154,11 +159,11 @@ function Lobby({ room, supportsLan, session, inviteLink, onInviteUsed }: {
             <form className="together-form" onSubmit={joinRoom}>
               <label htmlFor="room-code-input">Room code or link</label>
               <div className="together-form-action">
-                <input id="room-code-input" className="room-field" autoComplete="off"
+                <input id="room-code-input" className="room-field" autoComplete="off" autoCapitalize="characters"
                   placeholder="Code or invite link" value={joinInput} aria-invalid={invalid}
                   aria-describedby={invalid ? 'room-code-error' : undefined}
                   onChange={(event) => { setJoinInput(event.target.value); setInvalid(false) }} />
-                <button className="control" type="submit">Join room</button>
+                <button className={canHost ? 'control' : 'control control--primary'} type="submit">Join room</button>
               </div>
               {invalid && (
                 <p id="room-code-error" className="together-form-error" role="alert">
@@ -188,6 +193,11 @@ function Lobby({ room, supportsLan, session, inviteLink, onInviteUsed }: {
             </div>
           </div>
         </div>
+        {!canHost && (
+          <p className="together-host-note">
+            Hosting a room needs Tandem for Windows or Android.
+          </p>
+        )}
       </div>
     </div>
   )
@@ -354,10 +364,11 @@ function StreamForm({ onScreening, screening, local }: {
 
 // ------------------------------------------------------------------------ guest room
 
-function GuestRoom({ room, session, screening, onWatchScreening, onBrowseTitles }: {
+function GuestRoom({ room, session, screening, torrentBlocked, onWatchScreening, onBrowseTitles }: {
   room: WatchRoom
   session: RoomSession
   screening?: string
+  torrentBlocked: boolean
   onWatchScreening: () => void
   onBrowseTitles?: () => void
 }) {
@@ -380,7 +391,12 @@ function GuestRoom({ room, session, screening, onWatchScreening, onBrowseTitles 
           </span>
         </div>
         <p className="together-room-meta">{session.local ? 'Wi-Fi room' : 'Online room'}</p>
-        {screening && (
+        {torrentBlocked && (
+          <p className="together-torrent-warning" role="alert">
+            The host is playing a torrent. Browsers can&apos;t join this source.
+          </p>
+        )}
+        {screening && !torrentBlocked && (
           <div className="together-screening">
             <div className="together-screening-copy">
               <span className="together-label">Now screening</span>

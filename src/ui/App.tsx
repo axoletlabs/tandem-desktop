@@ -1,8 +1,4 @@
 import { observeUsage } from '../native/telemetryObserver'
-import {
-  Bookmark, ChevronDown, Clock, Compass, Film, Layers,
-  Search as SearchIcon, Settings as SettingsIcon, Tv, UserCircle2, Users, X,
-} from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { MouseEvent } from 'react'
 import type { Episode, MetaDetail, MetaPreview, StreamSource } from '../core/models/stremio'
@@ -16,8 +12,6 @@ import { parseJoinLink, shareJoinLink } from '../core/room/joinLinks'
 import { WatchRoom } from '../core/room/watchRoom'
 import { native } from '../native'
 import { capabilitiesOf } from '../native/types'
-import { displayName, initials } from '../core/stremio/account'
-import type { StremioAccount } from '../core/stremio/account'
 import { CatalogRepository } from '../core/stremio/catalogRepository'
 import type { CatalogRail, RailState, TypeFilter as Filter } from '../core/stremio/catalogRepository'
 import { CatalogSearch, cleanSearchInput, distinctTitles } from '../core/stremio/catalogSearch'
@@ -31,15 +25,12 @@ import { AccountSheet } from './screens/AccountSheet'
 import { Addons } from './screens/Addons'
 import { Library, libraryPreview } from './screens/Library'
 import { Settings } from './screens/Settings'
+import { DesktopShell } from './shell/DesktopShell'
+import { MobileNav, MobileSubpageBar } from './shell/MobileShell'
+import { useTandemLayout } from './shell/useTandemLayout'
 import { initialRoute, parseRoute } from './route'
-import type { LibrarySection, Route } from './route'
+import type { Route } from './route'
 import { useStremio } from './useStremio'
-
-const librarySubItems: ReadonlyArray<{ section: Exclude<LibrarySection, 'all'>; label: string; Icon: typeof Clock }> = [
-  { section: 'recent', label: 'Recently added', Icon: Clock },
-  { section: 'movies', label: 'Movies', Icon: Film },
-  { section: 'series', label: 'TV shows', Icon: Tv },
-]
 
 function bootRoute(): Route {
   let coldDesktopLaunch = false
@@ -51,7 +42,7 @@ function bootRoute(): Route {
       coldDesktopLaunch = true
     }
   }
-  const route = initialRoute(window.location.hash, coldDesktopLaunch)
+  const route = initialRoute(window.location.hash, coldDesktopLaunch, window.location.search)
   if (coldDesktopLaunch && window.location.hash && window.location.hash !== '#discover') {
     window.history.replaceState(null, '', '#discover')
   }
@@ -64,21 +55,28 @@ const noUpdates = () => undefined
 const noSubscription = () => () => {}
 
 export function App() {
+  const layout = useTandemLayout()
+  const caps = capabilitiesOf(native)
   const stremio = useStremio()
   const { services, pushItem } = stremio
   const repository = useMemo(() => new CatalogRepository(native.http, stremio.addonList.manifests, native.catalogCache),
     [stremio.addonList.manifests])
   const [accountSheet, setAccountSheet] = useState(false)
-  const [libraryExpanded, setLibraryExpanded] = useState(true)
   const [route, setRoute] = useState<Route>(bootRoute)
   const [room] = useState(() => new WatchRoom(native.room))
   useEffect(() => observeUsage(native.telemetry, room), [room])
   const [roomScreening, setRoomScreening] = useState<PlayableTitle>()
   const [opened, setOpened] = useState<{ selection: PlayableTitle; purpose: PlaybackPurpose; nonce: number }>()
   const [dismissed, setDismissed] = useState<string>()
-  const [incomingInvite, setIncomingInvite] = useState<{ link: string; nonce: number }>()
+  const [incomingInvite, setIncomingInvite] = useState<{ link: string; nonce: number } | undefined>(() => {
+    const initial = bootRoute()
+    if (initial.page === 'together' && initial.inviteCode) {
+      return { link: initial.inviteCode, nonce: 1 }
+    }
+    return undefined
+  })
   const playbackNonce = useRef(0)
-  const inviteNonce = useRef(0)
+  const inviteNonce = useRef(incomingInvite ? 1 : 0)
   const subscribe = useCallback((listener: () => void) => room.subscribe(listener), [room])
   const getSession = useCallback(() => room.getSession(), [room])
   const session = useSyncExternalStore(subscribe, getSession)
@@ -87,7 +85,8 @@ export function App() {
   const host = session.role === 'host' && session.phase === 'live'
   const snapshot = guest ? session.lastState : undefined
   const guestSource = snapshot ? sourceForRoom(snapshot, session) : undefined
-  const guestScreening = guestSource && snapshot ? {
+  const guestTorrentBlocked = Boolean(guest && guestSource?.kind === 'torrent' && !caps.torrents)
+  const guestScreening = guestSource && snapshot && !guestTorrentBlocked ? {
     source: guestSource, title: snapshot.title, poster: snapshot.poster,
   } satisfies PlayableTitle : undefined
   const guestKey = guestSource ? `${session.code}|${playbackSourceKey(guestSource)}` : undefined
@@ -110,6 +109,7 @@ export function App() {
   const previews = useRef(new Map<string, MetaPreview>())
   const requests = useRef(new Map<string | undefined, AbortController>())
   const searchInput = useRef<HTMLInputElement>(null)
+  const mobileSearchInput = useRef<HTMLInputElement>(null)
   const main = useRef<HTMLElement>(null)
   const lastDiscoverScroll = useRef(0)
   const lastPage = useRef(route.page)
@@ -217,7 +217,13 @@ export function App() {
   }, [room])
 
   useEffect(() => {
-    const routeChanged = () => setRoute(parseRoute(window.location.hash))
+    const routeChanged = () => {
+      const next = parseRoute(window.location.hash, window.location.search)
+      setRoute(next)
+      if (next.page === 'together' && next.inviteCode) {
+        setIncomingInvite({ link: next.inviteCode, nonce: ++inviteNonce.current })
+      }
+    }
     window.addEventListener('hashchange', routeChanged)
     window.addEventListener('popstate', routeChanged)
     return () => {
@@ -230,8 +236,19 @@ export function App() {
     const focusSearch = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
-        searchInput.current?.focus()
-        searchInput.current?.select()
+        if (searchInput.current) {
+          searchInput.current.focus()
+          searchInput.current.select()
+        } else {
+          if (window.location.hash !== '#search') {
+            window.history.pushState({}, '', '#search')
+            setRoute({ page: 'search' })
+          }
+          window.requestAnimationFrame(() => {
+            mobileSearchInput.current?.focus()
+            mobileSearchInput.current?.select()
+          })
+        }
       }
     }
     window.addEventListener('keydown', focusSearch)
@@ -297,7 +314,6 @@ export function App() {
   function screenSource(source: StreamSource, title: Omit<PlayableTitle, 'source'>) {
     const playback = sourceForStream(source, title.episode)
     if (!playback) return 'This source has no playable stream.'
-    const caps = capabilitiesOf(native)
     if (!caps.torrents) {
       const issue = webPlaybackError(playback, { torrents: caps.torrents, allowHeaderHls: !caps.nativeHls })
       if (issue) return issue
@@ -340,21 +356,21 @@ export function App() {
   function lookUpRequest(movie: MovieRequest) {
     setFilter('all')
     setSearchQuery(movie.query || movie.title)
-    navigate('#discover')
+    navigate(layout.shell === 'mobile' ? '#search' : '#discover')
   }
 
-  function back() {
+  function back(fallback = '#discover') {
     const historyState: unknown = window.history.state
     if (historyState && typeof historyState === 'object' && 'tandemDetail' in historyState && historyState.tandemDetail === true) {
       window.history.back()
     } else {
-      navigate('#discover')
+      navigate(fallback)
     }
   }
 
   function setSearchQuery(value: string) {
     setQuery(value)
-    if (cleanSearchInput(value).length > 0 && route.page !== 'discover') {
+    if (layout.shell === 'desktop' && cleanSearchInput(value).length > 0 && route.page !== 'discover') {
       navigate('#discover')
     }
     if (main.current) main.current.scrollTop = 0
@@ -365,164 +381,86 @@ export function App() {
     if (main.current) main.current.scrollTop = 0
   }
 
+  function refreshDiscover() {
+    void native.catalogCache.clear().catch(() => undefined).finally(() => loadRails())
+  }
+
+  const showingSearch = route.page === 'search' || (route.page === 'discover' && layout.shell === 'desktop' && hasQuery)
   let searchItems: MetaPreview[] = []
-  if (term.length >= 2 && route.page === 'discover') {
+  if (term.length >= 2 && showingSearch) {
     const ranker = new CatalogSearch(term)
     const known = Object.values(rails).flatMap((rail) => rail.status === 'ready' ? rail.items : [])
     const matches = ranker.rank(known.filter((title) => (filter === 'all' || filter === title.type) && ranker.matches(title))).slice(0, 60)
     searchItems = distinctTitles([...(activeSearch?.items ?? []), ...matches])
   }
 
+  const shellClass = `app-shell${route.page === 'detail' ? ' app-shell--detail' : ''}`
+
   return (
     <>
-    <div className="app-shell" inert={Boolean(visiblePlayer)}>
-      <aside className="sidebar">
-        <a className="brand" href="#discover" onClick={(event) => goToHash(event, '#discover', true)}>
-          <img src={`${import.meta.env.BASE_URL}tandem.png`} alt="" width="24" height="24" />
-          <span>Tandem</span>
-        </a>
-
-        <div className="sidebar-search" role="search">
-          <input
-            ref={searchInput}
-            type="search"
-            aria-label="Search movies and series"
-            placeholder="Search"
-            value={query}
-            onChange={(event) => setSearchQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape' && query) setSearchQuery('')
-            }}
-          />
-          {query ? (
-            <button
-              className="sidebar-search-action"
-              type="button"
-              aria-label="Clear search"
-              onClick={() => {
-                setSearchQuery('')
-                searchInput.current?.focus()
-              }}
-            >
-              <X size={15} strokeWidth={1.8} aria-hidden="true" />
-            </button>
-          ) : (
-            <SearchIcon className="sidebar-search-icon" size={16} strokeWidth={1.75} aria-hidden="true" />
-          )}
-        </div>
-
-        <nav className="sidebar-nav" aria-label="Main navigation">
-          <a
-            className="sidebar-item"
-            href="#discover"
-            onClick={(event) => goToHash(event, '#discover', true)}
-            aria-current={(route.page === 'discover' && !hasQuery) || route.page === 'detail' ? 'page' : undefined}
-          >
-            <Compass size={20} strokeWidth={1.65} aria-hidden="true" />
-            <span>Discover</span>
-          </a>
-
-          <div className="sidebar-section">
-            <div className={`sidebar-group-row${route.page === 'library' && (!libraryExpanded || route.section === 'all') ? ' is-current' : ''}`}>
-              <a
-                className="sidebar-item sidebar-item--group"
-                href="#library"
-                onClick={(event) => goToHash(event, '#library')}
-                aria-current={route.page === 'library' && route.section === 'all' ? 'page' : undefined}
-              >
-                <Bookmark size={20} strokeWidth={1.65} aria-hidden="true" />
-                <span>Library</span>
-              </a>
-              <button
-                type="button"
-                className="sidebar-toggle"
-                aria-expanded={libraryExpanded}
-                aria-controls="sidebar-library-sections"
-                aria-label={libraryExpanded ? 'Collapse library' : 'Expand library'}
-                onClick={() => setLibraryExpanded((value) => !value)}
-              >
-                <ChevronDown size={15} strokeWidth={1.8} aria-hidden="true" />
-              </button>
-            </div>
-            <div className="sidebar-subnav" id="sidebar-library-sections" inert={!libraryExpanded}>
-              <div className="sidebar-subnav-items">
-                {librarySubItems.map(({ section, label, Icon }) => (
-                  <a
-                    key={section}
-                    className="sidebar-item sidebar-item--sub"
-                    href={`#library/${section}`}
-                    onClick={(event) => goToHash(event, `#library/${section}`)}
-                    aria-current={route.page === 'library' && route.section === section ? 'page' : undefined}
-                  >
-                    <Icon size={18} strokeWidth={1.65} aria-hidden="true" />
-                    <span>{label}</span>
-                  </a>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <a
-            className="sidebar-item"
-            href="#together"
-            onClick={(event) => goToHash(event, '#together')}
-            aria-current={route.page === 'together' ? 'page' : undefined}
-          >
-            <Users size={20} strokeWidth={1.65} aria-hidden="true" />
-            <span>Together</span>
-          </a>
-
-          <a
-            className="sidebar-item"
-            href="#addons"
-            onClick={(event) => goToHash(event, '#addons')}
-            aria-current={route.page === 'addons' ? 'page' : undefined}
-          >
-            <Layers size={20} strokeWidth={1.65} aria-hidden="true" />
-            <span>Addons</span>
-          </a>
-
-          <a
-            className="sidebar-item"
-            href="#settings"
-            onClick={(event) => goToHash(event, '#settings')}
-            aria-current={route.page === 'settings' ? 'page' : undefined}
-          >
-            <SettingsIcon size={20} strokeWidth={1.65} aria-hidden="true" />
-            <span>Settings</span>
-            {update?.phase === 'ready' && <span className="update-dot" aria-label="Update ready" />}
-          </a>
-        </nav>
-
-        <div className="sidebar-footer">
-          <SidebarAccount account={stremio.account} onClick={() => setAccountSheet(true)} />
-        </div>
-      </aside>
+    <div className={shellClass} inert={Boolean(visiblePlayer)}>
+      {layout.shell === 'desktop' ? (
+        <DesktopShell
+          route={route}
+          query={query}
+          hasQuery={hasQuery}
+          searchInput={searchInput}
+          account={stremio.account}
+          update={update}
+          onQueryChange={setSearchQuery}
+          onNavigateHash={goToHash}
+          onOpenAccount={() => setAccountSheet(true)}
+        />
+      ) : (
+        <MobileNav
+          layout={layout}
+          route={route}
+          updateReady={update?.phase === 'ready'}
+          onNavigateHash={goToHash}
+          onFocusSearch={() => {
+            mobileSearchInput.current?.focus()
+            mobileSearchInput.current?.select()
+          }}
+        />
+      )}
 
       <main className="main" ref={main}>
-        {route.page === 'discover' && (hasQuery
-          ? <Search
-              query={term}
-              filter={filter}
-              onFilterChange={updateFilter}
-              items={searchItems}
-              busy={term.length >= 2 && !activeSearch}
-              error={activeSearch?.error ?? false}
-              onOpen={openTitle}
-              onRetry={() => setSearchAttempt((value) => value + 1)}
-            />
-          : <Discover
-              rails={repository.rails}
-              states={rails}
-              filter={filter}
-              onFilterChange={updateFilter}
-              continueWatching={stremio.shelf.continueWatching.rail}
-              library={stremio.shelf.library}
-              onOpen={openTitle}
-              onResume={resumeTitle}
-              onOpenLibrary={() => navigate('#library')}
-              retry={loadRails}
-            />)}
+        {layout.shell === 'mobile' && route.page === 'library' && (
+          <MobileSubpageBar label="Back" onBack={() => back('#discover')} />
+        )}
+        {layout.shell === 'mobile' && route.page === 'addons' && (
+          <MobileSubpageBar label="Settings" onBack={() => navigate('#settings')} />
+        )}
+        {showingSearch && (
+          <Search
+            query={term}
+            rawQuery={query}
+            onQueryChange={layout.shell === 'mobile' || route.page === 'search' ? setSearchQuery : undefined}
+            inputRef={mobileSearchInput}
+            filter={filter}
+            onFilterChange={updateFilter}
+            items={searchItems}
+            busy={term.length >= 2 && !activeSearch}
+            error={activeSearch?.error ?? false}
+            onOpen={openTitle}
+            onRetry={() => setSearchAttempt((value) => value + 1)}
+          />
+        )}
+        {route.page === 'discover' && !showingSearch && (
+          <Discover
+            rails={repository.rails}
+            states={rails}
+            filter={filter}
+            onFilterChange={updateFilter}
+            continueWatching={stremio.shelf.continueWatching.rail}
+            library={stremio.shelf.library}
+            onOpen={openTitle}
+            onResume={resumeTitle}
+            onOpenLibrary={() => navigate('#library', true)}
+            onRefresh={layout.shell === 'mobile' || caps.platform === 'web' ? refreshDiscover : undefined}
+            retry={loadRails}
+          />
+        )}
         {route.page === 'detail' && (
           <Detail key={`${route.type}|${route.id}|${route.episodeId ?? ''}`} type={route.type} id={route.id}
             episodeId={route.episodeId} repository={repository}
@@ -530,9 +468,11 @@ export function App() {
             library={{ saved: stremio.shelf.library.some((item) => item.id === route.id), watched: stremio.shelf.watched,
               progress: stremio.shelf.progress, onLoad: learnDetail, onSave: toggleLibrary, onWatch: toggleWatched }}
             onSelectSource={guest ? undefined : screenSource} onRequestTitle={guest ? requestMovie : undefined}
-            onBack={back} />
+            onBack={() => back('#discover')} />
         )}
-        {route.page === 'together' && <Together room={room} session={session} supportsLan={native.supportsLanRooms}
+        {route.page === 'together' && <Together room={room} session={session} supportsLan={caps.lanRooms}
+          canHost={caps.hostRooms}
+          torrentBlocked={guestTorrentBlocked}
           invite={incomingInvite} onInviteUsed={() => setIncomingInvite(undefined)}
           screening={guestScreening?.title ?? roomScreening?.title} onScreening={screenRoomStream}
           onWatchScreening={watchRoomScreening} onRequestTitle={lookUpRequest}
@@ -556,7 +496,7 @@ export function App() {
           onEnable={(url, enabled) => services.addons.setEnabled(url, enabled)} />}
         {route.page === 'settings' && <Settings account={stremio.account} onAccount={() => setAccountSheet(true)}
           enabledAddons={stremio.addonList.addons.filter((addon) => addon.enabled).length}
-          onNavigate={(destination) => navigate('#' + destination)}
+          onNavigate={(destination) => navigate('#' + destination, true)}
           update={update} busy={busy} />}
       </main>
     </div>
@@ -567,29 +507,5 @@ export function App() {
       onBack={dismissPlayer} onRoom={() => { dismissPlayer(); navigate('#together') }}
       onBrowseRequest={(movie) => { dismissPlayer(); lookUpRequest(movie) }} onSource={screenSource} onCheckpoint={checkpoint} />}
     </>
-  )
-}
-
-function SidebarAccount({ account, onClick }: { account?: StremioAccount; onClick: () => void }) {
-  const [failedAvatar, setFailedAvatar] = useState<string>()
-  const showAvatar = account?.avatar && account.avatar !== failedAvatar
-  return (
-    <button type="button" className="sidebar-account" onClick={onClick}>
-      {account ? (
-        showAvatar ? (
-          <img
-            className="sidebar-account-avatar"
-            src={native.artworkUrl(account.avatar!)}
-            alt=""
-            onError={() => setFailedAvatar(account.avatar)}
-          />
-        ) : (
-          <span className="sidebar-account-avatar" aria-hidden="true">{initials(account)}</span>
-        )
-      ) : (
-        <UserCircle2 size={20} strokeWidth={1.65} aria-hidden="true" />
-      )}
-      <span className="sidebar-account-label">{account ? displayName(account) : 'Sign in'}</span>
-    </button>
   )
 }

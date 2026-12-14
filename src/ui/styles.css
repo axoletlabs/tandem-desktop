@@ -1,4 +1,5 @@
 @import './tokens.css';
+@import './shell/shell.css';
 
 @font-face {
   font-family: Inter;
@@ -773,7 +774,7 @@ h1, h2, p, dl, dd { margin: 0; }
   :root { --page-gutter: 28px; --rail-visible: 4; --grid-columns: 4; }
 }
 
-@media (max-width: 860px) {
+@media (max-width: 839px) {
   :root { --sidebar-width: 68px; --page-gutter: 24px; --rail-visible: 4; --grid-columns: 4; }
   .brand { margin-inline: auto; }
   .brand span,

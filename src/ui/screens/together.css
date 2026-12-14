@@ -26,6 +26,30 @@
   gap: var(--desk-gap) 44px;
 }
 
+.together-columns--guest-only {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 600px;
+}
+
+.together-host-note {
+  margin: 0;
+  padding-inline: 16px;
+  color: var(--secondary);
+  font-size: var(--size-micro);
+  line-height: 1.45;
+}
+
+.together-torrent-warning {
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--danger) 10%, var(--canvas));
+  color: var(--label);
+  font-size: var(--size-micro);
+  line-height: 1.45;
+}
+
 .together-column {
   display: grid;
   align-content: start;

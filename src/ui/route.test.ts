@@ -12,11 +12,13 @@ describe('route parsing', () => {
 
   test('always opens Discover on a cold desktop launch even with a stale hash', () => {
     expect(initialRoute('#settings', true)).toEqual({ page: 'discover' })
-    expect(initialRoute('', true)).toEqual({ page: 'discover' })
+    expect(initialRoute('', true, '?code=ABC123')).toEqual({ page: 'discover' })
     expect(initialRoute('#settings', false)).toEqual({ page: 'settings' })
   })
 
-  test('parses library sections and detail routes', () => {
+  test('parses search, library sections and detail routes', () => {
+    expect(parseRoute('#search')).toEqual({ page: 'search' })
+    expect(parseRoute('#/search')).toEqual({ page: 'search' })
     expect(parseRoute('#library')).toEqual({ page: 'library', section: 'all' })
     expect(parseRoute('#library/recent')).toEqual({ page: 'library', section: 'recent' })
     expect(parseRoute('#library/movies')).toEqual({ page: 'library', section: 'movies' })
@@ -28,5 +30,14 @@ describe('route parsing', () => {
       id: 'tt14452776',
       episodeId: 'tt14452776:1:2',
     })
+  })
+
+  test('parses room join links from hash paths and query parameters', () => {
+    expect(parseRoute('#/join/ABC123')).toEqual({ page: 'together', inviteCode: 'ABC123' })
+    expect(parseRoute('#join/abc123')).toEqual({ page: 'together', inviteCode: 'abc123' })
+    expect(parseRoute('#together?code=XYZ789')).toEqual({ page: 'together', inviteCode: 'XYZ789' })
+    expect(parseRoute('', '?code=ROOM42')).toEqual({ page: 'together', inviteCode: 'ROOM42' })
+    expect(initialRoute('', false, '?code=ROOM42')).toEqual({ page: 'together', inviteCode: 'ROOM42' })
+    expect(parseRoute('#together')).toEqual({ page: 'together' })
   })
 })
