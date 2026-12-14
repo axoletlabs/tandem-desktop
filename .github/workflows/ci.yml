@@ -173,5 +173,5 @@ jobs:
         if: always()
         shell: bash
         run: |
-          echo 'WebDriver opens the Windows debug app in WebView2 and captures Discover, Together, Settings, and a forwarded invite. The smoke test connects a loopback TCP guest, checks HTTP byte ranges through the LAN media proxy, and verifies a test entry in Windows Credential Manager.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'WebDriver opens the Windows debug app in WebView2 and captures Discover, Together, Settings, and a forwarded invite. The smoke test tests both hosting and joining LAN rooms over loopback TCP, checks HTTP byte ranges through the LAN media proxy, and verifies a test entry in Windows Credential Manager.' >> "$GITHUB_STEP_SUMMARY"
           echo 'WebDriver checks that Tandem can load the shipped libmpv runtime. mpv video output requires a GPU and is outside this smoke test.' >> "$GITHUB_STEP_SUMMARY"

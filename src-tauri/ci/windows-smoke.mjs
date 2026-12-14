@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { createConnection } from 'node:net'
+import { createConnection, createServer as createTcpServer } from 'node:net'
 import { resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as pause } from 'node:timers/promises'
@@ -148,6 +148,53 @@ async function checkLanRoom() {
   }
 }
 
+async function checkLanGuest() {
+  const host = createTcpServer()
+  let guest
+  let join
+  let failure
+  host.on('connection', (socket) => {
+    if (guest) return socket.destroy()
+    guest = socket
+    const frames = createInterface({ input: socket, crlfDelay: Infinity })
+    frames.on('error', (error) => { failure = error })
+    frames.once('line', (line) => { join = line })
+  })
+  try {
+    await new Promise((resolve, reject) => {
+      host.once('error', reject)
+      host.listen(0, '127.0.0.1', resolve)
+    })
+    await until(() => evaluate('return Boolean(document.querySelector("#room-code-input"))'),
+      'The LAN host did not return to the lobby')
+    const code = 'TST123'
+    const invite = `tandem://127.0.0.1:${host.address().port}/${code}`
+    const input = await request('/element', 'POST', { using: 'css selector', value: '#room-code-input' })
+    await request(`/element/${input['element-6066-11e4-a52e-4f735466cecf']}/value`, 'POST', { text: invite })
+    await click('form:has(#room-code-input) button[type=submit]')
+    await until(() => join || failure, 'Tandem did not send a LAN join frame')
+    if (failure) throw failure
+    const hello = JSON.parse(join)
+    assert.equal(hello.t, 'join')
+    assert.equal(hello.code, code)
+    const sendFrame = (frame) => guest.write(`${JSON.stringify(frame)}\n`)
+    sendFrame({ t: 'room', code, selfId: 'g1', selfName: 'CI guest' })
+    sendFrame({ t: 'roster', host: { name: 'CI host' }, guests: [{ id: 'g1', name: 'CI guest', self: true }] })
+    await until(() => evaluate(`
+      const members = document.querySelectorAll('.room-members .together-member-name')
+      return members.length === 2 && members[0].textContent === 'CI host' && members[1].textContent === 'CI guest'
+    `), 'The Windows guest did not display both LAN participants')
+    await capture('lan-guest')
+    sendFrame({ t: 'state', playing: false, end: true })
+    await until(() => evaluate(`return Boolean(document.querySelector('#room-code-input')) &&
+      document.querySelector('main').textContent.includes('Room ended')`),
+      'The guest did not return to the lobby after the host ended the room')
+  } finally {
+    guest?.destroy()
+    host.close()
+  }
+}
+
 const stop = (process) => {
   if (process?.pid && process.exitCode === null) {
     try { execFileSync('taskkill.exe', ['/PID', String(process.pid), '/T', '/F'], { stdio: 'ignore' }) }
@@ -204,6 +251,7 @@ try {
   assert.equal(await evaluate('return Boolean(document.querySelector("#room-connection option[value=lan]"))'), true)
   await capture('together')
   await checkLanRoom()
+  await checkLanGuest()
   await checkLanMedia()
   await click('nav a[href="#settings"]')
   await until(() => evaluate('return document.querySelector("main h1")?.textContent === "Settings"'),
