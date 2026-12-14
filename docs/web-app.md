@@ -1,6 +1,6 @@
 # Tandem web app
 
-Status: first milestone built on `feat/web-app`, verified in headless WebKit and Chromium, not yet checked on a real iPhone.
+Status: first milestone built on `feat/web-app`, verified in headless WebKit and Chromium, not yet checked on a real iPhone. "Use my computer" was added on 2026-12-15, see below.
 Date: 2026-12-14.
 Plan: `docs/web-platform-plan.md` on `research/web-platform`.
 
@@ -21,7 +21,8 @@ The web app is the same React code as the Windows app, built as a static site wi
 ## Commands
 
 - `pnpm build:web`: typecheck, build `dist-web/`, scan the bundle.
-- `pnpm test:web`: Play suite `tests/web.spec.ts` with `playwright.web.config.ts` against `dist-web/`. Browsers live in the ignored `.tool-cache/playwright` (`PLAYWRIGHT_BROWSERS_PATH=.tool-cache/playwright pnpm exec playwright install --with-deps chromium webkit`). The suite needs `ffmpeg` to cut the HLS fixture.
+- `pnpm test:web`: build `dist/` and `dist-web/`, then play `tests/web.spec.ts` and `tests/computer.web.spec.ts` with `playwright.web.config.ts`. Browsers live in the ignored `.tool-cache/playwright` (`PLAYWRIGHT_BROWSERS_PATH=.tool-cache/playwright pnpm exec playwright install --with-deps chromium webkit`). The suite needs `ffmpeg` to cut the HLS fixture.
+- `cargo test --manifest-path src-tauri/Cargo.toml --lib`: the Rust unit tests, among them the "Use my computer" server.
 - `node scripts/serve-web-preview.mjs --port 4178`: serve a build at `http://127.0.0.1:4178/web/` with the production cache headers.
 
 ## Verified
@@ -58,7 +59,7 @@ Layout shift on Discover is 0.000 in every project.
 
 ## Limits
 
-- Torrents never play in a browser. With the default addons a title only has torrents, so web users need a direct or debrid addon, or the Windows and Android apps.
+- Torrents never play from the HTTPS site. With the default addons a title only has torrents, so web users need a direct or debrid addon, the Windows and Android apps, or "Use my computer" below on a phone that is on the same Wi-Fi as a computer running the desktop app.
 - A `<video>` element cannot send custom headers. Header-gated MP4 links are unavailable on web; header-gated HLS plays only where `hls.js` can run.
 - Safari on iPhone plays H.264/AAC and HEVC in MP4 and HLS, not MKV, AC-3 or DTS. The player reports "This file's format can't play in a browser."
 - iPhone has no element fullscreen: the Fullscreen button uses the system player, which replaces the custom controls. AirPlay has no in-app picker; use Control Center.
@@ -93,6 +94,46 @@ Why, from the sources:
 To repeat the spike: run the server with `SPIKE_MEDIA_HOST` set to a private address of the machine, expose the page port with `agenturl <page port>`, then run `run.mjs` against both page URLs. The HLS playlist played on the HTTP page in Chromium and failed with `MediaError` 4 in this WebKit build; the desktop app serves progressive files only, so that does not affect the feature.
 
 Consequence for "Use my computer": the PC itself must serve the page over plain HTTP on the Wi-Fi, so the page and the video share one HTTP origin. That is what the desktop app does, from its own copy of the app bundle.
+
+## Use my computer
+
+A phone on the same Wi-Fi can play torrents through the Tandem desktop app. The computer serves the page itself over plain HTTP, because of the mixed content result above, so the page and the video share one origin. The HTTPS site at `tandem.axolet.com/web/` is unchanged: no torrents, and no "Use my computer" in Settings.
+
+How it works:
+
+- **Desktop app.** `src-tauri/src/computer.rs` runs one HTTP listener while "Use my computer" is switched on: TCP 8988 when it is free, otherwise an ephemeral port. It serves the app bundle that is already inside the program, with a `<script type="application/json" id="tandem-computer">` block added before `</head>`, and a small API under `/__tandem`. The listener takes every network interface, so Windows Defender Firewall asks the first time; the switch stays on across launches.
+- **Pairing.** Settings shows a six-digit code that works once and expires after ten minutes. `POST /__tandem/pair` exchanges it for a token: the phone keeps it in `localStorage`, the computer keeps it in `computer-pairing.json` in its data folder, so one pairing survives restarts on both sides. Five wrong codes from one phone lock pairing for a minute. "New code" replaces the code; "Forget all phones" drops every token at once.
+- **Streams.** `POST /__tandem/streams` takes a magnet and the addon's file hints and runs the two steps of `torrent_start`: resolve the metadata, pick the file with a port of `pickFile`, activate it. The answer carries a media URL, `/__tandem/streams/{id}/media`, which the `lan_media` range proxy serves from the loopback torrent endpoint. A video element cannot send headers, so the id in that URL is the capability: a random UUID that only the paired phone is told.
+- **What needs the token.** Everything except the page, pairing, and `GET /__tandem/status`, which answers `paired: false` without one. No route sends CORS headers, so a page on another origin can neither read nor write, and a preflight is refused.
+- **Housekeeping.** The player asks for its stream's status once a second. A stream nobody has asked about for three minutes is stopped and its cache removed, so a phone that walks away does not keep a download running. At most four streams at once, two per phone.
+- **Phone side.** `src/native/index.ts` picks `computerServedAdapter()` when it finds the marker block. `src/native/computer.ts` holds the pairing state and a `TorrentEngine` that talks to `/__tandem`. The Sources sheet, Detail, the Player and the app's source policy read `useTorrentsAvailable()` instead of `caps.torrents`.
+
+To pair:
+
+1. On the computer, open Settings, "Use my computer", and switch "Let phones on this Wi-Fi use this computer" on. The pane shows the address, a QR code and the pairing code.
+2. On the phone, open that address on the same Wi-Fi (`http://<computer>:8988/`), or scan the code.
+3. On the phone, open Settings, "Use my computer", type the six digits and tap Pair. The status line turns to "Paired".
+4. Play a torrent source as on the desktop. "Forget this phone" on the phone, or "Forget all phones" on the computer, ends the pairing.
+
+Without a pairing, torrent rows say "Pair your computer" and a tap says where to pair. When the computer stops answering they say "Computer not responding", a tap says "Your computer stopped responding. Check that Tandem is open on it.", and Settings offers "Try again". Direct and debrid sources never need the computer.
+
+Verified on 2026-12-15:
+
+- `cargo test --lib` on Linux, 9 tests of which 8 are new in `computer.rs`. They cover the `pickFile` port against every case of `fileSelection.test.ts`, code generation and expiry, the rate limit, the pairing file and its failure cases, the marker block, and a full HTTP round trip against the real router on loopback: the page and its headers, hashed asset caching, status with and without a token, a refused stream without one, a refused preflight, wrong and right codes with lockout and single use, the refusals of a server without an engine, byte ranges through the LAN proxy, stream ownership and end of stream. The Windows job runs the same tests.
+- Vitest, 14 tests in `src/native/computer.test.ts`: pairing state, the token header, offline and recovery, a wrong code, the device label, and start, status and stop against a fake computer, with the sentences the player shows.
+- Playwright, WebKit and Chromium at 390×844, in `tests/computer.web.spec.ts`. `tests/computerFixture.ts` serves the real desktop bundle from `dist/` over plain HTTP with the marker and the same `/__tandem` routes. A phone pairs with the code after a wrong one is refused, survives a reload, sees the torrent row turn playable, plays the MP4 from `/__tandem/streams/{id}/media` while the computer is polled for status, and its stream is deleted when the player closes. With the computer silent, a tap names the problem, the rows fall back to "Computer not responding", Settings says "Not responding", "Try again" repairs it, and a direct source still plays. The HTTPS build has no "Use my computer" category.
+- The Windows smoke job drives the desktop pane: its switch starts the server, the pane's code pairs a phone over HTTP, "New code" and "Forget all phones" act, and the switch stops the server.
+
+Limits:
+
+- The page, the token and the video travel in plain HTTP on the Wi-Fi. Anyone who can listen on that network can read the token and use the computer as that phone. That is the trust level of a password-protected home Wi-Fi; leave the switch off on a network you do not trust.
+- Anyone on the Wi-Fi can open the page and use it unpaired, with their own account and direct sources. Nothing of the computer's is reachable without a pairing.
+- One network only. Away from home through the relay is not part of this.
+- The browser suite reaches its fake computer over loopback, which browsers treat as a secure context. The private-address case is covered by the mixed content spike (page and MP4 over HTTP from `172.17.0.1`), not by the suite.
+- Nothing in the installer opens the port. The first listen depends on the Windows Defender Firewall prompt, and a computer without a private IPv4 address serves nothing.
+- Headless WebKit on Linux decodes through GStreamer, and no real iPhone has run this yet.
+
+## Needs a real iPhone
 
 Headless WebKit is not iOS Safari. Check these on a device with iOS 17.1 or later before calling the video work done:
 
