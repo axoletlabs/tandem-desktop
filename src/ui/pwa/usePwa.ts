@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { isIosDevice, isStandaloneDisplayMode } from '../../native/webCapabilities'
+import { isIosDevice, isIosSafariBrowser, isStandaloneDisplayMode } from '../../native/webCapabilities'
 
 interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>
@@ -15,7 +15,8 @@ export interface StorageSummary {
 export interface PwaController {
   enabled: boolean
   standalone: boolean
-  iosBrowser: boolean
+  iosSafari: boolean
+  iosOtherBrowser: boolean
   canPromptInstall: boolean
   updateReady: boolean
   checking: boolean
@@ -44,7 +45,8 @@ export function formatBytes(bytes: number): string {
 export function usePwa(busy: boolean): PwaController {
   const enabled = import.meta.env.MODE === 'web'
   const [standalone, setStandalone] = useState(() => isStandaloneDisplayMode())
-  const [iosBrowser] = useState(() => isIosDevice() && !isStandaloneDisplayMode())
+  const [iosSafari] = useState(() => isIosSafariBrowser() && !isStandaloneDisplayMode())
+  const [iosOtherBrowser] = useState(() => isIosDevice() && !isIosSafariBrowser() && !isStandaloneDisplayMode())
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent>()
   const [updateReady, setUpdateReady] = useState(false)
   const [checking, setChecking] = useState(false)
@@ -53,10 +55,16 @@ export function usePwa(busy: boolean): PwaController {
   const registrationRef = useRef<ServiceWorkerRegistration | undefined>(undefined)
   const lastCheckAt = useRef(0)
   const reloading = useRef(false)
+  const reloadApproved = useRef(false)
+  const reloadPending = useRef(false)
   const busyRef = useRef(busy)
 
   useEffect(() => {
     busyRef.current = busy
+    if (!busy && reloadPending.current && !reloading.current) {
+      reloading.current = true
+      window.location.reload()
+    }
   }, [busy])
 
   const refreshStorage = useCallback(async () => {
@@ -111,9 +119,15 @@ export function usePwa(busy: boolean): PwaController {
     if (!enabled || import.meta.env.DEV || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return
     let active = true
     const swUrl = `${import.meta.env.BASE_URL}sw.js`
+    // Capture whether a controller already existed before registration so first-visit clients.claim() never forces a reload.
+    const hadController = Boolean(navigator.serviceWorker.controller)
 
     const onControllerChange = () => {
-      if (reloading.current || busyRef.current) return
+      if (!hadController || !reloadApproved.current || reloading.current) return
+      if (busyRef.current) {
+        reloadPending.current = true
+        return
+      }
       reloading.current = true
       window.location.reload()
     }
@@ -162,9 +176,10 @@ export function usePwa(busy: boolean): PwaController {
 
   const install = useCallback(async () => {
     if (!installEvent) return
-    await installEvent.prompt()
-    const choice = await installEvent.userChoice
-    if (choice.outcome === 'accepted') setInstallEvent(undefined)
+    const event = installEvent
+    setInstallEvent(undefined)
+    await event.prompt()
+    await event.userChoice.catch(() => undefined)
   }, [installEvent])
 
   const checkForUpdate = useCallback(async () => {
@@ -181,6 +196,8 @@ export function usePwa(busy: boolean): PwaController {
       if (registration.waiting) {
         setUpdateReady(true)
         setStatusMessage('A new version is ready.')
+      } else if (registration.installing) {
+        setStatusMessage('Downloading update…')
       } else {
         setStatusMessage('Tandem is up to date.')
       }
@@ -193,23 +210,27 @@ export function usePwa(busy: boolean): PwaController {
 
   const applyUpdate = useCallback(() => {
     if (!canApplyUpdate(updateReady, busyRef.current)) return
+    reloadApproved.current = true
     const waiting = registrationRef.current?.waiting
     if (waiting) {
       waiting.postMessage({ type: 'SKIP_WAITING' })
       return
     }
+    reloading.current = true
     window.location.reload()
   }, [updateReady])
 
   const reloadApp = useCallback(() => {
     if (busyRef.current) return
+    reloading.current = true
     window.location.reload()
   }, [])
 
   return {
     enabled,
     standalone,
-    iosBrowser,
+    iosSafari,
+    iosOtherBrowser,
     canPromptInstall: Boolean(installEvent),
     updateReady,
     checking,

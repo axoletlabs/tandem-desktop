@@ -14,6 +14,7 @@ import { native } from '../../native'
 import { capabilitiesOf } from '../../native/types'
 import { formatBytes } from '../pwa/usePwa'
 import type { PwaController } from '../pwa/usePwa'
+import { ChunkErrorBoundary } from '../components/ChunkErrorBoundary'
 import './settings.css'
 
 const LazySubtitleAppearance = lazy(() =>
@@ -52,6 +53,7 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
   const categoryButtons = useRef<Array<HTMLButtonElement | null>>([])
   const content = useRef<HTMLDivElement>(null)
   const backButton = useRef<HTMLButtonElement>(null)
+  const appearanceTrigger = useRef<HTMLButtonElement>(null)
   const previousPaneOpen = useRef(false)
   const caps = capabilitiesOf(native)
   const startup = Boolean(native.window.launchAtLogin)
@@ -231,7 +233,7 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
             data-inactive={category !== 'watching'}>
             <h2 id="settings-watching">Watching</h2>
             <div className="inset">
-              <button type="button" className="settings-row" onClick={() => {
+              <button ref={appearanceTrigger} type="button" className="settings-row" onClick={() => {
                 setSubtitle(readSubtitleStyle(native.preferences.get('subtitle-appearance')))
                 setAppearance(true)
               }}>
@@ -348,11 +350,15 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
                   <span className="settings-value settings-sign-in">Install<ChevronRight size={16} aria-hidden="true" /></span>
                 </button>
               )}
-              {pwa?.enabled && !pwa.standalone && !pwa.canPromptInstall && pwa.iosBrowser && (
+              {pwa?.enabled && !pwa.standalone && !pwa.canPromptInstall && (pwa.iosSafari || pwa.iosOtherBrowser) && (
                 <div className="settings-row">
                   <span className="settings-row-copy">
                     <span>Add to Home Screen</span>
-                    <span className="settings-row-note">Tap Share in Safari, then Add to Home Screen.</span>
+                    <span className="settings-row-note">
+                      {pwa.iosSafari
+                        ? 'Tap Share in Safari, then Add to Home Screen.'
+                        : 'Open this link in Safari, then tap Share and Add to Home Screen.'}
+                    </span>
                   </span>
                 </div>
               )}
@@ -363,12 +369,20 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
       </div>
 
       {appearance && (
-        <Suspense fallback={null}>
-          <LazySubtitleAppearance style={subtitle} onChange={(next) => {
-            setSubtitle(next)
-            native.preferences.set('subtitle-appearance', JSON.stringify(next))
-          }} onClose={() => setAppearance(false)} />
-        </Suspense>
+        <ChunkErrorBoundary title="Subtitle appearance" onClose={() => {
+          setAppearance(false)
+          appearanceTrigger.current?.focus()
+        }}>
+          <Suspense fallback={null}>
+            <LazySubtitleAppearance style={subtitle} onChange={(next) => {
+              setSubtitle(next)
+              native.preferences.set('subtitle-appearance', JSON.stringify(next))
+            }} onClose={() => {
+              setAppearance(false)
+              appearanceTrigger.current?.focus()
+            }} />
+          </Suspense>
+        </ChunkErrorBoundary>
       )}
     </section>
   )

@@ -50,6 +50,31 @@ jobs:
         run: python3 -m unittest discover -s scripts -p 'test_*startup*.py'
       - run: pnpm build
 
+  web:
+    name: Web app bundle and browser suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build the static web bundle and scan it for desktop code
+        run: pnpm build:web
+      - name: Install Playwright browsers into the repo tool cache
+        run: pnpm exec playwright install --with-deps chromium webkit
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.tool-cache/playwright
+      - name: Run the WebKit and Chromium web suite
+        run: pnpm test:web
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.tool-cache/playwright
+
   windows:
     name: Windows debug and smoke test
     needs: frontend

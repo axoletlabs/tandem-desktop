@@ -347,7 +347,7 @@
   --tile-width: clamp(92px, 14vw, 120px);
 }
 
-:root[data-shell='mobile'] .poster-copy { padding-top: 7px; }
+:root[data-shell='mobile'] .poster-copy { padding-top: 7px; min-height: 41px; }
 :root[data-shell='mobile'] .poster-name {
   font-size: 13px;
   line-height: 17px;
@@ -357,6 +357,11 @@
   font-size: 12px;
   line-height: 15px;
 }
+
+/* Skeleton lines reserve exactly the loaded caption block (7 + 17 + 2 + 15 = 41px) so rails never jump. */
+:root[data-shell='mobile'] .poster.skeleton .poster-copy { min-height: 41px; }
+:root[data-shell='mobile'] .skeleton-line { margin-top: 3px; height: 14px; }
+:root[data-shell='mobile'] .skeleton-line--short { margin-top: 5px; margin-bottom: 0; width: 44%; height: 12px; }
 
 @media (hover: none) {
   .rail-overflow { display: none; }
@@ -661,6 +666,14 @@
   border-radius: 999px;
   background: var(--tertiary);
   flex: none;
+  touch-action: none;
+}
+
+/* The grabber band (handle + header) owns its touch gesture for drag-to-dismiss instead of scrolling. */
+:root[data-shell='mobile'][data-two-panes='false'] .sheet:not(.room-qr) .sheet-header,
+:root[data-shell='mobile'][data-two-panes='false'] .sheet.player-sheet .player-sheet-head {
+  touch-action: none;
+  user-select: none;
 }
 
 :root[data-shell='mobile'][data-two-panes='false'] .sheet:not(.room-qr) .sheet-content {
@@ -757,7 +770,7 @@
 
 /* -- Desktop 840-959px compact icon rail (Windows minWidth is 960px, untouched) ------ */
 
-.sidebar-item--compact-search { display: none; }
+.sidebar .sidebar-item--compact-search { display: none; }
 
 @media (min-width: 840px) and (max-width: 959px) {
   :root[data-shell='desktop'] {
@@ -773,7 +786,7 @@
   :root[data-shell='desktop'] .sidebar-toggle,
   :root[data-shell='desktop'] .sidebar-item span,
   :root[data-shell='desktop'] .sidebar-account-label { display: none; }
-  :root[data-shell='desktop'] .sidebar-item--compact-search { display: flex; }
+  :root[data-shell='desktop'] .sidebar .sidebar-item--compact-search { display: flex; }
   :root[data-shell='desktop'] .sidebar-item,
   :root[data-shell='desktop'] .sidebar-account { justify-content: center; padding-inline: 0; }
 }

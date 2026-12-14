@@ -16,5 +16,5 @@
     "noFallthroughCasesInSwitch": true,
     "skipLibCheck": true
   },
-  "include": ["src", "tests", "vite.config.ts", "viteArtwork.ts", "viteWebPwa.ts", "playwright.config.ts"]
+  "include": ["src", "tests", "vite.config.ts", "viteArtwork.ts", "viteWebPwa.ts", "playwright.config.ts", "playwright.web.config.ts"]
 }

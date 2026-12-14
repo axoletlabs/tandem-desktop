@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
-import { isStandaloneDisplayMode } from '../../native/webCapabilities'
 import { computeTandemLayout } from './tandemLayout'
 import type { LayoutMode, TandemLayout } from './tandemLayout'
 
@@ -20,7 +19,6 @@ function applyLayoutAttributes(layout: TandemLayout): void {
   root.dataset.short = String(layout.short)
   root.dataset.twoPanes = String(layout.supportsTwoPanes)
   root.dataset.landscape = String(layout.landscape)
-  root.dataset.standalone = String(isStandaloneDisplayMode())
   if (layout.railWidth > 0) {
     root.style.setProperty('--mobile-rail-width', `${layout.railWidth}px`)
   } else {
@@ -102,52 +100,70 @@ export function useTandemLayout(mode: LayoutMode = 'auto'): TandemLayout {
   useEffect(() => {
     if (typeof document === 'undefined' || layout.shell !== 'mobile' || layout.supportsTwoPanes) return
     let activeDialog: HTMLDialogElement | null = null
+    let activePointerId: number | null = null
     let startY = 0
     let startTime = 0
     let deltaY = 0
 
+    const resetDrag = () => {
+      if (activeDialog) activeDialog.style.transform = ''
+      activeDialog = null
+      activePointerId = null
+      deltaY = 0
+    }
+
     const onPointerDown = (event: PointerEvent) => {
+      if (activePointerId !== null) return
       if (event.pointerType === 'mouse' && event.button !== 0) return
-      const target = event.target instanceof Element ? event.target.closest<HTMLDialogElement>('dialog.sheet[open]:not(.room-qr)') : null
+      if (!(event.target instanceof Element)) return
+      if (event.target.closest('button, a, input, select, textarea, summary')) return
+      const target = event.target.closest<HTMLDialogElement>('dialog.sheet[open]:not(.room-qr)')
       if (!target) return
       const rect = target.getBoundingClientRect()
-      if (event.clientY - rect.top > 44) return
+      if (event.clientY - rect.top > 40) return
       activeDialog = target
+      activePointerId = event.pointerId
       startY = event.clientY
       startTime = performance.now()
       deltaY = 0
     }
 
     const onPointerMove = (event: PointerEvent) => {
-      if (!activeDialog) return
+      if (!activeDialog || event.pointerId !== activePointerId) return
       deltaY = Math.max(0, event.clientY - startY)
-      if (deltaY > 4) {
+      if (deltaY > 6) {
         activeDialog.style.transform = `translateY(${deltaY}px)`
       }
     }
 
-    const finishDrag = () => {
-      if (!activeDialog) return
+    const onPointerUp = (event: PointerEvent) => {
+      if (!activeDialog || event.pointerId !== activePointerId) return
       const dialog = activeDialog
-      activeDialog = null
+      const dragged = deltaY
       const elapsedSec = Math.max(0.016, (performance.now() - startTime) / 1000)
-      const velocity = deltaY / elapsedSec
-      dialog.style.transform = ''
-      if (deltaY >= 64 || velocity >= 768) {
+      const velocity = dragged / elapsedSec
+      resetDrag()
+      if (dragged >= 64 || velocity >= 768) {
         dialog.dispatchEvent(new Event('cancel', { cancelable: true }))
       }
-      deltaY = 0
+    }
+
+    const onPointerCancel = (event: PointerEvent) => {
+      if (event.pointerId === activePointerId) resetDrag()
     }
 
     document.addEventListener('pointerdown', onPointerDown, { passive: true })
     document.addEventListener('pointermove', onPointerMove, { passive: true })
-    document.addEventListener('pointerup', finishDrag, { passive: true })
-    document.addEventListener('pointercancel', finishDrag, { passive: true })
+    document.addEventListener('pointerup', onPointerUp, { passive: true })
+    document.addEventListener('pointercancel', onPointerCancel, { passive: true })
+    window.addEventListener('blur', resetDrag)
     return () => {
+      resetDrag()
       document.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('pointermove', onPointerMove)
-      document.removeEventListener('pointerup', finishDrag)
-      document.removeEventListener('pointercancel', finishDrag)
+      document.removeEventListener('pointerup', onPointerUp)
+      document.removeEventListener('pointercancel', onPointerCancel)
+      window.removeEventListener('blur', resetDrag)
     }
   }, [layout.shell, layout.supportsTwoPanes])
 

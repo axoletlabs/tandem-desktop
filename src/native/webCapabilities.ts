@@ -54,6 +54,27 @@ export function canPlayNativeHls(video?: Pick<HTMLVideoElement, 'canPlayType'> |
     || probe.canPlayType('application/x-mpegURL') !== ''
 }
 
+export function isSafariWebKit(
+  nav: Pick<Navigator, 'userAgent'> | undefined = typeof navigator !== 'undefined' ? navigator : undefined,
+): boolean {
+  if (!nav) return false
+  const ua = nav.userAgent || ''
+  return /AppleWebKit/i.test(ua) && !/Chrome|Chromium|CriOS|Edg|OPR|FxiOS|Android/i.test(ua)
+}
+
+/**
+ * Prefer native HLS on Safari/WebKit (keeps AirPlay and iOS system player stability)
+ * and wherever MediaSource is absent; use hls.js on Chromium/Firefox for full track menus.
+ */
+export function preferNativeHls(
+  video?: Pick<HTMLVideoElement, 'canPlayType'> | null,
+  nav: Pick<Navigator, 'userAgent'> | undefined = typeof navigator !== 'undefined' ? navigator : undefined,
+): boolean {
+  if (!canPlayNativeHls(video)) return false
+  if (isSafariWebKit(nav)) return true
+  return typeof MediaSource === 'undefined'
+}
+
 export function supportsVideoPictureInPicture(video?: WebKitVideoElement | null): boolean {
   if (typeof document === 'undefined') return false
   // WebKit bug 303885: custom PiP calls fail inside iOS Home Screen web apps.

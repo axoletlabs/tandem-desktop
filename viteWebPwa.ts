@@ -120,7 +120,8 @@ const SCOPE_PATH = ${JSON.stringify(base)};
 const INDEX_URL = ${JSON.stringify(`${base}index.html`)};
 const OFFLINE_URL = ${JSON.stringify(`${base}offline.html`)};
 const PRECACHE_URLS = ${JSON.stringify(urls, null, 2)};
-const MEDIA_EXT = /\\.(?:mp4|m3u8|ts|m4s|mkv|webm|vtt|srt)$/i;
+const SHELL_SET = new Set(PRECACHE_URLS);
+const MEDIA_EXT = /\\.(?:mp4|m3u8|ts|m4s|mkv|webm|vtt|srt|mpd|m4a|mp3)$/i;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -150,6 +151,7 @@ self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET') return;
   if (request.headers.has('range')) return;
+  if (request.destination === 'video' || request.destination === 'audio') return;
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
@@ -191,6 +193,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  if (!SHELL_SET.has(url.pathname)) return;
+
   event.respondWith(
     caches.match(request).then((cached) => {
       const network = fetch(request)
@@ -219,7 +223,7 @@ export function viteWebPwa(rawBase: string): Plugin {
     "media-src 'self' https: blob:",
     "connect-src 'self' https: wss:",
     "font-src 'self'",
-    "worker-src 'self'",
+    "worker-src 'self' blob:",
     "manifest-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",
@@ -231,7 +235,7 @@ export function viteWebPwa(rawBase: string): Plugin {
     transformIndexHtml(html) {
       return html
         .replace(
-          /<meta name="viewport" content="[^"]*"\s*\/>/,
+          /<meta name="viewport" content="[^"]*"\s*\/?>/,
           '<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />',
         )
         .replace(
@@ -263,13 +267,10 @@ export function viteWebPwa(rawBase: string): Plugin {
       }
       const buildId = hash.digest('hex').slice(0, 12)
 
-      // Precache shell files, CSS, fonts, main entry chunk and icons; leave optional hls.js for runtime caching.
+      // Precache every JS/CSS/font asset (hls.js included) so a deploy that replaces the
+      // service worker can never leave a running page without a chunk it has not loaded yet.
       const shellAssets = emittedFiles
-        .filter((fileName) => {
-          if (!fileName.startsWith('assets/')) return false
-          if (fileName.startsWith('assets/hls-')) return false
-          return /\.(?:js|css|woff2)$/.test(fileName)
-        })
+        .filter((fileName) => fileName.startsWith('assets/') && /\.(?:js|css|woff2)$/.test(fileName))
         .map((fileName) => `${base}${fileName}`)
 
       const precacheUrls = [

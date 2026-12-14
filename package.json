@@ -16,7 +16,8 @@
     "test": "vitest run",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "shots": "playwright test"
+    "shots": "playwright test",
+    "test:web": "playwright test --config playwright.web.config.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "~2.13.0",

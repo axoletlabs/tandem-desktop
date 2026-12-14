@@ -36,22 +36,39 @@ export function Discover({
   retry: (rail?: CatalogRail) => void
 }) {
   const visible = useMemo(() => rails.filter(({ type }) => filter === 'all' || type === filter), [rails, filter])
+  // Trending interleaves the popular movie and series catalogs. Wait for both so posters never
+  // reshuffle (and shift the rail) when the second catalog lands after the first.
+  const trendingSettled = (['popular-movies', 'popular-series'] as const).every((id) => {
+    const state = states[id]
+    return state !== undefined && state.status !== 'loading'
+  })
   const trending = useMemo(() => {
-    if (filter !== 'all') return []
+    if (filter !== 'all' || !trendingSettled) return []
     const movies = states['popular-movies']?.status === 'ready' ? states['popular-movies'].items : []
     const series = states['popular-series']?.status === 'ready' ? states['popular-series'].items : []
     return trendingTitles(movies, series)
-  }, [filter, states])
+  }, [filter, states, trendingSettled])
 
+  const trendingReady = trending.length > 0
   const deduped = useMemo(() => {
     const ordered: Array<{ id: string; items?: readonly MetaPreview[] }> = []
-    if (filter === 'all' && trending.length > 0) ordered.push({ id: 'trending', items: trending })
+    if (filter === 'all') {
+      if (trending.length > 0) {
+        ordered.push({ id: 'trending', items: trending })
+      } else if (!trendingSettled) {
+        // Trending always claims the first five titles of each popular catalog. Reserve those
+        // slots now so the popular rails never reshuffle when the second catalog lands.
+        const movies = states['popular-movies']?.status === 'ready' ? states['popular-movies'].items : []
+        const series = states['popular-series']?.status === 'ready' ? states['popular-series'].items : []
+        ordered.push({ id: 'trending', items: trendingTitles(movies, series) })
+      }
+    }
     for (const rail of visible) {
       const state = states[rail.id]
       if (state?.status === 'ready') ordered.push({ id: rail.id, items: state.items })
     }
     return dedupeCatalogRails(ordered)
-  }, [filter, trending, visible, states])
+  }, [filter, trending, visible, states, trendingSettled])
 
   const continueCards = useMemo<RailCard[]>(() => {
     if (!onResume) return []
@@ -82,7 +99,7 @@ export function Discover({
       })
   }, [library, filter, onOpen])
 
-  const trendingItems = deduped.get('trending') ?? []
+  const trendingItems = trendingReady ? (deduped.get('trending') ?? []) : []
   const hasTitles = visible.some(({ id }) => {
     const rail = states[id]
     return rail?.status === 'ready' && rail.items.length > 0
@@ -135,7 +152,7 @@ export function Discover({
         />
       )}
 
-      {!trendingItems.length && waiting && filter === 'all' && (
+      {!trendingItems.length && filter === 'all' && (
         <CardRail id="trending" label="Trending now" />
       )}
 

@@ -28,6 +28,8 @@ function activePlayerKey(title: PlayableTitle, purpose: PlaybackPurpose): string
 import { Together } from './screens/Together'
 import { AccountSheet } from './screens/AccountSheet'
 import { Addons } from './screens/Addons'
+import { ChunkErrorBoundary } from './components/ChunkErrorBoundary'
+import { PlayerFallback } from './components/PlayerFallback'
 import { Library, libraryPreview } from './screens/Library'
 import { Settings } from './screens/Settings'
 import { DesktopShell } from './shell/DesktopShell'
@@ -519,12 +521,14 @@ export function App() {
     {accountSheet && <AccountSheet account={stremio.account} client={services.client} onSignIn={stremio.signIn}
       onSignOut={stremio.signOut} onClose={() => setAccountSheet(false)} />}
     {visiblePlayer && (
-      <Suspense fallback={<section className="player-surface" role="dialog" aria-modal="true" aria-label="Player" />}>
-        <LazyPlayer key={`${activePlayerKey(visiblePlayer.selection, visiblePlayer.purpose)}|${visiblePlayer.nonce}`}
-          selection={visiblePlayer.selection} purpose={visiblePlayer.purpose} room={room} session={session} repository={repository}
-          onBack={dismissPlayer} onRoom={() => { dismissPlayer(); navigate('#together') }}
-          onBrowseRequest={(movie) => { dismissPlayer(); lookUpRequest(movie) }} onSource={screenSource} onCheckpoint={checkpoint} />
-      </Suspense>
+      <ChunkErrorBoundary title="Player" onClose={dismissPlayer}>
+        <Suspense fallback={<PlayerFallback />}>
+          <LazyPlayer key={`${activePlayerKey(visiblePlayer.selection, visiblePlayer.purpose)}|${visiblePlayer.nonce}`}
+            selection={visiblePlayer.selection} purpose={visiblePlayer.purpose} room={room} session={session} repository={repository}
+            onBack={dismissPlayer} onRoom={() => { dismissPlayer(); navigate('#together') }}
+            onBrowseRequest={(movie) => { dismissPlayer(); lookUpRequest(movie) }} onSource={screenSource} onCheckpoint={checkpoint} />
+        </Suspense>
+      </ChunkErrorBoundary>
     )}
     </>
   )

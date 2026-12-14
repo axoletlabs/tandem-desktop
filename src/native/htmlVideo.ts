@@ -5,7 +5,7 @@ import type { SubtitleStyle } from '../core/playback/subtitles'
 import { bufferedRanges, clampTime } from '../core/playback/timeline'
 import { initialVideoState } from '../core/playback/video'
 import type { TrackKind, VideoController, VideoLoad, VideoState, VideoSubtitle, VideoTrack } from '../core/playback/video'
-import { canPlayNativeHls } from './webCapabilities'
+import { canPlayNativeHls, preferNativeHls } from './webCapabilities'
 
 interface BrowserAudioTrack {
   id: string
@@ -271,7 +271,7 @@ export function createHtmlVideo(
     try {
       if (isHls(next.url)) {
         // Safari plays HLS natively with full AirPlay and system controls when no custom headers are required.
-        if (webPolicy && !hasHeaders && canPlayNativeHls(video)) {
+        if (webPolicy && !hasHeaders && preferNativeHls(video)) {
           nativeHls = true
           video.src = next.url
           publish()

@@ -62,6 +62,24 @@ if (missing.length > 0) {
   console.error('Web bundle check failed — missing required PWA files:', missing.join(', '))
   process.exit(1)
 }
+
+const swSource = readFileSync(path.join(distDir, 'sw.js'), 'utf8')
+const scopeMatch = swSource.match(/const SCOPE_PATH = ("[^"]+")/)
+const precacheMatch = swSource.match(/const PRECACHE_URLS = (\[[\s\S]*?\]);/)
+if (!scopeMatch || !precacheMatch) {
+  console.error('Web bundle check failed — could not parse PRECACHE_URLS in sw.js')
+  process.exit(1)
+}
+const scopePath = JSON.parse(scopeMatch[1])
+const precacheUrls = JSON.parse(precacheMatch[1])
+for (const entry of precacheUrls) {
+  if (!entry.startsWith(scopePath)) continue
+  const rel = entry.slice(scopePath.length) || 'index.html'
+  if (!relSet.has(rel)) {
+    console.error(`Web bundle check failed — sw.js precache entry missing from dist-web: ${entry}`)
+    process.exit(1)
+  }
+}
 const violations = []
 let totalRaw = 0
 let totalGzip = 0
