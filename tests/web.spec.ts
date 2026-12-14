@@ -294,6 +294,17 @@ test.describe('mocked catalogs, playback and guest rooms', () => {
     await expect(page.getByRole('heading', { level: 2, name: 'Trending now' })).toBeVisible()
     await page.waitForTimeout(400)
 
+    // Inter arrives by font-display: swap, so wait for its Latin bold face instead of trusting the pause above.
+    // Waiting on that face alone keeps the full Inter files unloaded, which the assertions below expect.
+    const fontWaitMs = await page.evaluate(async () => {
+      const started = Date.now()
+      const latinBold = [...document.fonts].find(
+        (face) => face.family.includes('Inter') && face.weight === '700' && face.unicodeRange !== 'U+0-10FFFF',
+      )
+      if (latinBold?.status === 'unloaded') void latinBold.load().catch(() => undefined)
+      await Promise.race([latinBold?.loaded.catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 15000))])
+      return Date.now() - started
+    })
     const metrics = await page.evaluate(() => {
       const root = document.documentElement
       const paints = performance.getEntriesByType('paint').map((entry) => [entry.name, entry.startTime] as const)
@@ -315,12 +326,16 @@ test.describe('mocked catalogs, playback and guest rooms', () => {
           .filter((entry) => entry.name.endsWith('.woff2'))
           .map((entry) => entry.name.split('/').pop() ?? ''))],
         inter: document.fonts.check('700 34px Inter', 'Discover'),
+        faces: [...document.fonts]
+          .filter((face) => face.family.includes('Inter'))
+          .map((face) => `${face.weight}:${face.status}`)
+          .join(' '),
       }
     })
 
     expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.innerWidth)
     // Discover only downloads the Latin Inter subsets; the full files wait for a title in another script.
-    expect(metrics.inter).toBe(true)
+    expect(metrics.inter, `Inter faces: ${metrics.faces}`).toBe(true)
     expect(metrics.fonts.length).toBeGreaterThanOrEqual(4)
     expect(metrics.fonts.every((name) => /\.latin-[a-f0-9]+\.woff2$/.test(name))).toBe(true)
     expect(metrics.trending).toEqual([
@@ -328,7 +343,7 @@ test.describe('mocked catalogs, playback and guest rooms', () => {
       'Cold Harbor', 'Glass Meridian', 'Fifth Floor', 'Paper Orbit', 'Dockside',
     ])
     const ms = (value: number | null) => (value === null ? 'n/a' : `${value.toFixed(0)}ms`)
-    console.log(`[perf] ${project} FP=${ms(metrics.fp)} FCP=${ms(metrics.fcp)} CLS=${metrics.cls.toFixed(4)}`)
+    console.log(`[perf] ${project} FP=${ms(metrics.fp)} FCP=${ms(metrics.fcp)} CLS=${metrics.cls.toFixed(4)} fontWait=${fontWaitMs}ms fonts=${metrics.faces}`)
     if (metrics.cls >= 0.01) console.log(`[cls] ${project} ${JSON.stringify(metrics.clsSources)}`)
     expect(metrics.cls).toBeLessThan(0.01)
 
