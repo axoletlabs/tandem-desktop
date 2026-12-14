@@ -156,13 +156,11 @@ async function checkComputer() {
   const toggle = `${pane} label:has(input[role=switch])`
   const invoke = (command, args) => evaluate(
     `return window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}${args ? `, ${JSON.stringify(args)}` : ''})`)
+  // No backslashes in these scripts: inside a template literal they are escape characters.
   const shownCode = () => evaluate(
-    `return (document.querySelector(${JSON.stringify(`${pane} .computer-code`)})?.textContent ?? "").replace(/\s/g, "")`)
+    `return (document.querySelector(${JSON.stringify(`${pane} .computer-code`)})?.textContent ?? "").replaceAll(" ", "")`)
   const paneText = () => evaluate(`return document.querySelector(${JSON.stringify(pane)})?.textContent ?? ""`)
-  const press = (text) => evaluate(`const button = [...document.querySelectorAll(${JSON.stringify(`${pane} button`)})]
-    .find((node) => node.textContent.includes(${JSON.stringify(text)}))
-    if (button) button.click()
-    return Boolean(button)`)
+  const press = (text) => evaluate(`const button = [...document.querySelectorAll(${JSON.stringify(`${pane} button`)})].find((node) => node.textContent.includes(${JSON.stringify(text)})); if (button) button.click(); return Boolean(button);`)
   const json = { 'content-type': 'application/json' }
   const get = (path, headers) => fetch(path, { headers, signal: AbortSignal.timeout(10_000) })
   const post = (path, body, headers = {}) => fetch(path, { method: 'POST', headers: { ...json, ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) })
@@ -246,6 +244,11 @@ async function checkComputer() {
     await until(async () => (await invoke('computer_info')).running === false, 'The server did not stop')
     await assert.rejects(get(base), {}, 'Nothing listens on the computer port any more')
     assert.equal(await evaluate('return localStorage.getItem("tandem.computer-enabled")'), 'off')
+  } catch (error) {
+    // The rig gets the screenshot; the log gets what the pane said and what the app held.
+    console.error('Use my computer pane:', await paneText().catch(() => 'unavailable'))
+    console.error('computer_info:', JSON.stringify(await invoke('computer_info').catch((reason) => String(reason))))
+    throw error
   } finally {
     await evaluate(`return window.__TAURI_INTERNALS__.invoke('computer_stop')`).catch(() => undefined)
   }
