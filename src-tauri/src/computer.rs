@@ -70,6 +70,9 @@ const UNKNOWN_PHONE: &str = "This phone is no longer paired with the computer.";
 const WRONG_CODE: &str = "That code is wrong or has expired.";
 const TOO_MANY_CODES: &str = "Too many wrong codes. Wait a minute, then try again.";
 const NO_ENGINE: &str = "The torrent engine is not available.";
+const TOO_MANY_STREAMS: &str = "Too many streams are open on the computer. Stop one and try again.";
+const TOO_MANY_PHONES: &str = "Forget a paired phone before adding another.";
+const NOT_BY_NAME: &str = "Open this page by the computer's address, not by its name.";
 const STREAM_ENDED: &str = "The stream ended. Play the source again.";
 
 const VIDEO_EXTENSIONS: [&str; 16] = [
@@ -106,7 +109,7 @@ struct Shared {
     attempts: Limiter,
     /// `None` only in tests, which have no app to start torrents with.
     torrents: Option<TorrentAccess>,
-    streams: Mutex<HashMap<String, Stream>>,
+    streams: Arc<Mutex<Streams>>,
     /// Set before the listener closes, so a start still in flight releases its torrent.
     closing: AtomicBool,
 }
@@ -144,6 +147,46 @@ struct Stream {
     lease: String,
     proxy: lan_media::Proxy,
     seen: Instant,
+}
+
+/// The open streams and the starts still in flight. A start in flight holds a torrent lease
+/// before it has a stream, so it counts against the same limits.
+#[derive(Default)]
+struct Streams {
+    open: HashMap<String, Stream>,
+    starting: HashMap<String, usize>,
+}
+
+/// A start in flight. It holds its place until the task that owns it ends, however that ends.
+struct Reservation {
+    streams: Arc<Mutex<Streams>>,
+    phone: String,
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        let mut streams = self.streams.lock().unwrap();
+        if let Some(count) = streams.starting.get_mut(&self.phone) {
+            *count -= 1;
+            if *count == 0 {
+                streams.starting.remove(&self.phone);
+            }
+        }
+    }
+}
+
+/// Takes a place for a start, or says why none is left. Open streams and starts in flight
+/// count together, so parallel requests cannot pass the limits side by side.
+fn reserve(shared: &Shared, phone: &Phone) -> Result<Reservation, Response> {
+    let mut streams = shared.streams.lock().unwrap();
+    let mine = streams.open.values().filter(|stream| same_secret(&stream.phone, &phone.token)).count()
+        + streams.starting.get(&phone.token).copied().unwrap_or(0);
+    let all = streams.open.len() + streams.starting.values().sum::<usize>();
+    if all >= MAX_STREAMS || mine >= MAX_STREAMS_PER_PHONE {
+        return Err(refused(StatusCode::TOO_MANY_REQUESTS, TOO_MANY_STREAMS));
+    }
+    *streams.starting.entry(phone.token.clone()).or_default() += 1;
+    Ok(Reservation { streams: shared.streams.clone(), phone: phone.token.clone() })
 }
 
 /// The desktop torrent engine behind a phone's stream: the steps the player's engine runs.
@@ -223,7 +266,7 @@ pub async fn computer_start(
         code: Mutex::new(Some(PairingCode::generate(Instant::now()))),
         attempts: Limiter::default(),
         torrents: Some(TorrentAccess { app: app.clone() }),
-        streams: Mutex::new(HashMap::new()),
+        streams: Arc::new(Mutex::new(Streams::default())),
         closing: AtomicBool::new(false),
     });
     let (stop, stopped) = watch::channel(false);
@@ -278,13 +321,9 @@ pub async fn computer_forget_phones(
     let Some(running) = slot.as_ref() else {
         return Err(TURN_ON_FIRST.to_string());
     };
-    running.shared.pairings.lock().unwrap().clear();
-    running.shared.persist()?;
+    forget_all(&running.shared)?;
     // A forgotten phone's streams end with its pairing.
-    let ids: Vec<String> = running.shared.streams.lock().unwrap().keys().cloned().collect();
-    for id in ids {
-        end_stream(&running.shared, &id, None).await;
-    }
+    stop_all(&running.shared).await;
     (running.shared.notify)();
     Ok(info_of(running))
 }
@@ -369,20 +408,29 @@ async fn listen() -> Result<(TcpListener, u16), String> {
     Err(COULD_NOT_START.to_string())
 }
 
+/// Ends the task when dropped, on every way out of the scope, an abort included.
+struct AbortOnDrop(tauri::async_runtime::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 fn serve(
     listener: TcpListener,
     shared: Arc<Shared>,
     mut stopped: watch::Receiver<bool>,
 ) -> tauri::async_runtime::JoinHandle<()> {
     tauri::async_runtime::spawn(async move {
-        let sweeper = tauri::async_runtime::spawn(sweep(shared.clone()));
+        // Without the guard, an aborted server would leave its sweeper running until exit.
+        let _sweeper = AbortOnDrop(tauri::async_runtime::spawn(sweep(shared.clone())));
         let app = router(shared).into_make_service_with_connect_info::<SocketAddr>();
         let _ = axum::serve(listener, app)
             .with_graceful_shutdown(async move {
                 let _ = stopped.changed().await;
             })
             .await;
-        sweeper.abort();
     })
 }
 
@@ -397,7 +445,24 @@ fn router(shared: Arc<Shared>) -> Router {
         // No CORS headers anywhere: a page on another origin may neither read nor write here.
         .route("/__tandem/{*rest}", any(missing))
         .route("/{*path}", get(asset))
+        // Bodies are cut at this size before any handler runs, token or not.
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
+        // Only a page opened by the computer's address may talk to it. A name in `Host` is how
+        // another site's page would become same-origin with this one (DNS rebinding).
+        .layer(axum::middleware::from_fn(address_only))
         .with_state(shared)
+}
+
+async fn address_only(request: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let host = request.headers().get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    let name = host.rsplit_once(':').map_or(host, |(name, _)| name).trim_matches(['[', ']']);
+    if name.parse::<IpAddr>().is_ok() || name.eq_ignore_ascii_case("localhost") {
+        next.run(request).await
+    } else {
+        refused(StatusCode::FORBIDDEN, NOT_BY_NAME)
+    }
 }
 
 async fn sweep(shared: Arc<Shared>) {
@@ -406,6 +471,7 @@ async fn sweep(shared: Arc<Shared>) {
         ticks.tick().await;
         let now = Instant::now();
         let idle: Vec<String> = shared.streams.lock().unwrap()
+            .open
             .iter()
             .filter(|(_, stream)| now.duration_since(stream.seen) > IDLE_LIMIT)
             .map(|(id, _)| id.clone())
@@ -417,7 +483,7 @@ async fn sweep(shared: Arc<Shared>) {
 }
 
 async fn stop_all(shared: &Shared) {
-    let ids: Vec<String> = shared.streams.lock().unwrap().keys().cloned().collect();
+    let ids: Vec<String> = shared.streams.lock().unwrap().open.keys().cloned().collect();
     for id in ids {
         end_stream(shared, &id, None).await;
     }
@@ -428,9 +494,9 @@ async fn stop_all(shared: &Shared) {
 async fn end_stream(shared: &Shared, id: &str, owner: Option<&str>) -> bool {
     let stream = {
         let mut streams = shared.streams.lock().unwrap();
-        match streams.get(id) {
+        match streams.open.get(id) {
             Some(stream) if owner.is_none_or(|token| same_secret(&stream.phone, token)) => {
-                streams.remove(id)
+                streams.open.remove(id)
             }
             _ => None,
         }
@@ -478,16 +544,30 @@ async fn open_stream(
             return Err(message);
         }
     };
-    if shared.closing.load(Ordering::SeqCst) {
-        release(torrents, &lease).await;
-        return Err("The computer server is stopping.".to_string());
+    {
+        let mut streams = shared.streams.lock().unwrap();
+        // Under the same lock as the insert, so a server that is stopping, or a phone forgotten
+        // while the engine worked, never ends up with a stream nobody would sweep.
+        let still_paired = shared.pairings.lock().unwrap().iter().any(|known| same_secret(&known.token, phone));
+        let refused = if shared.closing.load(Ordering::SeqCst) {
+            Some("The computer server is stopping. Play the source again.")
+        } else if !still_paired {
+            Some(UNKNOWN_PHONE)
+        } else {
+            None
+        };
+        if let Some(message) = refused {
+            drop(streams);
+            release(torrents, &lease).await;
+            return Err(message.to_string());
+        }
+        streams.open.insert(id.clone(), Stream {
+            phone: phone.to_owned(),
+            lease,
+            proxy,
+            seen: Instant::now(),
+        });
     }
-    shared.streams.lock().unwrap().insert(id.clone(), Stream {
-        phone: phone.to_owned(),
-        lease,
-        proxy,
-        seen: Instant::now(),
-    });
     Ok((id, file))
 }
 
@@ -526,16 +606,29 @@ impl Shared {
             .cloned()
     }
 
-    /// Saves the pairings where the next start reads them.
-    fn persist(&self) -> Result<(), String> {
-        let Some(path) = &self.pairing_file else {
-            return Ok(());
-        };
-        let body = serde_json::to_vec_pretty(&PairingFile {
-            phones: self.pairings.lock().unwrap().clone(),
-        }).map_err(|_| COULD_NOT_SAVE.to_string())?;
-        write_new(path, &body)
+}
+
+/// Writes the given list where the next start reads it. Callers change the list and write it
+/// under the pairings lock, so two changes can never interleave their writes.
+fn write_pairings(shared: &Shared, phones: &[Phone]) -> Result<(), String> {
+    let Some(path) = &shared.pairing_file else {
+        return Ok(());
+    };
+    let body = serde_json::to_vec_pretty(&PairingFile { phones: phones.to_vec() })
+        .map_err(|_| COULD_NOT_SAVE.to_string())?;
+    write_new(path, &body)
+}
+
+/// Drops every token from memory and from the file together. If the file cannot be written,
+/// the tokens stay, on both sides.
+fn forget_all(shared: &Shared) -> Result<(), String> {
+    let mut pairings = shared.pairings.lock().unwrap();
+    let previous = std::mem::take(&mut *pairings);
+    if let Err(message) = write_pairings(shared, &pairings) {
+        *pairings = previous;
+        return Err(message);
     }
+    Ok(())
 }
 
 fn pairing_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -568,6 +661,8 @@ fn write_new(path: &FsPath, body: &[u8]) -> Result<(), String> {
         let mut file = std::fs::File::create(&temporary)?;
         file.write_all(body)?;
         file.sync_all()?;
+        // Closed before the rename, so no platform has to move a file that is still open.
+        drop(file);
         std::fs::rename(&temporary, path)
     };
     write().map_err(|_| COULD_NOT_SAVE.to_string())
@@ -833,9 +928,6 @@ async fn pair(
     if !is_json(&headers) {
         return refused(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Send the pairing code as JSON.");
     }
-    if body.len() > MAX_BODY_BYTES {
-        return refused(StatusCode::PAYLOAD_TOO_LARGE, "The pairing request is too large.");
-    }
     let Ok(request) = serde_json::from_slice::<PairRequest>(&body) else {
         return refused(StatusCode::BAD_REQUEST, "The pairing request was not understood.");
     };
@@ -846,32 +938,40 @@ async fn pair(
     if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return refused(StatusCode::BAD_REQUEST, WRONG_CODE);
     }
-    let now = Instant::now();
-    let accepted = {
-        let mut code = shared.code.lock().unwrap();
-        match code.as_ref() {
-            Some(current) if current.matches(digits, now) => {
-                code.take();
-                true
-            }
-            _ => false,
-        }
-    };
-    if !accepted {
-        return refused(StatusCode::BAD_REQUEST, WRONG_CODE);
-    }
-    if shared.pairings.lock().unwrap().len() >= MAX_PHONES {
-        return refused(StatusCode::CONFLICT, "Forget a paired phone before adding another.");
-    }
     let phone = Phone {
         token: new_token(),
         name: device_name(request.name.as_deref()),
         paired_at: unix_seconds(),
     };
-    shared.pairings.lock().unwrap().push(phone.clone());
-    if let Err(message) = shared.persist() {
-        shared.pairings.lock().unwrap().pop();
-        return refused(StatusCode::INTERNAL_SERVER_ERROR, &message);
+    // The code, the list and the file change under one lock, so two phones pairing at once, or
+    // a phone and "Forget all phones", cannot interleave. A full list refuses before the code
+    // is spent.
+    {
+        let mut pairings = shared.pairings.lock().unwrap();
+        if pairings.len() >= MAX_PHONES {
+            return refused(StatusCode::CONFLICT, TOO_MANY_PHONES);
+        }
+        let spent = {
+            let mut code = shared.code.lock().unwrap();
+            match code.as_ref() {
+                Some(current) if current.matches(digits, Instant::now()) => code.take(),
+                _ => None,
+            }
+        };
+        if spent.is_none() {
+            return refused(StatusCode::BAD_REQUEST, WRONG_CODE);
+        }
+        pairings.push(phone.clone());
+        if let Err(message) = write_pairings(&shared, &pairings) {
+            pairings.pop();
+            // The code goes back unless a new one was made meanwhile, so the phone can pair
+            // again once the disk lets it.
+            let mut code = shared.code.lock().unwrap();
+            if code.is_none() {
+                *code = spent;
+            }
+            return refused(StatusCode::INTERNAL_SERVER_ERROR, &message);
+        }
     }
     // A phone that paired has proven it is not guessing.
     shared.attempts.forget(peer.ip());
@@ -901,9 +1001,6 @@ async fn start_stream(
     if !is_json(&headers) {
         return refused(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Send the stream request as JSON.");
     }
-    if body.len() > MAX_BODY_BYTES {
-        return refused(StatusCode::PAYLOAD_TOO_LARGE, "The stream request is too large.");
-    }
     let Ok(request) = serde_json::from_slice::<StreamRequest>(&body) else {
         return refused(StatusCode::BAD_REQUEST, "The stream request was not understood.");
     };
@@ -913,19 +1010,25 @@ async fn start_stream(
     let Some(torrents) = shared.torrents.clone() else {
         return refused(StatusCode::SERVICE_UNAVAILABLE, NO_ENGINE);
     };
-    {
-        let streams = shared.streams.lock().unwrap();
-        let mine = streams.values().filter(|stream| same_secret(&stream.phone, &phone.token)).count();
-        if streams.len() >= MAX_STREAMS || mine >= MAX_STREAMS_PER_PHONE {
-            return refused(StatusCode::TOO_MANY_REQUESTS, "Too many streams are open on the computer. Stop one and try again.");
-        }
-    }
+    let place = match reserve(&shared, &phone) {
+        Ok(place) => place,
+        Err(response) => return response,
+    };
     // The engine may take a minute per step. The work runs on its own even if the phone leaves
     // halfway, so a lease is always either delivered or released.
     let (done, result) = tokio::sync::oneshot::channel();
     let opened = shared.clone();
     tauri::async_runtime::spawn(async move {
-        let _ = done.send(open_stream(&opened, &torrents, &phone.token, request).await);
+        // Holds the place taken above until this task ends, however it ends.
+        let _place = place;
+        let outcome = open_stream(&opened, &torrents, &phone.token, request).await;
+        let started = outcome.as_ref().ok().map(|(id, _)| id.clone());
+        if done.send(outcome).is_err() {
+            // The phone left before the answer: nothing will ever ask for this stream.
+            if let Some(id) = started {
+                end_stream(&opened, &id, Some(&phone.token)).await;
+            }
+        }
     });
     match result.await {
         Ok(Ok((id, file))) => json(StatusCode::CREATED, serde_json::json!({
@@ -950,7 +1053,7 @@ async fn stream_status(
     };
     let lease = {
         let mut streams = shared.streams.lock().unwrap();
-        match streams.get_mut(&id) {
+        match streams.open.get_mut(&id) {
             Some(stream) if same_secret(&stream.phone, &phone.token) => {
                 stream.seen = Instant::now();
                 stream.lease.clone()
@@ -996,7 +1099,7 @@ async fn media(
 ) -> Response {
     let route = {
         let mut streams = shared.streams.lock().unwrap();
-        match streams.get_mut(&id) {
+        match streams.open.get_mut(&id) {
             Some(stream) => {
                 // A reading video element counts as being watched, like a status request.
                 if method == Method::GET {
@@ -1200,6 +1303,12 @@ mod tests {
 
     /// The real router and handlers on a loopback port, with a stand-in bundle and no engine.
     async fn server() -> Server {
+        server_with(None).await
+    }
+
+    /// `pairing_file` is where the pairings are saved; a path that cannot be written shows
+    /// what the server does when the disk refuses.
+    async fn server_with(pairing_file: Option<PathBuf>) -> Server {
         let notified = Arc::new(Mutex::new(0usize));
         let counter = notified.clone();
         let shared = Arc::new(Shared {
@@ -1223,11 +1332,11 @@ mod tests {
                 *counter.lock().unwrap() += 1;
             }),
             pairings: Arc::new(Mutex::new(Vec::new())),
-            pairing_file: None,
+            pairing_file,
             code: Mutex::new(Some(PairingCode { digits: "123456".to_owned(), expires: Instant::now() + CODE_TTL })),
             attempts: Limiter::default(),
             torrents: None,
-            streams: Mutex::new(HashMap::new()),
+            streams: Arc::new(Mutex::new(Streams::default())),
             closing: AtomicBool::new(false),
         });
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1381,7 +1490,7 @@ mod tests {
             // A stream's media answers byte ranges through the LAN proxy; its id is the key.
             let upstream = fake_torrent_file().await;
             let id = Uuid::new_v4().simple().to_string();
-            server.shared.streams.lock().unwrap().insert(id.clone(), Stream {
+            server.shared.streams.lock().unwrap().open.insert(id.clone(), Stream {
                 phone: token.clone(),
                 lease: "1".to_owned(),
                 proxy: lan_media::proxy(&upstream, id.clone()).unwrap(),
@@ -1405,16 +1514,97 @@ mod tests {
             server.shared.pairings.lock().unwrap().push(Phone { token: "a".repeat(32), name: "Other".to_owned(), paired_at: 8 });
             assert_eq!(client.delete(format!("{base}/__tandem/streams/{id}")).headers(authorized(&"a".repeat(32)))
                 .send().await.unwrap().status(), StatusCode::NOT_FOUND);
-            assert!(server.shared.streams.lock().unwrap().contains_key(&id));
+            assert!(server.shared.streams.lock().unwrap().open.contains_key(&id));
 
             // With no engine behind it, following a stream is refused and ends it.
             let followed = client.get(format!("{base}/__tandem/streams/{id}")).headers(owned).send().await.unwrap();
             assert_eq!(followed.status(), StatusCode::SERVICE_UNAVAILABLE);
             assert!(end_stream(&server.shared, &id, Some("not-the-owner")).await == false);
             assert!(end_stream(&server.shared, &id, None).await);
-            assert!(server.shared.streams.lock().unwrap().is_empty());
+            assert!(server.shared.streams.lock().unwrap().open.is_empty());
             assert!(!end_stream(&server.shared, &id, None).await);
             assert_eq!(client.get(&media).send().await.unwrap().status(), StatusCode::NOT_FOUND);
+        });
+    }
+
+    #[test]
+    fn hard_limits_hold_before_any_handler_and_a_full_list_never_spends_a_code() {
+        tauri::async_runtime::block_on(async {
+            let server = server().await;
+            let client = &server.client;
+            let base = &server.base;
+            let port = base.rsplit(':').next().unwrap().to_owned();
+
+            // Only a page opened by the computer's address may talk to it: a name in `Host` is
+            // how another site's page would become same-origin with this one.
+            let named = client.get(format!("{base}/__tandem/status")).header(header::HOST, "desktop.example")
+                .send().await.unwrap();
+            assert_eq!((named.status().as_u16(), body(named).await.1["message"].clone()),
+                (403, serde_json::json!(NOT_BY_NAME)));
+            for host in ["127.0.0.1".to_owned(), format!("127.0.0.1:{port}"), format!("localhost:{port}"), "[::1]:8988".to_owned()] {
+                let answered = client.get(format!("{base}/__tandem/status")).header(header::HOST, &host).send().await.unwrap();
+                assert_eq!(answered.status(), StatusCode::OK, "Host {host}");
+            }
+
+            // A body is cut at the limit before any handler, or any token, is looked at.
+            let big = client.post(format!("{base}/__tandem/streams")).header(header::CONTENT_TYPE, "application/json")
+                .body(vec![b' '; 64 * 1024]).send().await.unwrap();
+            assert_eq!(big.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+            // A full list refuses before the code is spent, so the same code pairs afterwards.
+            *server.shared.pairings.lock().unwrap() = (0..MAX_PHONES)
+                .map(|_| Phone { token: new_token(), name: "Phone".to_owned(), paired_at: 1 })
+                .collect();
+            let pair = |code: &str| {
+                client.post(format!("{base}/__tandem/pair")).json(&serde_json::json!({ "code": code, "name": "iPhone" }))
+            };
+            let full = pair("123456").send().await.unwrap();
+            assert_eq!((full.status().as_u16(), body(full).await.1["message"].clone()),
+                (409, serde_json::json!(TOO_MANY_PHONES)));
+            server.shared.pairings.lock().unwrap().pop();
+            assert_eq!(pair("123456").send().await.unwrap().status(), StatusCode::OK);
+            assert_eq!(server.shared.pairings.lock().unwrap().len(), MAX_PHONES);
+
+            // A list that cannot be saved takes no phone and keeps its code.
+            let doomed = server_with(Some(PathBuf::from("/nonexistent-for-tandem-tests/computer-pairing.json"))).await;
+            *doomed.shared.code.lock().unwrap() =
+                Some(PairingCode { digits: "654321".to_owned(), expires: Instant::now() + CODE_TTL });
+            let unsaved = doomed.client.post(format!("{}/__tandem/pair", doomed.base))
+                .json(&serde_json::json!({ "code": "654321", "name": "iPhone" })).send().await.unwrap();
+            assert_eq!(unsaved.status(), StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(body(unsaved).await.1["message"], COULD_NOT_SAVE);
+            assert!(doomed.shared.pairings.lock().unwrap().is_empty());
+            assert_eq!(doomed.shared.code.lock().unwrap().as_ref().map(|code| code.digits.as_str()), Some("654321"));
+            // ... and a forget that cannot be saved keeps every phone.
+            doomed.shared.pairings.lock().unwrap().push(Phone { token: new_token(), name: "Kept".to_owned(), paired_at: 9 });
+            assert_eq!(forget_all(&doomed.shared), Err(COULD_NOT_SAVE.to_string()));
+            assert_eq!(doomed.shared.pairings.lock().unwrap().len(), 1);
+            // Where saving is possible, it forgets.
+            assert_eq!(forget_all(&server.shared), Ok(()));
+            assert!(server.shared.pairings.lock().unwrap().is_empty());
+
+            // Starts in flight hold their place until they end, so parallel requests cannot pass
+            // the limits together.
+            let phone = Phone { token: new_token(), name: "iPhone".to_owned(), paired_at: 2 };
+            let other = Phone { token: new_token(), name: "Other".to_owned(), paired_at: 3 };
+            let third = Phone { token: new_token(), name: "Third".to_owned(), paired_at: 4 };
+            let held = [reserve(&server.shared, &phone).unwrap(), reserve(&server.shared, &phone).unwrap()];
+            let others = [reserve(&server.shared, &other).unwrap(), reserve(&server.shared, &other).unwrap()];
+            // The refusal is the same one the route answers with.
+            let refused = reserve(&server.shared, &phone).err().unwrap();
+            assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+            let bytes = axum::body::to_bytes(refused.into_body(), 1024).await.unwrap();
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["message"], TOO_MANY_STREAMS);
+            assert!(reserve(&server.shared, &other).is_err(), "a phone may hold two places");
+            assert!(reserve(&server.shared, &third).is_err(), "the computer may hold four");
+            assert_eq!(server.shared.streams.lock().unwrap().starting.get(&phone.token), Some(&2));
+            drop(held);
+            assert_eq!(server.shared.streams.lock().unwrap().starting.get(&phone.token), None);
+            assert!(reserve(&server.shared, &third).is_ok(), "a freed place is free for any phone");
+            let again = [reserve(&server.shared, &phone).ok().unwrap(), reserve(&server.shared, &phone).ok().unwrap()];
+            assert!(reserve(&server.shared, &third).is_err(), "the computer is full again");
+            drop((again, others));
+            assert!(server.shared.streams.lock().unwrap().starting.is_empty());
         });
     }
 }
