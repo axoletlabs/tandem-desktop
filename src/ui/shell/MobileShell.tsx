@@ -28,8 +28,8 @@ export interface MobileNavProps {
 }
 
 export function MobileNav({ layout, route, updateReady, onNavigateHash, onFocusSearch }: MobileNavProps) {
-  // Match TandemApp.kt: Detail overlays the phone bottom bar, keeping only its floating Back affordance.
-  if (layout.nav === 'tabs' && route.page === 'detail') return null
+  // Match TandemApp.kt: Detail overlays mobile tabs and rail (non-expanded), keeping only its floating Back affordance.
+  if (route.page === 'detail') return null
 
   const active = activeTabFor(route)
 

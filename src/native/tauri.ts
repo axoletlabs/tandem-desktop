@@ -30,6 +30,7 @@ export function tauriAdapter(): NativeAdapter {
       pictureInPicture: true,
       airPlay: false,
       nativeHls: false,
+      mse: true,
     },
     room: tauriRoomTransport,
     lanMedia: {

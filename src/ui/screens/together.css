@@ -12,6 +12,10 @@
   margin-inline: auto;
 }
 
+.together--guest-only {
+  max-width: 680px;
+}
+
 .together .together-heading { margin-bottom: 28px; }
 .control--danger { color: var(--danger); }
 

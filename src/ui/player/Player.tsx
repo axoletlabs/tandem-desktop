@@ -469,9 +469,14 @@ export function Player(props: PlayerProps) {
     try {
       if (kind === 'fullscreen') {
         const next = !immersive.current.fullscreen
+        const caps = capabilitiesOf(native)
+        const webkitOnly = caps.platform === 'web' && !caps.elementFullscreen && caps.systemVideoFullscreen
         await native.window.setFullscreen(element, next, videoElement.current)
-        immersive.current.fullscreen = next
-        setFullscreen(next)
+        // iOS system fullscreen reports its real state via webkitbeginfullscreen/webkitendfullscreen.
+        if (!webkitOnly) {
+          immersive.current.fullscreen = next
+          setFullscreen(next)
+        }
       } else {
         const next = !immersive.current.picture
         await native.window.setPictureInPicture(next, videoElement.current)
@@ -550,7 +555,7 @@ export function Player(props: PlayerProps) {
         reveal()
       }}
       onPointerUp={(event) => { if (event.pointerType !== 'touch') reveal() }}
-      onPointerCancel={reveal}
+      onPointerCancel={(event) => { if (event.pointerType !== 'touch') reveal() }}
       onFocus={(event) => { if (event.target !== event.currentTarget) reveal() }}
       onKeyDown={(event) => {
         if (event.defaultPrevented || sheet || event.altKey || event.ctrlKey || event.metaKey) return

@@ -68,5 +68,6 @@ describe('Together web guest-only mode', () => {
 
     expect(html).toContain('The host is playing a torrent. Browsers can&#x27;t join this source.')
     expect(html).not.toContain('Open player')
+    expect(html).not.toContain('The host has nothing playing yet.')
   })
 })

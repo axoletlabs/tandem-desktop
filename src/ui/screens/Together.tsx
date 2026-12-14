@@ -49,7 +49,7 @@ export function Together({
   const share = target ? shareJoinLink(target) : undefined
 
   return (
-    <section className="screen rail-page together" aria-labelledby="together-title">
+    <section className={`screen rail-page together${canHost ? '' : ' together--guest-only'}`} aria-labelledby="together-title">
       <div className="section-heading together-heading">
         <h1 id="together-title">Together</h1>
         {inRoom && <button className="control control--danger" type="button" onClick={leave}>Leave room</button>}
@@ -427,7 +427,7 @@ function GuestRoom({ room, session, screening, torrentBlocked, onWatchScreening,
               <button className="together-action-row" type="button" onClick={() => onBrowseTitles?.()}>
                 Request a title
               </button>
-              {!screening && (
+              {!screening && !torrentBlocked && (
                 <p className="together-room-note">The host has nothing playing yet. Pick a title and they can load it.</p>
               )}
             </>

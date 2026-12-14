@@ -34,6 +34,8 @@ export interface Capabilities {
   pictureInPicture: boolean
   airPlay: boolean
   nativeHls: boolean
+  /** True when MediaSource or Safari ManagedMediaSource allows hls.js to run. */
+  mse?: boolean
 }
 
 export interface ExternalLinks {
@@ -87,5 +89,6 @@ export function capabilitiesOf(adapter: Partial<NativeAdapter>): Capabilities {
     pictureInPicture: Boolean(adapter.window?.canPictureInPicture),
     airPlay: false,
     nativeHls: false,
+    mse: true,
   }
 }

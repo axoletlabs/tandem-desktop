@@ -719,6 +719,7 @@ h1, h2, p, dl, dd { margin: 0; }
   border-radius: var(--radius-group);
   scrollbar-width: thin;
   scrollbar-gutter: stable;
+  overscroll-behavior: contain;
 }
 .sheet::backdrop { background: var(--scrim); }
 .sheet-content { padding: 24px; }
@@ -772,19 +773,6 @@ h1, h2, p, dl, dd { margin: 0; }
 
 @media (max-width: 1039px) {
   :root { --page-gutter: 28px; --rail-visible: 4; --grid-columns: 4; }
-}
-
-@media (max-width: 839px) {
-  :root { --sidebar-width: 68px; --page-gutter: 24px; --rail-visible: 4; --grid-columns: 4; }
-  .brand { margin-inline: auto; }
-  .brand span,
-  .sidebar-search,
-  .sidebar-subnav,
-  .sidebar-toggle,
-  .sidebar-item span,
-  .sidebar-account-label { display: none; }
-  .sidebar-item { justify-content: center; padding-inline: 0; }
-  .sidebar-account { justify-content: center; padding-inline: 0; }
 }
 
 @media (max-width: 640px) {

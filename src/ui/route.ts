@@ -68,7 +68,7 @@ export function parseRoute(hash: string, search = ''): Route {
   }
 
   const queryCode = readCodeParam(hashQuery) ?? readCodeParam(search)
-  if (!path && queryCode) {
+  if ((!path || path === 'discover') && queryCode) {
     return { page: 'together', inviteCode: queryCode }
   }
 

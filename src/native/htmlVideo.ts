@@ -225,8 +225,9 @@ export function createHtmlVideo(
   function setHls(next: VideoLoad, HlsClass: typeof import('hls.js').default) {
     const origin = new URL(next.url).origin
     const hasHeaders = Boolean(next.headers && Object.keys(next.headers).length > 0)
-    // Safari ManagedMediaSource requires disabling remote playback when no native AirPlay source can carry headers.
-    if (webPolicy && hasHeaders) video.disableRemotePlayback = true
+    const managedOnly = typeof window !== 'undefined' && typeof MediaSource === 'undefined' && 'ManagedMediaSource' in window
+    // Safari ManagedMediaSource requires disabling remote playback when no native AirPlay source alternative is attached.
+    if (webPolicy && (hasHeaders || managedOnly)) video.disableRemotePlayback = true
     const player = new HlsClass({
       ...(webPolicy ? { preferManagedMediaSource: true } : {}),
       ...(hasHeaders ? {

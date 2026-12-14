@@ -44,7 +44,24 @@ function walk(dir) {
   return files
 }
 
+const requiredPwaFiles = [
+  'index.html',
+  'manifest.webmanifest',
+  'offline.html',
+  'sw.js',
+  'icons/icon-192.png',
+  'icons/icon-512.png',
+  'icons/icon-maskable-512.png',
+  'icons/apple-touch-icon.png',
+]
+
 const files = walk(distDir)
+const relSet = new Set(files.map((file) => path.relative(distDir, file).split(path.sep).join('/')))
+const missing = requiredPwaFiles.filter((file) => !relSet.has(file))
+if (missing.length > 0) {
+  console.error('Web bundle check failed — missing required PWA files:', missing.join(', '))
+  process.exit(1)
+}
 const violations = []
 let totalRaw = 0
 let totalGzip = 0

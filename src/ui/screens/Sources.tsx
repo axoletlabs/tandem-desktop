@@ -61,11 +61,12 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
   }
 
   const caps = capabilitiesOf(native)
-  const webPolicy = { torrents: caps.torrents, allowHeaderHls: !caps.nativeHls }
+  const webPolicy = { torrents: caps.torrents, allowHeaderHls: caps.mse ?? !caps.nativeHls }
   const entries = state.status === 'ready' ? state.entries : []
   const playableCount = caps.torrents
     ? entries.length
     : entries.filter((entry) => !webStreamUnavailableReason(entry.source, webPolicy)).length
+  const allTorrents = entries.length > 0 && entries.every((entry) => !entry.source.url && Boolean(entry.source.infoHash))
   const chips = buildChips(entries.map((entry) => entry.info))
   const visible = entries.filter((entry) => matchesFilter(entry.info, filter))
 
@@ -86,7 +87,9 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
         {selectionError && <p className="source-note source-note--error" role="alert">{selectionError}</p>}
         {state.status === 'ready' && entries.length > 0 && !caps.torrents && playableCount === 0 && (
           <p className="source-banner" role="status">
-            Only torrent sources were found. Add a direct or debrid addon, or open Tandem on Windows or Android.
+            {allTorrents
+              ? 'Only torrent sources were found. Add a direct or debrid addon, or open Tandem on Windows or Android.'
+              : 'No source here can play in this browser. Try another addon or open Tandem on Windows or Android.'}
           </p>
         )}
         {state.status === 'loading' && <p className="screen-status" role="status">Finding sources…</p>}
@@ -120,8 +123,14 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
                       return (
                         <li key={entry.key}>
                           <button type="button" className={`source-row${disabled ? ' source-row--unavailable' : ''}`}
-                            aria-pressed={selected} disabled={disabled}
-                            onClick={() => choose(entry)}>
+                            aria-pressed={selected} aria-disabled={disabled || undefined}
+                            onClick={() => {
+                              if (unavailableReason) {
+                                setSelectionError(unavailableReason)
+                                return
+                              }
+                              choose(entry)
+                            }}>
                             <span className="source-info">
                               <span className="source-top">
                                 <span className="source-heading">{releaseHeading(entry)}</span>

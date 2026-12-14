@@ -3,7 +3,7 @@ import {
   Subtitles, UserRound, Users,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { UpdateRows } from './UpdateRows'
 import type { UpdateState } from '../../native/updates'
@@ -12,8 +12,13 @@ import { displayName } from '../../core/stremio/account'
 import type { StremioAccount } from '../../core/stremio/account'
 import { native } from '../../native'
 import { capabilitiesOf } from '../../native/types'
-import { SubtitleAppearance } from '../player/SubtitleAppearance'
+import { formatBytes } from '../pwa/usePwa'
+import type { PwaController } from '../pwa/usePwa'
 import './settings.css'
+
+const LazySubtitleAppearance = lazy(() =>
+  import('../player/SubtitleAppearance').then((module) => ({ default: module.SubtitleAppearance })),
+)
 
 type CacheState = 'idle' | 'clearing' | 'cleared' | 'error'
 
@@ -25,12 +30,13 @@ interface Category {
   Icon: LucideIcon
 }
 
-export function Settings({ account, onAccount, enabledAddons, onNavigate, update, busy }: {
+export function Settings({ account, onAccount, enabledAddons, onNavigate, update, pwa, busy }: {
   account?: StremioAccount
   onAccount: () => void
   enabledAddons: number
   onNavigate: (destination: 'library' | 'addons' | 'together') => void
   update?: UpdateState
+  pwa?: PwaController
   busy?: boolean
 }) {
   const [autoplay, setAutoplay] = useState(() => native.preferences.get('player-autoplay') !== 'off')
@@ -96,6 +102,7 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
     setCache('clearing')
     try {
       await native.catalogCache.clear()
+      await pwa?.refreshStorage()
       setCache('cleared')
     } catch {
       setCache('error')
@@ -169,7 +176,7 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
                 >
                   <span className="settings-index-icon"><Icon size={17} aria-hidden="true" /></span>
                   <span className="settings-index-label">{label}</span>
-                  {id === 'updates' && update?.phase === 'ready' && <span className="update-dot" aria-label="Update ready" />}
+                  {id === 'updates' && (update?.phase === 'ready' || pwa?.updateReady) && <span className="update-dot" aria-label="Update ready" />}
                   <ChevronRight className="settings-index-chevron" size={16} aria-hidden="true" />
                 </button>
               </li>
@@ -289,6 +296,14 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
                 <span>Catalog cache</span>
                 <span className="settings-value" aria-live="polite">{cacheIcon}{cacheValue}</span>
               </button>
+              {pwa?.enabled && pwa.storage && (
+                <div className="settings-row">
+                  <span>Browser storage</span>
+                  <span className="settings-value">
+                    {formatBytes(pwa.storage.usageBytes)} used{pwa.storage.persisted ? ' · Persistent' : ''}
+                  </span>
+                </div>
+              )}
             </div>
             {caps.torrents && caps.lanRooms && <p className="settings-note">Temporary video files are removed when playback ends or Tandem closes.</p>}
             {cache === 'error' && <p className="settings-note settings-note--error" role="alert">Could not clear the catalog cache.</p>}
@@ -312,7 +327,7 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
           <section className="settings-pane" id="settings-panel-updates" aria-labelledby="settings-updates"
             data-inactive={category !== 'updates'}>
             <h2 id="settings-updates">Updates</h2>
-            <UpdateRows updates={native.updater} state={update} busy={busy} />
+            <UpdateRows updates={native.updater} state={update} pwa={pwa} busy={busy} />
           </section>
 
           <section className="settings-pane" id="settings-panel-about" aria-labelledby="settings-about"
@@ -327,16 +342,34 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
                 <span>Android reference</span>
                 <span className="settings-value">0.1.50</span>
               </div>
+              {pwa?.enabled && !pwa.standalone && pwa.canPromptInstall && (
+                <button type="button" className="settings-row" onClick={() => { void pwa.install() }}>
+                  <span>Install app</span>
+                  <span className="settings-value settings-sign-in">Install<ChevronRight size={16} aria-hidden="true" /></span>
+                </button>
+              )}
+              {pwa?.enabled && !pwa.standalone && !pwa.canPromptInstall && pwa.iosBrowser && (
+                <div className="settings-row">
+                  <span className="settings-row-copy">
+                    <span>Add to Home Screen</span>
+                    <span className="settings-row-note">Tap Share in Safari, then Add to Home Screen.</span>
+                  </span>
+                </div>
+              )}
             </div>
             <p className="settings-note">Tandem is independent of Stremio. Stremio is a trademark of its respective owner.</p>
           </section>
         </div>
       </div>
 
-      {appearance && <SubtitleAppearance style={subtitle} onChange={(next) => {
-        setSubtitle(next)
-        native.preferences.set('subtitle-appearance', JSON.stringify(next))
-      }} onClose={() => setAppearance(false)} />}
+      {appearance && (
+        <Suspense fallback={null}>
+          <LazySubtitleAppearance style={subtitle} onChange={(next) => {
+            setSubtitle(next)
+            native.preferences.set('subtitle-appearance', JSON.stringify(next))
+          }} onClose={() => setAppearance(false)} />
+        </Suspense>
+      )}
     </section>
   )
 }

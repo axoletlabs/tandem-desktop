@@ -36,6 +36,7 @@ describe('route parsing', () => {
     expect(parseRoute('#/join/ABC123')).toEqual({ page: 'together', inviteCode: 'ABC123' })
     expect(parseRoute('#join/abc123')).toEqual({ page: 'together', inviteCode: 'abc123' })
     expect(parseRoute('#together?code=XYZ789')).toEqual({ page: 'together', inviteCode: 'XYZ789' })
+    expect(parseRoute('#discover?code=DISC99')).toEqual({ page: 'together', inviteCode: 'DISC99' })
     expect(parseRoute('', '?code=ROOM42')).toEqual({ page: 'together', inviteCode: 'ROOM42' })
     expect(initialRoute('', false, '?code=ROOM42')).toEqual({ page: 'together', inviteCode: 'ROOM42' })
     expect(parseRoute('#together')).toEqual({ page: 'together' })

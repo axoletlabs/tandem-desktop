@@ -79,6 +79,10 @@ export function detectWebCapabilities(options: { hostRooms?: boolean; telemetry?
   const elementFullscreen = hasDom && !iphone && document.fullscreenEnabled === true
   const systemVideoFullscreen = Boolean(probe && typeof probe.webkitEnterFullscreen === 'function')
   const nativeHls = canPlayNativeHls(probe)
+  const mse = hasDom && (
+    typeof MediaSource !== 'undefined'
+    || 'ManagedMediaSource' in window
+  )
   const airPlay = Boolean(
     probe && (typeof probe.webkitShowPlaybackTargetPicker === 'function' || 'WebKitPlaybackTargetAvailabilityEvent' in window),
   )
@@ -95,5 +99,6 @@ export function detectWebCapabilities(options: { hostRooms?: boolean; telemetry?
     pictureInPicture: supportsVideoPictureInPicture(probe),
     airPlay,
     nativeHls,
+    mse,
   }
 }

@@ -1,5 +1,5 @@
 import { observeUsage } from '../native/telemetryObserver'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { MouseEvent } from 'react'
 import type { Episode, MetaDetail, MetaPreview, StreamSource } from '../core/models/stremio'
 import { mediaUrl, playbackSourceKey, roomStreamError, sourceForRoom, sourceForStream, videoSubtitles, webPlaybackError } from '../core/playback/source'
@@ -17,9 +17,14 @@ import type { CatalogRail, RailState, TypeFilter as Filter } from '../core/strem
 import { CatalogSearch, cleanSearchInput, distinctTitles } from '../core/stremio/catalogSearch'
 import { Detail } from './screens/Detail'
 import { Discover } from './screens/Discover'
-import { Player, playerKey } from './player/Player'
 import type { PlaybackPurpose } from './player/Player'
 import { Search } from './screens/Search'
+
+const LazyPlayer = lazy(() => import('./player/Player').then((module) => ({ default: module.Player })))
+
+function activePlayerKey(title: PlayableTitle, purpose: PlaybackPurpose): string {
+  return `${purpose}|${playbackSourceKey(title.source)}`
+}
 import { Together } from './screens/Together'
 import { AccountSheet } from './screens/AccountSheet'
 import { Addons } from './screens/Addons'
@@ -28,6 +33,8 @@ import { Settings } from './screens/Settings'
 import { DesktopShell } from './shell/DesktopShell'
 import { MobileNav, MobileSubpageBar } from './shell/MobileShell'
 import { useTandemLayout } from './shell/useTandemLayout'
+import { UpdateBanner } from './pwa/UpdateBanner'
+import { usePwa } from './pwa/usePwa'
 import { initialRoute, parseRoute } from './route'
 import type { Route } from './route'
 import { useStremio } from './useStremio'
@@ -62,19 +69,19 @@ export function App() {
   const repository = useMemo(() => new CatalogRepository(native.http, stremio.addonList.manifests, native.catalogCache),
     [stremio.addonList.manifests])
   const [accountSheet, setAccountSheet] = useState(false)
-  const [route, setRoute] = useState<Route>(bootRoute)
+  const [libraryExpanded, setLibraryExpanded] = useState(true)
+  const [initialBoot] = useState(bootRoute)
+  const [route, setRoute] = useState<Route>(initialBoot)
   const [room] = useState(() => new WatchRoom(native.room))
   useEffect(() => observeUsage(native.telemetry, room), [room])
   const [roomScreening, setRoomScreening] = useState<PlayableTitle>()
   const [opened, setOpened] = useState<{ selection: PlayableTitle; purpose: PlaybackPurpose; nonce: number }>()
   const [dismissed, setDismissed] = useState<string>()
-  const [incomingInvite, setIncomingInvite] = useState<{ link: string; nonce: number } | undefined>(() => {
-    const initial = bootRoute()
-    if (initial.page === 'together' && initial.inviteCode) {
-      return { link: initial.inviteCode, nonce: 1 }
-    }
-    return undefined
-  })
+  const [incomingInvite, setIncomingInvite] = useState<{ link: string; nonce: number } | undefined>(() =>
+    initialBoot.page === 'together' && initialBoot.inviteCode
+      ? { link: initialBoot.inviteCode, nonce: 1 }
+      : undefined,
+  )
   const playbackNonce = useRef(0)
   const inviteNonce = useRef(incomingInvite ? 1 : 0)
   const subscribe = useCallback((listener: () => void) => room.subscribe(listener), [room])
@@ -90,13 +97,16 @@ export function App() {
     source: guestSource, title: snapshot.title, poster: snapshot.poster,
   } satisfies PlayableTitle : undefined
   const guestKey = guestSource ? `${session.code}|${playbackSourceKey(guestSource)}` : undefined
-  const visiblePlayer = guestScreening && guestKey !== dismissed
+  const activeDismissed = roomConnected ? dismissed : undefined
+  const visiblePlayer = guestScreening && guestKey !== activeDismissed
     ? { selection: guestScreening, purpose: 'guest' as const, nonce: 0 }
     : opened
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [rails, setRails] = useState<Record<string, RailState>>({})
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false)
   const busy = roomConnected || Boolean(visiblePlayer)
+  const pwa = usePwa(busy)
   const discoverReady = !repository.rails.length || Object.values(rails).some((rail) => rail.status !== 'loading')
   const update = useSyncExternalStore(native.updater?.subscribe ?? noSubscription,
     native.updater?.snapshot ?? noUpdates, noUpdates)
@@ -236,7 +246,7 @@ export function App() {
     const focusSearch = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
-        if (searchInput.current) {
+        if (searchInput.current && searchInput.current.offsetParent !== null) {
           searchInput.current.focus()
           searchInput.current.select()
         } else {
@@ -315,7 +325,7 @@ export function App() {
     const playback = sourceForStream(source, title.episode)
     if (!playback) return 'This source has no playable stream.'
     if (!caps.torrents) {
-      const issue = webPlaybackError(playback, { torrents: caps.torrents, allowHeaderHls: !caps.nativeHls })
+      const issue = webPlaybackError(playback, { torrents: caps.torrents, allowHeaderHls: caps.mse ?? !caps.nativeHls })
       if (issue) return issue
     }
     const purpose = visiblePlayer?.purpose === 'solo' ? 'solo' : host ? 'host' : 'solo'
@@ -404,9 +414,12 @@ export function App() {
           route={route}
           query={query}
           hasQuery={hasQuery}
+          libraryExpanded={libraryExpanded}
+          onToggleLibraryExpanded={() => setLibraryExpanded((value) => !value)}
           searchInput={searchInput}
           account={stremio.account}
           update={update}
+          pwaUpdateReady={pwa.updateReady}
           onQueryChange={setSearchQuery}
           onNavigateHash={goToHash}
           onOpenAccount={() => setAccountSheet(true)}
@@ -415,7 +428,7 @@ export function App() {
         <MobileNav
           layout={layout}
           route={route}
-          updateReady={update?.phase === 'ready'}
+          updateReady={update?.phase === 'ready' || pwa.updateReady}
           onNavigateHash={goToHash}
           onFocusSearch={() => {
             mobileSearchInput.current?.focus()
@@ -429,13 +442,13 @@ export function App() {
           <MobileSubpageBar label="Back" onBack={() => back('#discover')} />
         )}
         {layout.shell === 'mobile' && route.page === 'addons' && (
-          <MobileSubpageBar label="Settings" onBack={() => navigate('#settings')} />
+          <MobileSubpageBar label="Settings" onBack={() => back('#settings')} />
         )}
         {showingSearch && (
           <Search
             query={term}
             rawQuery={query}
-            onQueryChange={layout.shell === 'mobile' || route.page === 'search' ? setSearchQuery : undefined}
+            onQueryChange={layout.shell === 'mobile' || (layout.width < 960 && route.page === 'search') ? setSearchQuery : undefined}
             inputRef={mobileSearchInput}
             filter={filter}
             onFilterChange={updateFilter}
@@ -497,15 +510,22 @@ export function App() {
         {route.page === 'settings' && <Settings account={stremio.account} onAccount={() => setAccountSheet(true)}
           enabledAddons={stremio.addonList.addons.filter((addon) => addon.enabled).length}
           onNavigate={(destination) => navigate('#' + destination, true)}
-          update={update} busy={busy} />}
+          update={update} pwa={pwa} busy={busy} />}
       </main>
     </div>
+    {pwa.updateReady && !busy && !updateBannerDismissed && route.page !== 'settings' && (
+      <UpdateBanner onReload={pwa.applyUpdate} onDismiss={() => setUpdateBannerDismissed(true)} />
+    )}
     {accountSheet && <AccountSheet account={stremio.account} client={services.client} onSignIn={stremio.signIn}
       onSignOut={stremio.signOut} onClose={() => setAccountSheet(false)} />}
-    {visiblePlayer && <Player key={`${playerKey(visiblePlayer.selection, visiblePlayer.purpose)}|${visiblePlayer.nonce}`}
-      selection={visiblePlayer.selection} purpose={visiblePlayer.purpose} room={room} session={session} repository={repository}
-      onBack={dismissPlayer} onRoom={() => { dismissPlayer(); navigate('#together') }}
-      onBrowseRequest={(movie) => { dismissPlayer(); lookUpRequest(movie) }} onSource={screenSource} onCheckpoint={checkpoint} />}
+    {visiblePlayer && (
+      <Suspense fallback={<section className="player-surface" role="dialog" aria-modal="true" aria-label="Player" />}>
+        <LazyPlayer key={`${activePlayerKey(visiblePlayer.selection, visiblePlayer.purpose)}|${visiblePlayer.nonce}`}
+          selection={visiblePlayer.selection} purpose={visiblePlayer.purpose} room={room} session={session} repository={repository}
+          onBack={dismissPlayer} onRoom={() => { dismissPlayer(); navigate('#together') }}
+          onBrowseRequest={(movie) => { dismissPlayer(); lookUpRequest(movie) }} onSource={screenSource} onCheckpoint={checkpoint} />
+      </Suspense>
+    )}
     </>
   )
 }

@@ -124,7 +124,7 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
   const [episodeId, setEpisodeId] = useState(preferredEpisode)
   const [showSources, setShowSources] = useState(false)
   const [overviewOpen, setOverviewOpen] = useState(false)
-  const [torrentOnlySourceId, setTorrentOnlySourceId] = useState<string>()
+  const [unavailableSourceNotice, setUnavailableSourceNotice] = useState<{ id: string; text: string }>()
   const seasonEpisodes = detail.videos.filter((episode) => episode.season === season)
   const episodes = seasonEpisodes.length > 0
     ? seasonEpisodes
@@ -135,7 +135,7 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
   const stopWarmup = useRef<() => void>(undefined)
   const mayWarm = canPlay && !onRequestTitle && Boolean(onSelectSource)
   const caps = capabilitiesOf(native)
-  const torrentOnly = !caps.torrents && torrentOnlySourceId === sourceId
+  const webSourceNote = !caps.torrents && unavailableSourceNotice?.id === sourceId ? unavailableSourceNotice.text : undefined
   useEffect(() => {
     if (!mayWarm) return
     const controller = new AbortController()
@@ -147,9 +147,19 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
     void repository.sources(detail.type, sourceId, controller.signal).then((entries) => {
       if (controller.signal.aborted) return
       if (!caps.torrents) {
-        const policy = { torrents: false, allowHeaderHls: !caps.nativeHls }
+        const policy = { torrents: false, allowHeaderHls: caps.mse ?? !caps.nativeHls }
         const playable = entries.some((entry) => !webStreamUnavailableReason(entry.source, policy))
-        setTorrentOnlySourceId(entries.length > 0 && !playable ? sourceId : undefined)
+        if (entries.length > 0 && !playable) {
+          const allTorrents = entries.every((entry) => !entry.source.url && Boolean(entry.source.infoHash))
+          setUnavailableSourceNotice({
+            id: sourceId,
+            text: allTorrents
+              ? 'Only torrent sources found. Play in Tandem for Windows or Android, or add a direct or debrid addon.'
+              : 'No source here can play in this browser. Try another addon or open Tandem on Windows or Android.',
+          })
+        } else {
+          setUnavailableSourceNotice(undefined)
+        }
         return
       }
       release = native.engine.preload?.(entries.flatMap(({ source }) => {
@@ -158,7 +168,7 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
       }))
     }).catch(() => undefined) // The sheet retries failures and presents its own error state.
     return stopWarmup.current
-  }, [repository, detail.type, sourceId, mayWarm, caps.torrents, caps.nativeHls])
+  }, [repository, detail.type, sourceId, mayWarm, caps.torrents, caps.nativeHls, caps.mse])
 
   const item = mediaItemFromPreview(detail, detail.videos)
   const key = progressKey(detail.id, selected ?? null)
@@ -232,9 +242,9 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
               )}
               {selected && <span className="episode-position">S{selected.season} E{selected.episode}</span>}
             </div>
-            {torrentOnly && (
+            {webSourceNote && (
               <p className="detail-web-note" role="status">
-                Only torrent sources found. Play in Tandem for Windows or Android, or add a direct or debrid addon.
+                {webSourceNote}
               </p>
             )}
           </div>

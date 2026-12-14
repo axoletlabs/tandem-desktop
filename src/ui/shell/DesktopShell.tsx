@@ -20,6 +20,8 @@ export interface DesktopShellProps {
   route: Route
   query: string
   hasQuery: boolean
+  libraryExpanded: boolean
+  onToggleLibraryExpanded: () => void
   searchInput: RefObject<HTMLInputElement | null>
   account?: StremioAccount
   update?: UpdateState
@@ -30,10 +32,9 @@ export interface DesktopShellProps {
 }
 
 export function DesktopShell({
-  route, query, hasQuery, searchInput, account, update, pwaUpdateReady,
+  route, query, hasQuery, libraryExpanded, onToggleLibraryExpanded, searchInput, account, update, pwaUpdateReady,
   onQueryChange, onNavigateHash, onOpenAccount,
 }: DesktopShellProps) {
-  const [libraryExpanded, setLibraryExpanded] = useState(true)
   const hasUpdate = update?.phase === 'ready' || Boolean(pwaUpdateReady)
 
   return (
@@ -83,6 +84,17 @@ export function DesktopShell({
           <span>Discover</span>
         </a>
 
+        <a
+          className="sidebar-item sidebar-item--compact-search"
+          href="#search"
+          onClick={(event) => onNavigateHash(event, '#search')}
+          aria-current={route.page === 'search' ? 'page' : undefined}
+          aria-label="Search"
+        >
+          <SearchIcon size={20} strokeWidth={1.65} aria-hidden="true" />
+          <span>Search</span>
+        </a>
+
         <div className="sidebar-section">
           <div className={`sidebar-group-row${route.page === 'library' && (!libraryExpanded || route.section === 'all') ? ' is-current' : ''}`}>
             <a
@@ -100,7 +112,7 @@ export function DesktopShell({
               aria-expanded={libraryExpanded}
               aria-controls="sidebar-library-sections"
               aria-label={libraryExpanded ? 'Collapse library' : 'Expand library'}
-              onClick={() => setLibraryExpanded((value) => !value)}
+              onClick={onToggleLibraryExpanded}
             >
               <ChevronDown size={15} strokeWidth={1.8} aria-hidden="true" />
             </button>

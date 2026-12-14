@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import type { Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
 import { viteArtwork } from './viteArtwork.ts'
+import { viteWebPwa } from './viteWebPwa.ts'
 import { addonOrigins } from './src/core/stremio/defaultAddons.ts'
 
 const root = import.meta.dirname
@@ -39,7 +40,7 @@ export default defineConfig(({ mode }) => {
   return {
     base: isWeb ? webBase : '/',
     plugins: [
-      ...(isWeb ? [tandemWebAlias()] : []),
+      ...(isWeb ? [tandemWebAlias(), viteWebPwa(webBase)] : []),
       react(),
       viteArtwork(),
     ],

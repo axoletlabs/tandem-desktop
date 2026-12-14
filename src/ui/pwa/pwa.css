@@ -1,0 +1,62 @@
+.pwa-update-banner {
+  position: fixed;
+  z-index: 15;
+  right: max(16px, var(--safe-right));
+  bottom: max(16px, var(--safe-bottom));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 10px 12px 10px 16px;
+  border: 1px solid var(--separator);
+  border-radius: 16px;
+  background: var(--group);
+  color: var(--label);
+  font-size: var(--size-sub);
+  line-height: var(--line-sub);
+  box-shadow: 0 12px 36px rgb(0 0 0 / 48%);
+}
+
+:root[data-shell='mobile'][data-nav='tabs'] .pwa-update-banner {
+  left: max(16px, var(--safe-left));
+  right: max(16px, var(--safe-right));
+  bottom: calc(var(--mobile-tabbar-height) + 12px + var(--safe-bottom));
+  margin-inline: auto;
+}
+
+.pwa-update-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.pwa-update-later {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--secondary);
+  font-size: var(--size-micro);
+  font-weight: 500;
+}
+
+.pwa-update-reload {
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: var(--size-micro);
+  font-weight: 600;
+}
+
+@media (hover: hover) {
+  .pwa-update-later:hover { background: var(--raised); color: var(--label); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pwa-update-banner { animation: pwa-banner-in 200ms var(--ease-out); }
+  @keyframes pwa-banner-in {
+    from { opacity: 0; transform: translateY(10px); }
+  }
+}

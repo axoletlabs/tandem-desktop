@@ -10,6 +10,7 @@
 
 :root {
   --vvh: 100dvh;
+  --vv-bottom: 0px;
   --mobile-rail-width: 84px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
@@ -73,7 +74,8 @@
   -webkit-overflow-scrolling: touch;
 }
 
-:root[data-shell='mobile'][data-nav='tabs'] .app-shell {
+:root[data-shell='mobile'][data-nav='tabs'] .app-shell,
+:root[data-shell='mobile'] .app-shell--detail {
   grid-template: 'main' minmax(0, 1fr) / minmax(0, 1fr);
 }
 
@@ -81,11 +83,11 @@
   padding-bottom: calc(var(--mobile-tabbar-height) + 24px + var(--safe-bottom));
 }
 
-:root[data-shell='mobile'][data-nav='tabs'] .app-shell--detail .main {
+:root[data-shell='mobile'] .app-shell--detail .main {
   padding-bottom: calc(24px + var(--safe-bottom));
 }
 
-:root[data-shell='mobile'][data-nav='rail'] .app-shell {
+:root[data-shell='mobile'][data-nav='rail'] .app-shell:not(.app-shell--detail) {
   grid-template: 'rail main' minmax(0, 1fr) / calc(var(--mobile-rail-width) + var(--safe-left)) minmax(0, 1fr);
 }
 
@@ -191,6 +193,7 @@
   padding: calc(6px + var(--safe-top)) 4px calc(8px + var(--safe-bottom)) calc(4px + var(--safe-left));
   gap: 8px;
   user-select: none;
+  touch-action: pan-y;
 }
 
 .mobile-rail::-webkit-scrollbar { display: none; }
@@ -280,7 +283,7 @@
   padding: calc(8px + var(--safe-top)) var(--page-gutter) 0;
 }
 
-.mobile-subbar + .screen {
+:root[data-shell='mobile'] .mobile-subbar + .screen {
   padding-top: 6px;
 }
 
@@ -355,7 +358,6 @@
   line-height: 15px;
 }
 
-/* Hide desktop mouse-only scroll arrows on phone touch screens. */
 @media (hover: none) {
   .rail-overflow { display: none; }
 }
@@ -449,7 +451,7 @@
 
 :root[data-shell='mobile'] .detail-back {
   top: calc(12px + var(--safe-top));
-  left: var(--page-gutter);
+  left: max(var(--page-gutter), var(--safe-left));
   height: 40px;
   min-width: 40px;
   padding: 0 14px 0 10px;
@@ -628,17 +630,26 @@
   font-size: 16px;
 }
 
+:root[data-shell='mobile'] .sheet-header .icon-button,
+:root[data-shell='mobile'] .player-sheet-head .icon-button {
+  min-width: 44px;
+  min-height: 44px;
+  width: 44px;
+  height: 44px;
+}
+
 /* -- Adaptive Sheets: Bottom (phone), Center (tablet portrait), Trailing (landscape) - */
 
 :root[data-shell='mobile'][data-two-panes='false'] .sheet:not(.room-qr) {
   position: fixed;
-  inset: auto 0 0;
+  inset: auto 0 var(--vv-bottom) 0;
   margin: auto auto 0;
   width: min(640px, 100%);
   max-width: 100%;
   max-height: min(86dvh, calc(var(--vvh) - var(--safe-top) - 12px));
   border-radius: 20px 20px 0 0;
   border-bottom: 0;
+  overscroll-behavior: contain;
 }
 
 :root[data-shell='mobile'][data-two-panes='false'] .sheet:not(.room-qr)::before {
@@ -657,7 +668,7 @@
 }
 
 :root[data-shell='mobile'][data-two-panes='false'] .sheet.player-sheet {
-  inset: auto 0 0;
+  inset: auto 0 var(--vv-bottom) 0;
   margin: auto auto 0;
   width: min(640px, 100%);
   max-width: 100%;
@@ -679,6 +690,18 @@
   width: min(590px, calc(100vw - 48px));
   max-height: min(82dvh, calc(var(--vvh) - 48px));
   border-radius: 20px;
+}
+
+/* Android AdaptiveSheet.kt: non-modal player sheets stay anchored at the bottom on portrait tablets. */
+:root[data-shell='mobile'][data-two-panes='true'][data-landscape='false'] .sheet.player-sheet {
+  position: fixed;
+  inset: auto 0 var(--vv-bottom) 0;
+  margin: auto auto 0;
+  width: min(640px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  max-height: min(76dvh, calc(var(--vvh) - 32px));
+  border-radius: 20px 20px 0 0;
+  border-bottom: 0;
 }
 
 :root[data-shell='mobile'][data-two-panes='true'][data-landscape='true'] .sheet:not(.room-qr) {
@@ -732,11 +755,9 @@
   padding: 18px max(16px, var(--safe-right)) max(18px, var(--safe-bottom)) max(16px, var(--safe-left));
 }
 
-/* -- Desktop 840px threshold alignment (never affects >=960px Windows windows) ------- */
+/* -- Desktop 840-959px compact icon rail (Windows minWidth is 960px, untouched) ------ */
 
-:root[data-shell='desktop'] .app-shell {
-  /* Keep desktop sidebar identical at >=960px; 840-959px uses a clean 84px icon rail. */
-}
+.sidebar-item--compact-search { display: none; }
 
 @media (min-width: 840px) and (max-width: 959px) {
   :root[data-shell='desktop'] {
@@ -752,6 +773,7 @@
   :root[data-shell='desktop'] .sidebar-toggle,
   :root[data-shell='desktop'] .sidebar-item span,
   :root[data-shell='desktop'] .sidebar-account-label { display: none; }
+  :root[data-shell='desktop'] .sidebar-item--compact-search { display: flex; }
   :root[data-shell='desktop'] .sidebar-item,
   :root[data-shell='desktop'] .sidebar-account { justify-content: center; padding-inline: 0; }
 }
