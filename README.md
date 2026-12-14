@@ -46,6 +46,17 @@ With Node.js 22.13 or later and pnpm, run `pnpm install --frozen-lockfile` and `
 
 Run `pnpm typecheck`, `pnpm lint`, `pnpm test`, and `pnpm build` for the frontend checks. With Vite running and Google Chrome installed, `pnpm shots` captures the app at 1280×800, 1440×900 and 1920×1080 in `captures/`.
 
+## Web app
+
+`pnpm build:web` builds the static web app into `dist-web/` from the same React code, served under `/web/`. The bundle contains no Tauri or Rust code; `scripts/check-web-bundle.mjs` fails the build if any desktop command or package name appears in it.
+
+- Phones below 600px get the Android layout with the bottom tab bar, tablets and landscape phones the Android rail, and windows of 840px and above the desktop sidebar. The thresholds mirror `AdaptiveLayout.kt`.
+- Playback is direct HTTP(S), HLS (native on Safari, hls.js elsewhere) and debrid links that arrive as direct URLs. Torrent rows stay visible and are marked "Needs desktop app".
+- Together joins rooms as a guest from `web/#/join/CODE` or `?code=CODE`. Hosting needs the Windows or Android app.
+- `pnpm test:web` runs the WebKit and Chromium suite in `tests/web.spec.ts` against `dist-web/`. Install the browsers into the ignored tool cache first: `PLAYWRIGHT_BROWSERS_PATH=.tool-cache/playwright pnpm exec playwright install --with-deps chromium webkit`.
+- `node scripts/serve-web-preview.mjs --port 4178` serves a build at `http://127.0.0.1:4178/web/` with the production cache headers.
+- Web telemetry is off until the events endpoint accepts `platform: "web"` and answers the CORS preflight. Set `VITE_WEB_TELEMETRY=1` at build time to turn it on.
+
 ## Windows video runtime
 
 The Windows x64 CI installer includes an LGPL build of libmpv and FFmpeg. The installed `lib` folder contains the licence notices, build information, and a link to the corresponding source. A local x64 installer can include the same runtime by running `pwsh -File src-tauri/prepare-libmpv.ps1` before the Tauri build and passing `--config src-tauri/tauri.libmpv-x64.conf.json` to the build. [Corresponding source](https://github.com/peschuster/libmpv-build/releases/download/build-20261004-3/libmpv-e470f8986e-windows-x64-sources.tar.gz)

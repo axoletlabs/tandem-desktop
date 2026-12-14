@@ -71,10 +71,21 @@ export interface NativeAdapter {
 
 /**
  * Resolves capabilities for any adapter, including partial test mocks that predate
- * the explicit `capabilities` field.
+ * the explicit `capabilities` field. `supportsLanRooms` and `window.canPictureInPicture`
+ * stay authoritative because the desktop Playwright harness patches them at runtime.
  */
 export function capabilitiesOf(adapter: Partial<NativeAdapter>): Capabilities {
-  if (adapter.capabilities) return adapter.capabilities
+  const base = adapter.capabilities ?? desktopFallback(adapter)
+  const lanRooms = adapter.supportsLanRooms ?? base.lanRooms
+  return {
+    ...base,
+    lanRooms,
+    hostRooms: lanRooms ? true : base.hostRooms,
+    pictureInPicture: adapter.window?.canPictureInPicture ?? base.pictureInPicture,
+  }
+}
+
+function desktopFallback(adapter: Partial<NativeAdapter>): Capabilities {
   const desktop = Boolean(adapter.supportsLanRooms)
   return {
     platform: desktop ? 'desktop' : 'web',

@@ -72,11 +72,21 @@ if (!scopeMatch || !precacheMatch) {
 }
 const scopePath = JSON.parse(scopeMatch[1])
 const precacheUrls = JSON.parse(precacheMatch[1])
+const precacheSet = new Set(precacheUrls)
 for (const entry of precacheUrls) {
-  if (!entry.startsWith(scopePath)) continue
+  if (!entry.startsWith(scopePath)) {
+    console.error(`Web bundle check failed — sw.js precache entry outside the scope ${scopePath}: ${entry}`)
+    process.exit(1)
+  }
   const rel = entry.slice(scopePath.length) || 'index.html'
   if (!relSet.has(rel)) {
     console.error(`Web bundle check failed — sw.js precache entry missing from dist-web: ${entry}`)
+    process.exit(1)
+  }
+}
+for (const rel of relSet) {
+  if (/^assets\/.+\.(?:js|css|woff2)$/.test(rel) && !precacheSet.has(scopePath + rel)) {
+    console.error(`Web bundle check failed — asset not precached by sw.js: ${rel}`)
     process.exit(1)
   }
 }

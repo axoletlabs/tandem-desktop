@@ -13,7 +13,7 @@ export async function serveMovie(route: Route) {
   if (!range) return route.fulfill({ contentType: 'video/mp4', headers, body: movie })
 
   const match = /^bytes=(\d+)-(\d*)$/.exec(range)
-  expect(match, 'Chrome requests one byte range').toBeTruthy()
+  expect(match, 'The browser requests one byte range').toBeTruthy()
   const start = Number(match?.[1])
   const end = match?.[2] ? Math.min(Number(match[2]), movie.length - 1) : movie.length - 1
   if (start > end) {

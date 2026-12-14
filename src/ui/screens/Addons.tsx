@@ -14,6 +14,7 @@ import { native } from '../../native'
 import { Feedback } from '../components/Feedback'
 import './collection.css'
 import './addons.css'
+import { openSheet } from '../components/sheet'
 
 interface AddonsProps {
   addons: readonly InstalledAddon[]
@@ -387,7 +388,7 @@ function RemoveAddon({ addon, onCancel, onRemove }: {
   const name = addonName(addon)
   useEffect(() => {
     const element = dialog.current
-    element?.showModal()
+    openSheet(element)
     return () => element?.close()
   }, [])
   return (
@@ -446,7 +447,7 @@ function CommunityAddonsSheet({ installed, onInstall, onClose }: {
 
   useEffect(() => {
     const element = dialog.current
-    element?.showModal()
+    openSheet(element)
     return () => element?.close()
   }, [])
 

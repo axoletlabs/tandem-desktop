@@ -233,24 +233,28 @@ export function viteWebPwa(rawBase: string): Plugin {
     name: 'tandem-web-pwa',
     apply: 'build',
     transformIndexHtml(html) {
-      return html
+      const viewportTag = '<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />'
+      // The policy meta goes in before any script or stylesheet tag so it covers every resource.
+      const policyFirst = html
         .replace(
           /<meta name="viewport" content="[^"]*"\s*\/?>/,
-          '<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />',
+          `${viewportTag}\n    <meta http-equiv="Content-Security-Policy" content="${csp}" />`,
         )
-        .replace(
-          '</head>',
-          [
-            `    <meta http-equiv="Content-Security-Policy" content="${csp}" />`,
-            '    <meta name="apple-mobile-web-app-capable" content="yes" />',
-            '    <meta name="mobile-web-app-capable" content="yes" />',
-            '    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
-            '    <meta name="apple-mobile-web-app-title" content="Tandem" />',
-            `    <link rel="apple-touch-icon" sizes="180x180" href="${base}icons/apple-touch-icon.png" />`,
-            `    <link rel="manifest" href="${base}manifest.webmanifest" />`,
-            '  </head>',
-          ].join('\n'),
-        )
+      if (policyFirst === html || !policyFirst.includes('Content-Security-Policy')) {
+        throw new Error('index.html has no viewport meta tag to anchor the web build meta tags to')
+      }
+      return policyFirst.replace(
+        '</head>',
+        [
+          '    <meta name="apple-mobile-web-app-capable" content="yes" />',
+          '    <meta name="mobile-web-app-capable" content="yes" />',
+          '    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
+          '    <meta name="apple-mobile-web-app-title" content="Tandem" />',
+          `    <link rel="apple-touch-icon" sizes="180x180" href="${base}icons/apple-touch-icon.png" />`,
+          `    <link rel="manifest" href="${base}manifest.webmanifest" />`,
+          '  </head>',
+        ].join('\n'),
+      )
     },
     generateBundle(_options, bundle) {
       const manifest = buildWebManifest(base)
@@ -258,15 +262,13 @@ export function viteWebPwa(rawBase: string): Plugin {
       const offlineHtml = buildOfflineHtml(base)
 
       const emittedFiles = Object.keys(bundle).sort()
-      const hash = createHash('sha256')
+      const buildId = createHash('sha256')
       for (const fileName of emittedFiles) {
         const entry = bundle[fileName]
-        hash.update(fileName)
-        if (entry?.type === 'chunk') hash.update(entry.code)
-        else if (entry?.type === 'asset') hash.update(typeof entry.source === 'string' ? entry.source : entry.source)
+        buildId.update(fileName)
+        if (entry?.type === 'chunk') buildId.update(entry.code)
+        else if (entry?.type === 'asset') buildId.update(entry.source)
       }
-      const buildId = hash.digest('hex').slice(0, 12)
-
       // Precache every JS/CSS/font asset (hls.js included) so a deploy that replaces the
       // service worker can never leave a running page without a chunk it has not loaded yet.
       const shellAssets = emittedFiles
@@ -281,11 +283,15 @@ export function viteWebPwa(rawBase: string): Plugin {
         `${base}tandem.png`,
         `${base}icons/icon-192.png`,
         `${base}icons/icon-512.png`,
+        `${base}icons/icon-maskable-512.png`,
         `${base}icons/apple-touch-icon.png`,
         ...shellAssets,
       ]
 
-      const swCode = buildServiceWorker({ buildId, base, precacheUrls })
+      // The worker template is part of the build id, so a service-worker-only fix still gets a
+      // fresh cache name and the old cache is removed on activation.
+      buildId.update(buildServiceWorker({ buildId: 'template', base, precacheUrls }))
+      const swCode = buildServiceWorker({ buildId: buildId.digest('hex').slice(0, 12), base, precacheUrls })
 
       this.emitFile({ type: 'asset', fileName: 'manifest.webmanifest', source: manifestJson })
       this.emitFile({ type: 'asset', fileName: 'offline.html', source: offlineHtml })

@@ -13,6 +13,7 @@ import {
 } from './sourceFilter'
 import type { SourceFilter } from './sourceFilter'
 import './sources.css'
+import { openSheet } from '../components/sheet'
 
 type SourceState =
   | { status: 'loading' }
@@ -37,7 +38,7 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
   useEffect(() => {
     const element = dialog.current
     mark('sources-open')
-    element?.showModal()
+    openSheet(element)
     return () => element?.close()
   }, [])
 

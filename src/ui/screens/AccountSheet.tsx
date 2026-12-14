@@ -7,6 +7,7 @@ import type { StremioLink } from '../../core/stremio/stremioLink'
 import { native } from '../../native'
 import { QrImage } from '../components/QrImage'
 import './account.css'
+import { openSheet } from '../components/sheet'
 
 type LinkState =
   | { phase: 'preparing' }
@@ -37,7 +38,7 @@ export function AccountSheet({ account, client, onSignIn, onSignOut, onClose }: 
 
   useEffect(() => {
     const element = dialog.current
-    element?.showModal()
+    openSheet(element)
     return () => element?.close()
   }, [])
 

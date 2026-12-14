@@ -621,7 +621,8 @@ h1, h2, p, dl, dd { margin: 0; }
   font-size: 14px;
   line-height: 20px;
   font-weight: 500;
-}.title-facts {
+}
+.title-facts {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;

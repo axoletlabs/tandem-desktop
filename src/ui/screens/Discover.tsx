@@ -37,8 +37,10 @@ export function Discover({
 }) {
   const visible = useMemo(() => rails.filter(({ type }) => filter === 'all' || type === filter), [rails, filter])
   // Trending interleaves the popular movie and series catalogs. Wait for both so posters never
-  // reshuffle (and shift the rail) when the second catalog lands after the first.
+  // reshuffle (and shift the rail) when the second catalog lands after the first. A catalog the
+  // installed addons do not provide counts as settled.
   const trendingSettled = (['popular-movies', 'popular-series'] as const).every((id) => {
+    if (!rails.some((rail) => rail.id === id)) return true
     const state = states[id]
     return state !== undefined && state.status !== 'loading'
   })
@@ -152,7 +154,7 @@ export function Discover({
         />
       )}
 
-      {!trendingItems.length && filter === 'all' && (
+      {!trendingItems.length && filter === 'all' && !trendingSettled && (
         <CardRail id="trending" label="Trending now" />
       )}
 

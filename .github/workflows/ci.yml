@@ -64,16 +64,21 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Build the static web bundle and scan it for desktop code
-        run: pnpm build:web
       - name: Install Playwright browsers into the repo tool cache
         run: pnpm exec playwright install --with-deps chromium webkit
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.tool-cache/playwright
-      - name: Run the WebKit and Chromium web suite
+      - name: Build the static web bundle and run the WebKit and Chromium suite
         run: pnpm test:web
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.tool-cache/playwright
+      - name: Upload the web suite captures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-test-results
+          path: test-results/web
+          if-no-files-found: ignore
 
   windows:
     name: Windows debug and smoke test

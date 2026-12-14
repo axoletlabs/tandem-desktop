@@ -666,15 +666,26 @@
   border-radius: 999px;
   background: var(--tertiary);
   flex: none;
-  touch-action: none;
 }
 
-/* The grabber band (handle + header) owns its touch gesture for drag-to-dismiss instead of scrolling. */
-:root[data-shell='mobile'][data-two-panes='false'] .sheet:not(.room-qr) .sheet-header,
-:root[data-shell='mobile'][data-two-panes='false'] .sheet.player-sheet .player-sheet-head {
+/* The grabber band (handle + header) owns its touch gesture for drag-to-dismiss instead of scrolling.
+   The header box is stretched up to the sheet edge so the handle area is inside it. */
+:root[data-shell='mobile'][data-two-panes='false'] .sheet:not(.room-qr) .sheet-header {
+  margin-top: -21px;
+  padding-top: 21px;
   touch-action: none;
   user-select: none;
 }
+
+:root[data-shell='mobile'][data-two-panes='false'] .sheet.player-sheet .player-sheet-head {
+  margin-top: -21px;
+  padding-top: 37px;
+  touch-action: none;
+  user-select: none;
+}
+
+/* openSheet() keeps focus on the sheet itself on touch shells; the sheet's own ring adds nothing there. */
+:root[data-shell='mobile'] .sheet:focus-visible { outline: none; }
 
 :root[data-shell='mobile'][data-two-panes='false'] .sheet:not(.room-qr) .sheet-content {
   padding: 14px 18px calc(20px + var(--safe-bottom));
@@ -741,15 +752,15 @@
   }
 }
 
-/* -- Player safe areas & coarse pointer ergonomics ----------------------------------- */
+/* -- Player safe areas (higher specificity than player.css so insets win on notched devices) - */
 
-.player-top {
+:root .player-chrome .player-top {
   padding-top: max(clamp(16px, 1.8cqh, 30px), var(--safe-top));
   padding-left: max(var(--player-gutter), var(--safe-left));
   padding-right: max(var(--player-gutter), var(--safe-right));
 }
 
-.player-bottom {
+:root .player-chrome .player-bottom {
   padding-bottom: max(clamp(24px, 3.7cqh, 48px), var(--safe-bottom));
   padding-left: max(var(--player-gutter), var(--safe-left));
   padding-right: max(var(--player-gutter), var(--safe-right));
@@ -760,12 +771,24 @@
   .player-bar button[aria-label]::after { display: none; }
 }
 
-:root[data-shell='mobile'][data-nav='tabs'] .player-top {
-  padding: max(12px, var(--safe-top)) max(14px, var(--safe-right)) 12px max(14px, var(--safe-left));
+@media (max-width: 700px) {
+  :root .player-chrome .player-top { padding: 10px max(12px, var(--safe-right)) 16px max(12px, var(--safe-left)); }
+  :root .player-chrome .player-bottom { padding: 22px max(12px, var(--safe-right)) 10px max(12px, var(--safe-bottom)) max(12px, var(--safe-left)); }
 }
 
-:root[data-shell='mobile'][data-nav='tabs'] .player-bottom {
-  padding: 18px max(16px, var(--safe-right)) max(18px, var(--safe-bottom)) max(16px, var(--safe-left));
+/* Phones in portrait: thumb-friendly shelf. Short landscape keeps the compact chrome above. */
+@media (max-width: 700px) and (min-height: 421px) {
+  :root[data-shell='mobile'][data-nav='tabs'] .player-chrome .player-top {
+    padding: max(12px, var(--safe-top)) max(14px, var(--safe-right)) 12px max(14px, var(--safe-left));
+  }
+  :root[data-shell='mobile'][data-nav='tabs'] .player-chrome .player-bottom {
+    padding: 18px max(16px, var(--safe-right)) max(18px, var(--safe-bottom)) max(16px, var(--safe-left));
+  }
+}
+
+@media (max-height: 420px) {
+  :root .player-chrome .player-top { padding: max(6px, var(--safe-top)) max(12px, var(--safe-right)) 8px max(12px, var(--safe-left)); }
+  :root .player-chrome .player-bottom { padding: 8px max(12px, var(--safe-right)) max(6px, var(--safe-bottom)) max(12px, var(--safe-left)); }
 }
 
 /* -- Desktop 840-959px compact icon rail (Windows minWidth is 960px, untouched) ------ */

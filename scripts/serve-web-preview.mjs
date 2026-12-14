@@ -12,7 +12,14 @@ function flagValue(name, fallback) {
 const port = Number(flagValue('--port', process.env.PORT ?? '4178'))
 const host = flagValue('--host', process.env.HOST ?? '127.0.0.1')
 const distDir = path.resolve(flagValue('--dir', 'dist-web'))
-const base = '/web/'
+const base = (() => {
+  const raw = flagValue('--base', process.env.TANDEM_WEB_BASE ?? '/web/')
+  const withLead = raw.startsWith('/') ? raw : `/${raw}`
+  return withLead.endsWith('/') ? withLead : `${withLead}/`
+})()
+// Test hooks let the Playwright suite simulate a new deploy. They stay off for real previews.
+const testHooks = process.env.TANDEM_PREVIEW_TEST_HOOKS === '1'
+let swBuildOverride = null
 
 const mimeTypes = {
   '.html': 'text/html; charset=utf-8',
@@ -38,7 +45,29 @@ function cacheControlFor(relPath) {
   return 'public, max-age=3600'
 }
 
-const server = http.createServer((req, res) => {
+function readBody(req) {
+  return new Promise((resolve) => {
+    const chunks = []
+    req.on('data', (chunk) => chunks.push(chunk))
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+  })
+}
+
+const server = http.createServer(async (req, res) => {
+  if (req.method === 'POST' && testHooks && req.url === '/__test__/sw-build') {
+    const body = await readBody(req)
+    const id = /^[a-f0-9]{1,32}$/.test(body.trim()) ? body.trim() : null
+    if (!id) {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' })
+      res.end('Expected a hex build id')
+      return
+    }
+    swBuildOverride = id
+    res.writeHead(204)
+    res.end()
+    return
+  }
+
   if (!req.url || (req.method !== 'GET' && req.method !== 'HEAD')) {
     res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' })
     res.end('Method not allowed')
@@ -48,7 +77,7 @@ const server = http.createServer((req, res) => {
   const parsed = new URL(req.url, `http://${host}:${port}`)
   const pathname = parsed.pathname
 
-  if (pathname === '/' || pathname === '/web') {
+  if (pathname === '/' || pathname === base.slice(0, -1)) {
     res.writeHead(302, { Location: `${base}${parsed.search}` })
     res.end()
     return
@@ -104,6 +133,17 @@ const server = http.createServer((req, res) => {
   res.writeHead(200, headers)
   if (req.method === 'HEAD') {
     res.end()
+    return
+  }
+  if (relFinal === 'sw.js' && swBuildOverride) {
+    const source = await new Promise((resolve, reject) => {
+      const chunks = []
+      createReadStream(filePath)
+        .on('data', (chunk) => chunks.push(chunk))
+        .on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+        .on('error', reject)
+    })
+    res.end(source.replace(/const BUILD_ID = "[a-f0-9]+"/, `const BUILD_ID = "${swBuildOverride}"`))
     return
   }
   createReadStream(filePath).pipe(res)

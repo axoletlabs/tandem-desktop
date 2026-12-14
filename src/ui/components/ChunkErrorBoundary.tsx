@@ -20,10 +20,19 @@ export class ChunkErrorBoundary extends Component<Props, State> {
     return { failed: true }
   }
 
+  private surface: HTMLElement | null = null
+
+  private takeFocus = (element: HTMLElement | null) => {
+    if (element && element !== this.surface) {
+      this.surface = element
+      element.focus({ preventScroll: true })
+    }
+  }
+
   render() {
     if (this.state.failed) {
       return (
-        <section className="player-surface" role="dialog" aria-modal="true" aria-label={this.props.title} tabIndex={-1}>
+        <section className="player-surface" role="dialog" aria-modal="true" aria-label={this.props.title} tabIndex={-1} ref={this.takeFocus}>
           <div className="player-feedback">
             <Feedback
               kind="error"

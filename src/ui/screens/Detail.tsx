@@ -15,6 +15,7 @@ import { Artwork } from '../components/Artwork'
 import { Feedback } from '../components/Feedback'
 import { Sources } from './Sources'
 import './detail.css'
+import { openSheet } from '../components/sheet'
 
 type DetailState =
   | { status: 'loading' }
@@ -434,7 +435,7 @@ function OverviewSheet({ name, description, onClose }: { name: string; descripti
 
   useEffect(() => {
     const element = dialog.current
-    element?.showModal()
+    openSheet(element)
     return () => element?.close()
   }, [])
 

@@ -2,6 +2,7 @@ import { Check, RefreshCw, X } from 'lucide-react'
 import { useEffect, useId, useRef } from 'react'
 import type { GuestRequest, RoomPhase, RoomSession } from '../../core/room/roomModels'
 import './player.css'
+import { openSheet } from '../components/sheet'
 
 export interface TogetherPanelProps {
   session: RoomSession
@@ -34,7 +35,7 @@ export function TogetherPanel({ session, onClose, onResync, onOpenRoom, onAnswer
 
   useEffect(() => {
     const element = dialog.current
-    element?.showModal()
+    openSheet(element)
     return () => element?.close()
   }, [])
 

@@ -3,6 +3,7 @@ import { useEffect, useId, useRef } from 'react'
 import type { VideoTrack } from '../../core/playback/video'
 import { trackLabel } from './trackLabel'
 import './player.css'
+import { openSheet } from '../components/sheet'
 
 export interface TrackSheetProps {
   kind: 'audio' | 'subtitle'
@@ -34,7 +35,7 @@ export function TrackSheet({ kind, tracks, nativeHls, onSelect, onClose, onAppea
 
   useEffect(() => {
     const element = dialog.current
-    element?.showModal()
+    openSheet(element)
     return () => element?.close()
   }, [])
 

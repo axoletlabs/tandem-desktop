@@ -14,7 +14,7 @@ export default defineConfig({
   retries: 0,
   reporter: [['list']],
   webServer: process.env.TANDEM_WEB_URL ? undefined : {
-    command: `node scripts/serve-web-preview.mjs --port ${port}`,
+    command: `TANDEM_PREVIEW_TEST_HOOKS=1 node scripts/serve-web-preview.mjs --port ${port}`,
     url: `${baseURL}/web/manifest.webmanifest`,
     reuseExistingServer: true,
     timeout: 15_000,

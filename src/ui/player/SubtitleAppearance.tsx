@@ -5,6 +5,7 @@ import { subtitlePresets } from '../../core/playback/subtitles'
 import type { SubtitleStyle } from '../../core/playback/subtitles'
 import './player.css'
 import './subtitlePreview.css'
+import { openSheet } from '../components/sheet'
 
 type SubtitleFont = SubtitleStyle['font']
 type SubtitleWeight = SubtitleStyle['weight']
@@ -106,7 +107,7 @@ export function SubtitleAppearance({ style, onChange, onClose }: SubtitleAppeara
 
   useEffect(() => {
     const element = dialog.current
-    element?.showModal()
+    openSheet(element)
     return () => element?.close()
   }, [])
 

@@ -12,6 +12,7 @@ import { Feedback } from '../components/Feedback'
 import { QrImage } from '../components/QrImage'
 import { randomRoomName, roomOutcomeDetail, rosterStatus } from './togetherHelpers'
 import './together.css'
+import { openSheet } from '../components/sheet'
 
 interface TogetherProps {
   room: WatchRoom
@@ -522,7 +523,7 @@ function RoomQr({ link, caption, onClose }: { link: string; caption: string; onC
 
   useEffect(() => {
     const element = dialog.current
-    element?.showModal()
+    openSheet(element)
     return () => element?.close()
   }, [])
 
