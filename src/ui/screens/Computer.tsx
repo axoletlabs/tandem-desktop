@@ -150,8 +150,9 @@ export function ComputerServerPane({ server }: { server: ComputerServer }) {
                     : 'No code yet.'}
                 </span>
               </span>
-              <span className="settings-value computer-code" aria-label="Pairing code">
-                {info?.code ? spacedCode(info.code) : '—'}
+              {/* The visible label above names it; an aria-label here would hide the digits. */}
+              <span className="settings-value computer-code">
+                {info?.code && expiresIn > 0 ? spacedCode(info.code) : '—'}
               </span>
             </div>
             <button type="button" className="settings-row" disabled={changing} onClick={() => {

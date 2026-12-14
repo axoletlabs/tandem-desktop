@@ -18,6 +18,8 @@ export const computerApi = '/__tandem'
 export const computerTokenKey = 'computer-token'
 const statusTimeoutMs = 5_000
 const streamTimeoutMs = 8_000
+/** Status polls in a row that may go unanswered before the stream is declared lost. */
+const missedPollsBeforeEnd = 3
 
 export interface ComputerBoot {
   version: string
@@ -38,6 +40,7 @@ export interface ComputerLink {
   subscribe(listener: () => void): () => void
   /** Exchanges the six-digit code shown by the computer for a token kept on this phone. */
   pair(code: string): Promise<void>
+  /** Ends the pairing on this phone and, when it can be reached, on the computer. */
   forget(): Promise<void>
   /** Asks the computer whether this phone is still paired. */
   check(): Promise<void>
@@ -103,6 +106,7 @@ export function deviceLabel(userAgent: string = globalThis.navigator?.userAgent 
 
 export const computerUnavailableMessage = 'Pair this phone with your computer first. Open Settings, then Use my computer.'
 export const computerOfflineMessage = 'Your computer stopped responding. Check that Tandem is open on it.'
+export const unknownPhoneMessage = 'This phone is no longer paired with the computer.'
 
 /** A request the computer did not do what was asked for. */
 export class ComputerError extends Error {
@@ -113,6 +117,7 @@ export class ComputerError extends Error {
 }
 
 type Fetcher = (input: string, init?: RequestInit) => Promise<Response>
+type Answer = { status: number; body: unknown }
 
 /** Times a request out without `AbortSignal.any`, which Safari has only since 17.4. */
 function timedSignal(caller: AbortSignal | undefined, timeoutMs: number): { signal: AbortSignal; done: () => void } {
@@ -132,6 +137,12 @@ function timedSignal(caller: AbortSignal | undefined, timeoutMs: number): { sign
   }
 }
 
+function sentenceOf(body: unknown): string | undefined {
+  return typeof body === 'object' && body !== null && typeof (body as { message?: unknown }).message === 'string'
+    ? (body as { message: string }).message
+    : undefined
+}
+
 export interface ComputerOptions {
   fetcher?: Fetcher
   storage?: Preferences
@@ -146,6 +157,9 @@ export interface ComputerOptions {
 export function createComputer(options: ComputerOptions = {}): { link: ComputerLink; engine: TorrentEngine } {
   const fetcher: Fetcher = options.fetcher ?? ((input, init) => globalThis.fetch(input, init))
   const storage: Preferences = options.storage ?? localPreferences
+  // The token lives here for as long as the page does. A browser in private mode may refuse to
+  // keep it, and this visit must still work.
+  let token: string | undefined = storage.get(computerTokenKey) ?? undefined
   let state: ComputerState = { phase: 'checking' }
   const listeners = new Set<() => void>()
   let checking: Promise<void> | undefined
@@ -156,40 +170,89 @@ export function createComputer(options: ComputerOptions = {}): { link: ComputerL
     for (const listener of listeners) listener()
   }
 
-  async function request(path: string, init: RequestInit & { auth?: boolean; timeoutMs?: number } = {}): Promise<Response> {
+  function keep(next: string) {
+    token = next
+    try {
+      storage.set(computerTokenKey, next)
+    } catch {
+      // Kept in memory all the same.
+    }
+  }
+
+  function forgetToken() {
+    token = undefined
+    try {
+      storage.remove(computerTokenKey)
+    } catch {
+      // Nothing left to lose.
+    }
+  }
+
+  async function request(path: string, init: RequestInit & { auth?: boolean; timeoutMs?: number } = {}): Promise<Answer> {
     const timed = timedSignal(init.signal ?? undefined, init.timeoutMs ?? statusTimeoutMs)
     const headers = new Headers(init.headers)
-    const token = storage.get(computerTokenKey)
     if (init.auth !== false && token) headers.set('Authorization', `Bearer ${token}`)
     if (init.method && init.method !== 'GET') headers.set('Content-Type', 'application/json')
-    let response: Response
     try {
-      response = await fetcher(`${computerApi}${path}`, { ...init, headers, signal: timed.signal, credentials: 'omit' })
+      const response = await fetcher(`${computerApi}${path}`, { ...init, headers, signal: timed.signal, credentials: 'omit' })
+      // Read while the timeout still runs: a body that stalls after its headers must not hang.
+      const text = await response.text()
+      let body: unknown
+      try {
+        body = text ? JSON.parse(text) : undefined
+      } catch {
+        body = undefined
+      }
+      return { status: response.status, body }
     } catch {
       if (init.signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
       throw new ComputerError(computerOfflineMessage, 'offline')
     } finally {
       timed.done()
     }
-    if (response.status === 401) throw new ComputerError('This phone is no longer paired with the computer.', 'unpaired')
-    if (!response.ok) {
-      const body = await response.json().catch(() => undefined) as { message?: unknown } | undefined
-      throw new ComputerError(typeof body?.message === 'string' ? body.message : 'The computer refused the request.', 'rejected')
+  }
+
+  /** A request's JSON body, or one of the three states the phone can act on. */
+  async function ask(path: string, init: RequestInit & { auth?: boolean; timeoutMs?: number } = {}): Promise<Record<string, unknown>> {
+    const answer = await request(path, init)
+    if (answer.status === 401) {
+      // The computer no longer knows this phone. Its token is worth nothing and is not kept.
+      forgetToken()
+      set({ phase: 'unpaired', version: state.version, name: state.name })
+      throw new ComputerError(unknownPhoneMessage, 'unpaired')
     }
-    return response
+    if (answer.status < 200 || answer.status >= 300) {
+      throw new ComputerError(sentenceOf(answer.body) ?? 'The computer refused the request.', 'rejected')
+    }
+    return typeof answer.body === 'object' && answer.body !== null ? answer.body as Record<string, unknown> : {}
   }
 
   function check(): Promise<void> {
     if (checking) return checking
     const attempt = (async () => {
       try {
-        const body = await (await request('/status')).json() as { version?: unknown; computer?: unknown; paired?: unknown }
+        const body = await ask('/status')
         const version = typeof body.version === 'string' ? body.version : undefined
         const name = typeof body.computer === 'string' && body.computer ? body.computer : undefined
         set(body.paired === true ? { phase: 'paired', version, name } : { phase: 'unpaired', version, name })
       } catch (error) {
         if (!(error instanceof ComputerError)) throw error
-        set(error.kind === 'unpaired' ? { phase: 'unpaired' } : { phase: 'offline', version: state.version, name: state.name })
+        if (error.kind !== 'unpaired') {
+          set({ phase: 'offline', version: state.version, name: state.name })
+          return
+        }
+        // A token from an earlier visit is no longer known. Without one the computer still says
+        // who it is.
+        try {
+          const body = await ask('/status')
+          set({
+            phase: 'unpaired',
+            version: typeof body.version === 'string' ? body.version : undefined,
+            name: typeof body.computer === 'string' && body.computer ? body.computer : undefined,
+          })
+        } catch {
+          set({ phase: 'unpaired', version: state.version, name: state.name })
+        }
       }
     })().finally(() => { checking = undefined })
     checking = attempt
@@ -208,43 +271,42 @@ export function createComputer(options: ComputerOptions = {}): { link: ComputerL
       return () => { listeners.delete(listener) }
     },
     async pair(code) {
-      const response = await request('/pair', {
+      const body = await ask('/pair', {
         auth: false,
         method: 'POST',
         body: JSON.stringify({ code: pairingCodeDigits(code), name: deviceLabel() }),
       })
-      const body = await response.json() as { token?: unknown; computer?: unknown }
       if (typeof body.token !== 'string' || !body.token) throw new ComputerError('The computer did not accept the code.', 'rejected')
-      storage.set(computerTokenKey, body.token)
+      keep(body.token)
       set({
         phase: 'paired',
         version: computerBoot()?.version,
         name: typeof body.computer === 'string' && body.computer ? body.computer : undefined,
       })
     },
-    forget() {
-      storage.remove(computerTokenKey)
+    async forget() {
+      // The computer forgets this phone too when it can be reached; either way this phone lets go.
+      if (token) await request('/pair', { method: 'DELETE' }).catch(() => undefined)
+      forgetToken()
       set({ phase: 'unpaired', version: state.version, name: state.name })
-      return Promise.resolve()
     },
     check,
   }
 
   async function start(requested: Parameters<TorrentEngine['start']>[0], signal?: AbortSignal): Promise<TorrentHandle> {
+    if (state.phase === 'offline') throw new Error(computerOfflineMessage)
     if (state.phase !== 'paired') throw new Error(computerUnavailableMessage)
     let started: { id?: unknown; url?: unknown; fileIdx?: unknown }
     try {
-      const response = await request('/streams', {
+      started = await ask('/streams', {
         method: 'POST',
         // Metadata can take a minute on the computer; only the caller may give up.
         timeoutMs: 10 * 60_000,
         signal,
         body: JSON.stringify({ magnet: magnetFor(requested), fileIdx: requested.fileIdx ?? null, filename: requested.filename ?? null }),
       })
-      started = await response.json() as typeof started
     } catch (error) {
       if (error instanceof ComputerError && error.kind === 'offline') noteFailure()
-      if (error instanceof ComputerError && error.kind === 'unpaired') set({ phase: 'unpaired' })
       throw error
     }
     if (typeof started.id !== 'string' || typeof started.url !== 'string') {
@@ -257,20 +319,32 @@ export function createComputer(options: ComputerOptions = {}): { link: ComputerL
     }
   }
 
+  /** The engine reports progress 0..1; a lost stream has none. */
+  const lost = (message: string): TorrentStatus => ({ phase: 'error', progress: 0, downloadBytesPerSecond: 0, peers: 0, message })
+  let missed = 0
+
   async function status(id: string): Promise<TorrentStatus> {
     try {
-      const body = await (await request(`/streams/${encodeURIComponent(id)}`, { timeoutMs: streamTimeoutMs })).json() as { status?: TorrentStatus }
-      if (!body.status || typeof body.status.phase !== 'string') throw new ComputerError('The computer sent an unknown stream status.', 'rejected')
-      return body.status
+      const body = await ask(`/streams/${encodeURIComponent(id)}`, { timeoutMs: streamTimeoutMs })
+      const status = body.status as TorrentStatus | undefined
+      if (!status || typeof status.phase !== 'string') throw new ComputerError('The computer sent an unknown stream status.', 'rejected')
+      missed = 0
+      return status
     } catch (error) {
-      if (error instanceof ComputerError && error.kind !== 'rejected') {
-        noteFailure()
-        throw error
+      if (error instanceof ComputerError && error.kind === 'offline') {
+        // The player asks once a second and would go on asking a dead computer forever without
+        // a word. Give a hiccup two more seconds before the stream is declared lost.
+        missed += 1
+        if (missed < missedPollsBeforeEnd) {
+          noteFailure()
+          throw error
+        }
       }
-      // The computer refused or ended this stream. An error status makes the player say so and
-      // stop asking, where a thrown error would be swallowed and polled again.
-      const message = error instanceof ComputerError ? error.message : computerOfflineMessage
-      return { phase: 'error', progress: 0, downloadBytesPerSecond: 0, peers: 0, message }
+      // Anything else is final: the computer refused or ended the stream, or forgot this phone.
+      // An error status makes the player say so and stop asking, where a thrown error would be
+      // swallowed and polled again.
+      missed = 0
+      return lost(error instanceof ComputerError ? error.message : computerOfflineMessage)
     }
   }
 

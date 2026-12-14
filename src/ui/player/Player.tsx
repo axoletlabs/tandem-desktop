@@ -23,6 +23,7 @@ import type { WebKitVideoElement } from '../../native/webCapabilities'
 import { Feedback } from '../components/Feedback'
 import { Sources } from '../screens/Sources'
 import { torrentsAvailable } from '../useTorrentsAvailable'
+import { computerOfflineMessage, computerUnavailableMessage } from '../../native/computer'
 import { startupRetry, startupStatus } from './startupStatus'
 import { PlayerChrome } from './PlayerChrome'
 import { SubtitleAppearance } from './SubtitleAppearance'
@@ -137,7 +138,9 @@ export function Player(props: PlayerProps) {
       const status = await native.engine.status(id).catch(() => undefined)
       if (abort.signal.aborted || torrent?.id !== id) return
       if (status?.phase === 'error') {
-        setError('The torrent stopped. Try another source.')
+        // Through a computer, the status says what became of the stream: the phone was forgotten,
+        // or the computer fell silent.
+        setError(native.computer && status.message ? status.message : 'The torrent stopped. Try another source.')
         stopTorrent()
         return
       }
@@ -159,7 +162,9 @@ export function Player(props: PlayerProps) {
           : []
         if (source.kind === 'torrent') {
           if (!torrentsAvailable()) {
-            throw new Error('Torrent streams play in Tandem for Windows or Android.')
+            throw new Error(native.computer
+              ? (native.computer.getState().phase === 'offline' ? computerOfflineMessage : computerUnavailableMessage)
+              : 'Torrent streams play in Tandem for Windows or Android.')
           }
           torrent = await native.engine.start(source.request, abort.signal)
           if (abort.signal.aborted) {
