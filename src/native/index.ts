@@ -1,6 +1,15 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { browserAdapter } from './browser'
+import { computerBoot } from './computer'
+import { computerServedAdapter } from './computerServed'
 import { tauriAdapter } from './tauri'
 import type { NativeAdapter } from './types'
 
-export const native: NativeAdapter = isTauri() ? tauriAdapter() : browserAdapter(import.meta.env.DEV)
+function selectAdapter(): NativeAdapter {
+  if (isTauri()) return tauriAdapter()
+  // The desktop app serves this bundle to phones over HTTP; its server marks the page first.
+  if (computerBoot()) return computerServedAdapter()
+  return browserAdapter(import.meta.env.DEV)
+}
+
+export const native: NativeAdapter = selectAdapter()

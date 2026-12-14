@@ -12,10 +12,12 @@ import { desktopCredentials } from './credentials'
 import { desktopLinks } from './externalLinks'
 import { catalogCache } from './catalogCache'
 import { desktopUpdates } from './updates'
+import { tauriComputerServer } from './computerServer'
 
 export function tauriAdapter(): NativeAdapter {
   const telemetry = desktopTelemetry()
   return {
+    computerServer: tauriComputerServer,
     capabilities: {
       platform: 'desktop',
       coldStartToDiscover: true,
