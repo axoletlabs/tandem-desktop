@@ -34,6 +34,8 @@ const forbidden = [
   'computer_info',
   'computer_new_code',
   'computer_forget_phones',
+  // The computer server's API: the HTTPS site never talks to a computer.
+  '/__tandem',
 ]
 
 const textExtensions = new Set(['.js', '.mjs', '.css', '.html', '.json', '.webmanifest', '.txt'])
