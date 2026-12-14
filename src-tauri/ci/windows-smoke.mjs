@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import manifest from '../../package.json' with { type: 'json' }
 import { spawn, execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -262,7 +263,9 @@ try {
   await click('button[aria-controls="settings-panel-updates"]')
   await click('section[aria-labelledby="settings-updates"] button')
   await until(() => evaluate('return document.querySelector("#settings-panel-updates [role=status]")?.textContent === "Tandem is up to date."'),
-    'The updater did not reject the older CI release')
+    'The updater did not confirm the installed release is current')
+  assert.equal(await evaluate('return document.querySelector("#settings-panel-updates .settings-value").textContent'), manifest.version)
+  await capture('updates-current')
   assert.equal(await evaluate(`return (async () => {
     const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args)
     if (await invoke('stremio_credential_read') !== null) return false
