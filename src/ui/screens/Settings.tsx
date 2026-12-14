@@ -319,7 +319,7 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
             <div className="inset">
               <div className="settings-row">
                 <span className="settings-brand"><img src="/tandem.png" width="28" height="28" alt="" />Tandem</span>
-                <span className="settings-value">MIT licensed, will be open sourced</span>
+                <span className="settings-value">Open source under the MIT License</span>
               </div>
               <div className="settings-row">
                 <span>Android reference</span>
