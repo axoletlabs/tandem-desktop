@@ -92,6 +92,16 @@ async function openComputerSettings(page: Page, computer: FakeComputer) {
 
 const wrongCode = (code: string) => (code === '000000' ? '999999' : '000000')
 
+async function playerBack(page: Page) {
+  const player = page.getByRole('dialog', { name: 'Player', exact: true })
+  // The controls hide while a video plays, and a starving one still counts as playing. A pointer
+  // move brings them back, as it does for a person; a tap does the same on a phone.
+  await page.mouse.move(30, 220)
+  await page.mouse.move(110, 260)
+  await player.getByRole('button', { name: 'Back', exact: true }).click()
+  await expect(player).toHaveCount(0)
+}
+
 async function pair(page: Page, computer: FakeComputer) {
   const pane = await openComputerSettings(page, computer)
   await expect(pane.getByRole('status')).toHaveText('Not paired')
@@ -142,12 +152,18 @@ test.describe('Use my computer', () => {
       const pairings = computer.calls.filter((call) => call.path === '/__tandem/pair')
       const sent = (call: ComputerCall) => call.body as { code?: string; name?: string } | undefined
       expect(pairings.map((call) => sent(call)?.code)).toEqual([wrongCode(computer.code), computer.code])
-      // The phone names itself after its browser only: a model or platform word, never a host.
-      for (const pairing of pairings) expect(sent(pairing)?.name).toMatch(/^(iPhone|Windows|Mac|Linux|Phone)$/)
+      // The phone names itself after its browser only: the model on an iPhone, the platform
+      // word where the browser's own line has no model, never a host name.
+      for (const pairing of pairings) {
+        expect(sent(pairing)?.name).toBe(testInfo.project.name.startsWith('webkit') ? 'iPhone' : 'Linux')
+      }
       expect(computer.phones).toHaveLength(1)
 
-      // A reload keeps the pairing, and the torrent row turns playable on its own.
+      // The page itself keeps the pairing, so it survives loading the page again from the computer.
       await goHome(page, computer)
+      await page.reload()
+      await expect(page.getByRole('heading', { level: 1, name: 'Discover' })).toBeVisible()
+      expect(computer.pages).toBe(2)
       sources = await openSources(page)
       await expect(torrentRow).not.toHaveAttribute('aria-disabled', { timeout: 10_000 })
       await expect(torrentRow).not.toContainText('Pair your computer')
@@ -164,10 +180,9 @@ test.describe('Use my computer', () => {
       // Its status is read while the player is open, and the video bytes come from the computer.
       await expect.poll(() => [...computer.streams.values()][0]?.polls ?? 0).toBeGreaterThanOrEqual(2)
       await expect.poll(() => computer.media.bytes).toBeGreaterThan(100_000)
-      expect(computer.media.requests).toBeGreaterThan(0)
 
       // Leaving the player ends the stream on the computer.
-      await page.getByRole('dialog', { name: 'Player', exact: true }).getByRole('button', { name: 'Back', exact: true }).click()
+      await playerBack(page)
       await expect.poll(() => computer.stopped.length).toBe(1)
       expect(computer.streams.size).toBe(0)
     } finally {
@@ -175,34 +190,37 @@ test.describe('Use my computer', () => {
     }
   })
 
-  test('a computer that stops answering is named, and direct sources still play', async ({ page }, testInfo) => {
+  test('a computer that falls silent, or forgets the phone, mid-play is named; direct sources still play', async ({ page }, testInfo) => {
     test.skip(!projects.includes(testInfo.project.name), 'Use my computer runs once per engine')
     const computer = await startComputer()
+    const forgotten = 'This phone is no longer paired with the computer.'
+    const streamPoll = /^\/__tandem\/streams\/[0-9a-f]{32}$/
     try {
       await stubCatalogs(page)
       await goHome(page, computer)
       await pair(page, computer)
-      computer.setSleeping(true)
-      const before = computer.calls.length
 
-      // The phone notices when it asks, and says so in one sentence.
+      // Mid-play, a computer that stops answering ends the stream with its sentence, after a
+      // few unanswered seconds, and the player stops asking.
       await goHome(page, computer)
       let sources = await openSources(page)
       const torrentRow = sources.getByRole('button', { name: /Torrentio · Torrent/ })
       await torrentRow.click()
-      await expect(page.getByText(offline)).toBeVisible()
-      // It tried the computer for the stream, then asked whether the computer was still there.
-      // A browser may resend a request whose connection was cut before any answer, so runs of
-      // the same call count once.
-      const attempts = () => {
-        const all = computer.calls.slice(before).map((call) => `${call.method} ${call.path}`)
-        return all.filter((entry, index) => all[index - 1] !== entry).slice(0, 2)
-      }
-      await expect.poll(attempts).toEqual(['POST /__tandem/streams', 'GET /__tandem/status'])
+      await playing(page, /\/__tandem\/streams\/[0-9a-f]{32}\/media$/)
+      const silentFrom = computer.calls.length
+      computer.setSleeping(true)
+      await expect(page.getByText(offline)).toBeVisible({ timeout: 20_000 })
+      const since = () => computer.calls.slice(silentFrom)
+      expect(since().filter((call) => call.method === 'GET' && streamPoll.test(call.path)).length).toBeGreaterThanOrEqual(3)
+      expect(since().filter((call) => call.path === '/__tandem/status').length).toBeGreaterThanOrEqual(1)
+      // Leaving the stream is the last thing it asks; then nothing, once a second, any more.
+      await page.waitForTimeout(600)
+      const settled = computer.calls.length
+      await page.waitForTimeout(2500)
+      expect(computer.calls.length).toBe(settled)
+      await playerBack(page)
 
-      // From then on the sheet falls back without a tap.
-      await page.getByRole('dialog', { name: 'Player', exact: true }).getByRole('button', { name: 'Back', exact: true }).click()
-      await expect(page.getByRole('heading', { level: 1, name: 'Solar Drift' })).toBeVisible()
+      // The sheet falls back without a tap, and a tap says the same.
       await goHome(page, computer)
       sources = await openSources(page)
       await expect(torrentRow).toHaveAttribute('aria-disabled', 'true')
@@ -217,12 +235,28 @@ test.describe('Use my computer', () => {
       await pane.getByRole('button', { name: 'Try again' }).click()
       await expect(pane.getByRole('status')).toHaveText('Paired')
 
-      // A direct source never needed the computer.
+      // Mid-play, a phone the computer forgot is told at once, and lets go of its token.
       await goHome(page, computer)
+      sources = await openSources(page)
+      await torrentRow.click()
+      await playing(page, /\/__tandem\/streams\/[0-9a-f]{32}\/media$/)
+      computer.forgetPhones()
+      await expect(page.getByText(forgotten)).toBeVisible({ timeout: 20_000 })
+      await playerBack(page)
+      const afterForget = computer.calls.length
+      const pairPane = await openComputerSettings(page, computer)
+      await expect(pairPane.getByRole('status')).toHaveText('Not paired')
+      await expect(pairPane.getByLabel('Pairing code')).toBeVisible()
+      expect(computer.calls.slice(afterForget).every((call) => call.token === undefined)).toBe(true)
+
+      // A direct source never needed the computer: it starts no stream there. (The two streams
+      // above stay in this stand-in; the real server sweeps a stream nobody asks about.)
+      await goHome(page, computer)
+      const open = computer.streams.size
       sources = await openSources(page)
       await sources.getByRole('button', { name: /Debrid\+ · Direct stream/ }).click()
       await playing(page, /media\.example\.test\/dusk\.mp4$/)
-      expect(computer.streams.size).toBe(0)
+      expect(computer.streams.size).toBe(open)
     } finally {
       await computer.close()
     }

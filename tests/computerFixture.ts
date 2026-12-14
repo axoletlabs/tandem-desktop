@@ -37,6 +37,8 @@ export interface FakeComputer {
   pages: number
   /** Drop every `/__tandem` connection at once, as a computer with the app closed does. */
   setSleeping: (sleeping: boolean) => void
+  /** "Forget all phones" on the desktop: every token stops working at once. */
+  forgetPhones: () => void
   close: () => Promise<void>
 }
 
@@ -77,6 +79,7 @@ export async function startComputer(options: { bundle?: string } = {}): Promise<
     media: { requests: 0, bytes: 0 },
     pages: 0,
     setSleeping: () => {},
+    forgetPhones: () => {},
     close: async () => {},
   }
   let sleeping = false
@@ -193,6 +196,7 @@ export async function startComputer(options: { bundle?: string } = {}): Promise<
   })
   computer.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
   computer.setSleeping = (value) => { sleeping = value }
+  computer.forgetPhones = () => { computer.phones.length = 0 }
   computer.close = () => new Promise<void>((resolve) => {
     server.closeAllConnections()
     server.close(() => resolve())

@@ -1,0 +1,52 @@
+<!doctype html>
+<!--
+  The desktop half of "Use my computer", mounted on its own for tests/computer.desktop.spec.ts:
+  the real Settings pane with a stand-in server. Inside the Windows app the pane is driven by
+  Tauri commands, which no suite here can call; the stand-in answers the same five calls and
+  emits the same change event. Served by the Vite dev server like the app itself.
+-->
+<html lang="en">
+<head><meta charset="utf-8"><title>Use my computer pane</title></head>
+<body><div id="root"></div>
+<script type="module">
+  import React from 'react'
+  import { createRoot } from 'react-dom/client'
+  import '/src/ui/styles.css'
+  import '/src/ui/screens/settings.css'
+  import '/src/ui/screens/collection.css'
+  import { ComputerServerPane } from '/src/ui/screens/Computer.tsx'
+
+  const listeners = new Set()
+  const emit = () => { for (const listener of listeners) listener() }
+  let info = { running: false, phones: [] }
+  let failNextStart = false
+  const server = {
+    start: async () => {
+      if (failNextStart) {
+        failNextStart = false
+        throw new Error('Could not start the computer server. Try again.')
+      }
+      info = { running: true, url: 'http://192.168.1.50:8988/', address: '192.168.1.50', port: 8988, code: '123456', codeExpiresInSeconds: 600, phones: [] }
+      emit()
+      return info
+    },
+    stop: async () => { info = { running: false, phones: [] }; emit() },
+    info: async () => info,
+    newCode: async () => { info = { ...info, code: '654321' }; emit(); return info },
+    forgetPhones: async () => { info = { ...info, phones: [] }; emit(); return info },
+    subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+  }
+  // A phone paired while the pane is open, as the computer-changed event reports.
+  window.pair = (name, pairedAt = Date.now()) => { info = { ...info, phones: [{ name, pairedAt }] }; emit() }
+  // The next start fails, as it does when the port cannot be had.
+  window.failNextStart = () => { failNextStart = true }
+  // The code ran out, as it does after ten minutes.
+  window.expire = () => { info = { ...info, codeExpiresInSeconds: 0 }; emit() }
+
+  createRoot(document.getElementById('root')).render(React.createElement('section',
+    { id: 'settings-panel-computer', 'aria-labelledby': 'settings-computer', className: 'settings-pane' },
+    React.createElement('h2', { id: 'settings-computer' }, 'Use my computer'),
+    React.createElement(ComputerServerPane, { server })))
+</script>
+</body>
+</html>
