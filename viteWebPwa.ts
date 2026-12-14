@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import type { Plugin } from 'vite'
 
 export interface WebManifestIcon {
@@ -24,6 +26,44 @@ export interface WebManifest {
 export function normalizeWebBase(raw: string): string {
   const withLead = raw.startsWith('/') ? raw : `/${raw}`
   return withLead.endsWith('/') ? withLead : `${withLead}/`
+}
+
+/** The unicode-range Google Fonts, Fontsource and others publish for "latin". */
+export const latinRange = 'U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD'
+
+const latinWeights: ReadonlyArray<{ file: string; weight: number }> = [
+  { file: 'inter_regular', weight: 400 },
+  { file: 'inter_medium', weight: 500 },
+  { file: 'inter_semibold', weight: 600 },
+  { file: 'inter_bold', weight: 700 },
+]
+
+export interface LatinFontAsset {
+  fileName: string
+  source: Buffer
+  weight: number
+}
+
+/**
+ * The Latin Inter subsets (see scripts/subset-inter.py), about 31 kB each against 116 kB for the
+ * full files. The web build loads these first and falls back to the full faces by unicode-range.
+ */
+export function latinInterAssets(root = process.cwd()): LatinFontAsset[] {
+  return latinWeights.map(({ file, weight }) => {
+    const source = readFileSync(path.resolve(root, 'src/ui/assets/fonts-latin', `${file}.latin.woff2`))
+    const hash = createHash('sha256').update(source).digest('hex').slice(0, 8)
+    return { fileName: `assets/${file}.latin-${hash}.woff2`, source, weight }
+  })
+}
+
+/** One stylesheet with the Latin faces; it is linked after the main stylesheet so it wins for its range. */
+export function latinInterStylesheet(root = process.cwd()): { fileName: string; source: string } {
+  const faces = latinInterAssets(root).map((asset) =>
+    `@font-face{font-family:Inter;font-style:normal;font-weight:${asset.weight};font-display:swap;`
+    + `src:url(${path.basename(asset.fileName)}) format("woff2");unicode-range:${latinRange}}`)
+  const source = `/* Inter Latin subsets; the full Inter faces in the main stylesheet cover every other script. */\n${faces.join('\n')}\n`
+  const hash = createHash('sha256').update(source).digest('hex').slice(0, 8)
+  return { fileName: `assets/inter-latin-${hash}.css`, source }
 }
 
 export function buildWebManifest(rawBase: string): WebManifest {
@@ -213,8 +253,9 @@ self.addEventListener('fetch', (event) => {
 `
 }
 
-export function viteWebPwa(rawBase: string): Plugin {
+export function viteWebPwa(rawBase: string, options: { root?: string } = {}): Plugin {
   const base = normalizeWebBase(rawBase)
+  const root = options.root ?? process.cwd()
   const csp = [
     "default-src 'self'",
     "script-src 'self'",
@@ -235,7 +276,15 @@ export function viteWebPwa(rawBase: string): Plugin {
     transformIndexHtml(html) {
       const viewportTag = '<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />'
       // The policy meta goes in before any script or stylesheet tag so it covers every resource.
+      // Inter is display-swapped: its preloads yield bandwidth to the entry script on slow links
+      // without holding first paint, and still arrive with the shell on fast ones. Font hrefs are
+      // Vite asset placeholders at this point, so the full-font preloads are replaced wholesale.
+      const latin = latinInterAssets(root)
+      const preload = [latin[0], latin[2]].filter((asset): asset is LatinFontAsset => asset !== undefined)
+        .map((asset) => `<link rel="preload" href="${base}${asset.fileName}" as="font" type="font/woff2" crossorigin fetchpriority="low" />`)
+        .join('\n    ')
       const policyFirst = html
+        .replace(/(?:<link rel="preload" href="[^"]+" as="font" type="font\/woff2" crossorigin \/>\s*)+/, `${preload}\n    `)
         .replace(
           /<meta name="viewport" content="[^"]*"\s*\/?>/,
           `${viewportTag}\n    <meta http-equiv="Content-Security-Policy" content="${csp}" />`,
@@ -243,6 +292,9 @@ export function viteWebPwa(rawBase: string): Plugin {
       if (policyFirst === html || !policyFirst.includes('Content-Security-Policy')) {
         throw new Error('index.html has no viewport meta tag to anchor the web build meta tags to')
       }
+      // The Latin faces come after the main stylesheet so they win for their range; a title in
+      // another script still resolves to the full Inter faces declared there.
+      const faces = latinInterStylesheet(root)
       return policyFirst.replace(
         '</head>',
         [
@@ -252,6 +304,7 @@ export function viteWebPwa(rawBase: string): Plugin {
           '    <meta name="apple-mobile-web-app-title" content="Tandem" />',
           `    <link rel="apple-touch-icon" sizes="180x180" href="${base}icons/apple-touch-icon.png" />`,
           `    <link rel="manifest" href="${base}manifest.webmanifest" />`,
+          `    <link rel="stylesheet" href="${base}${faces.fileName}" />`,
           '  </head>',
         ].join('\n'),
       )
@@ -261,18 +314,27 @@ export function viteWebPwa(rawBase: string): Plugin {
       const manifestJson = `${JSON.stringify(manifest, null, 2)}\n`
       const offlineHtml = buildOfflineHtml(base)
 
-      const emittedFiles = Object.keys(bundle).sort()
+      const latin = latinInterAssets(root)
+      const faces = latinInterStylesheet(root)
+      for (const asset of latin) this.emitFile({ type: 'asset', fileName: asset.fileName, source: asset.source })
+      this.emitFile({ type: 'asset', fileName: faces.fileName, source: faces.source })
+      const extra = new Map<string, Buffer>([...latin.map((asset) => [asset.fileName, asset.source] as const), [faces.fileName, Buffer.from(faces.source)] as const])
+
+      const emittedFiles = [...Object.keys(bundle), ...extra.keys()].sort()
       const buildId = createHash('sha256')
       for (const fileName of emittedFiles) {
         const entry = bundle[fileName]
         buildId.update(fileName)
         if (entry?.type === 'chunk') buildId.update(entry.code)
         else if (entry?.type === 'asset') buildId.update(entry.source)
+        else buildId.update(extra.get(fileName) ?? '')
       }
-      // Precache every JS/CSS/font asset (hls.js included) so a deploy that replaces the
-      // service worker can never leave a running page without a chunk it has not loaded yet.
+      // Precache every JS and CSS chunk plus the Latin Inter subsets (hls.js included) so a deploy
+      // that replaces the service worker can never leave a running page without a chunk it needs.
+      // The full Inter files are cached on first use only, when a title needs another script.
       const shellAssets = emittedFiles
-        .filter((fileName) => fileName.startsWith('assets/') && /\.(?:js|css|woff2)$/.test(fileName))
+        .filter((fileName) => fileName.startsWith('assets/')
+          && (/\.(?:js|css)$/.test(fileName) || /\.latin-[a-f0-9]+\.woff2$/.test(fileName)))
         .map((fileName) => `${base}${fileName}`)
 
       const precacheUrls = [

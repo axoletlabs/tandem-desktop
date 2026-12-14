@@ -84,11 +84,23 @@ for (const entry of precacheUrls) {
     process.exit(1)
   }
 }
+// Every script and stylesheet must be precached, and so must the Latin Inter subsets. The full
+// Inter files are fetched on first use only, when a title needs another script.
 for (const rel of relSet) {
-  if (/^assets\/.+\.(?:js|css|woff2)$/.test(rel) && !precacheSet.has(scopePath + rel)) {
+  const required = /^assets\/.+\.(?:js|css)$/.test(rel) || /^assets\/.+\.latin-[a-f0-9]+\.woff2$/.test(rel)
+  if (required && !precacheSet.has(scopePath + rel)) {
     console.error(`Web bundle check failed — asset not precached by sw.js: ${rel}`)
     process.exit(1)
   }
+}
+const html = readFileSync(path.join(distDir, 'index.html'), 'utf8')
+if (!/rel="stylesheet" href="[^"]*assets\/inter-latin-[a-f0-9]+\.css"/.test(html)) {
+  console.error('Web bundle check failed — index.html does not link the Latin Inter stylesheet')
+  process.exit(1)
+}
+if (/rel="preload" href="[^"]*assets\/inter_(?:regular|medium|semibold|bold)-[A-Za-z0-9_-]+\.woff2"/.test(html)) {
+  console.error('Web bundle check failed — index.html preloads a full Inter file instead of the Latin subset')
+  process.exit(1)
 }
 const violations = []
 let totalRaw = 0

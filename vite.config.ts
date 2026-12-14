@@ -49,7 +49,7 @@ export default defineConfig(({ mode }) => {
       host: '127.0.0.1',
       port: 1420,
       strictPort: true,
-      watch: { ignored: ['**/captures/**', '**/test-results/**', '**/playwright-report/**', '**/.tool-cache/**'] },
+      watch: { ignored: ['**/captures/**', '**/test-results/**', '**/playwright-report/**', '**/.tool-cache/**', '**/dist-web/**'] },
       proxy: Object.fromEntries(Object.entries(addonOrigins).map(([name, origin]) => {
         const prefix = `/_addons/${name}`
         return [`^${prefix}/`, {

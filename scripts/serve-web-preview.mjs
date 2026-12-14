@@ -2,6 +2,7 @@
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
+import { createGzip } from 'node:zlib'
 
 const args = process.argv.slice(2)
 function flagValue(name, fallback) {
@@ -43,6 +44,32 @@ function cacheControlFor(relPath) {
     return 'public, max-age=31536000, immutable'
   }
   return 'public, max-age=3600'
+}
+
+const compressible = new Set(['.html', '.js', '.mjs', '.css', '.json', '.webmanifest', '.svg', '.txt'])
+const compressedCache = new Map()
+
+/** gzip text responses in memory (keyed by path and mtime), like the production host does. */
+function readGzipped(filePath) {
+  const mtimeMs = statSync(filePath).mtimeMs
+  const cached = compressedCache.get(filePath)
+  if (cached && cached.mtimeMs === mtimeMs) return cached.buffer
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    createReadStream(filePath)
+      .pipe(createGzip({ level: 9 }))
+      .on('data', (chunk) => chunks.push(chunk))
+      .on('end', () => {
+        const buffer = Buffer.concat(chunks)
+        compressedCache.set(filePath, { mtimeMs, buffer })
+        resolve(buffer)
+      })
+      .on('error', reject)
+  })
+}
+
+function acceptsGzip(req) {
+  return /\bgzip\b/.test(req.headers['accept-encoding'] ?? '')
 }
 
 function readBody(req) {
@@ -121,12 +148,15 @@ const server = http.createServer(async (req, res) => {
 
   const relFinal = path.relative(distDir, filePath).split(path.sep).join('/')
   const ext = path.extname(filePath).toLowerCase()
+  const gzip = compressible.has(ext) && acceptsGzip(req)
+  const swOverride = relFinal === 'sw.js' && swBuildOverride
   const headers = {
     'Content-Type': mimeTypes[ext] ?? 'application/octet-stream',
     'Cache-Control': cacheControlFor(relFinal),
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
+    ...(gzip ? { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' } : {}),
   }
   if (relFinal === 'sw.js') headers['Service-Worker-Allowed'] = base
 
@@ -135,7 +165,7 @@ const server = http.createServer(async (req, res) => {
     res.end()
     return
   }
-  if (relFinal === 'sw.js' && swBuildOverride) {
+  if (swOverride) {
     const source = await new Promise((resolve, reject) => {
       const chunks = []
       createReadStream(filePath)
@@ -143,7 +173,17 @@ const server = http.createServer(async (req, res) => {
         .on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
         .on('error', reject)
     })
-    res.end(source.replace(/const BUILD_ID = "[a-f0-9]+"/, `const BUILD_ID = "${swBuildOverride}"`))
+    const body = Buffer.from(source.replace(/const BUILD_ID = "[a-f0-9]+"/, `const BUILD_ID = "${swBuildOverride}"`))
+    res.end(gzip ? await new Promise((resolve, reject) => {
+      const chunks = []
+      const stream = createGzip({ level: 9 })
+      stream.on('data', (chunk) => chunks.push(chunk)).on('end', () => resolve(Buffer.concat(chunks))).on('error', reject)
+      stream.end(body)
+    }) : body)
+    return
+  }
+  if (gzip) {
+    res.end(await readGzipped(filePath))
     return
   }
   createReadStream(filePath).pipe(res)

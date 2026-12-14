@@ -54,8 +54,10 @@ Run `pnpm typecheck`, `pnpm lint`, `pnpm test`, and `pnpm build` for the fronten
 - Playback is direct HTTP(S), HLS (native on Safari, hls.js elsewhere) and debrid links that arrive as direct URLs. Torrent rows stay visible and are marked "Needs desktop app".
 - Together joins rooms as a guest from `web/#/join/CODE` or `?code=CODE`. Hosting needs the Windows or Android app.
 - `pnpm test:web` runs the WebKit and Chromium suite in `tests/web.spec.ts` against `dist-web/`. Install the browsers into the ignored tool cache first: `PLAYWRIGHT_BROWSERS_PATH=.tool-cache/playwright pnpm exec playwright install --with-deps chromium webkit`.
-- `node scripts/serve-web-preview.mjs --port 4178` serves a build at `http://127.0.0.1:4178/web/` with the production cache headers.
+- `node scripts/serve-web-preview.mjs --port 4178` serves a build at `http://127.0.0.1:4178/web/` with gzip and the production cache headers.
 - Web telemetry is off until the events endpoint accepts `platform: "web"` and answers the CORS preflight. Set `VITE_WEB_TELEMETRY=1` at build time to turn it on.
+
+`docs/web-app.md` lists what is verified, the measured sizes and what still needs a real iPhone.
 
 ## Windows video runtime
 

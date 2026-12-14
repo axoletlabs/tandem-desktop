@@ -311,10 +311,18 @@ test.describe('mocked catalogs, playback and guest rooms', () => {
         cls: diag.__cls,
         clsSources: diag.__clsSources,
         trending: [...document.querySelectorAll('section.rail:first-of-type .poster-name')].map((node) => node.textContent),
+        fonts: [...new Set(performance.getEntriesByType('resource')
+          .filter((entry) => entry.name.endsWith('.woff2'))
+          .map((entry) => entry.name.split('/').pop() ?? ''))],
+        inter: document.fonts.check('700 34px Inter', 'Discover'),
       }
     })
 
     expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.innerWidth)
+    // Discover only downloads the Latin Inter subsets; the full files wait for a title in another script.
+    expect(metrics.inter).toBe(true)
+    expect(metrics.fonts.length).toBeGreaterThanOrEqual(4)
+    expect(metrics.fonts.every((name) => /\.latin-[a-f0-9]+\.woff2$/.test(name))).toBe(true)
     expect(metrics.trending).toEqual([
       'Solar Drift', 'Night Desk', 'Harbor Light', 'Signal Bay', 'Northline',
       'Cold Harbor', 'Glass Meridian', 'Fifth Floor', 'Paper Orbit', 'Dockside',
