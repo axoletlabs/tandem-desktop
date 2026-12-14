@@ -244,7 +244,7 @@ async function checkComputer() {
     // The switch stores its choice once the stop has returned, which is after the listener closed.
     await until(() => evaluate(`return localStorage.getItem("tandem.computer-enabled") === "off"`), 'The switch did not stop the server')
     assert.equal((await invoke('computer_info')).running, false)
-    await assert.rejects(get(base), {}, 'Nothing listens on the computer port any more')
+    await assert.rejects(get(base), undefined, 'Nothing listens on the computer port any more')
   } catch (error) {
     // The rig gets the screenshot; the log gets what the pane said and what the app held.
     console.error('Use my computer pane:', await paneText().catch(() => 'unavailable'))
