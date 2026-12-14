@@ -125,7 +125,7 @@ struct BundleFile {
 struct Phone {
     token: String,
     name: String,
-    /// Unix time in seconds.
+    /// Unix time in milliseconds.
     paired_at: u64,
 }
 
@@ -438,7 +438,7 @@ fn router(shared: Arc<Shared>) -> Router {
     Router::new()
         .route("/", get(serve_app))
         .route("/__tandem/status", get(status))
-        .route("/__tandem/pair", post(pair))
+        .route("/__tandem/pair", post(pair).delete(unpair))
         .route("/__tandem/streams", post(start_stream))
         .route("/__tandem/streams/{id}", get(stream_status).delete(stream_stop))
         .route("/__tandem/streams/{id}/media", any(media))
@@ -619,6 +619,23 @@ fn write_pairings(shared: &Shared, phones: &[Phone]) -> Result<(), String> {
     write_new(path, &body)
 }
 
+/// The phone that paired asks to be forgotten: its token goes from memory and from the file
+/// together. If the file cannot be written, the token stays, on both sides. False when the
+/// token was not paired.
+fn revoke(shared: &Shared, token: &str) -> Result<bool, String> {
+    let mut pairings = shared.pairings.lock().unwrap();
+    let Some(at) = pairings.iter().position(|phone| same_secret(&phone.token, token)) else {
+        return Ok(false);
+    };
+    let previous = pairings.clone();
+    pairings.remove(at);
+    if let Err(message) = write_pairings(shared, &pairings) {
+        *pairings = previous;
+        return Err(message);
+    }
+    Ok(true)
+}
+
 /// Drops every token from memory and from the file together. If the file cannot be written,
 /// the tokens stay, on both sides.
 fn forget_all(shared: &Shared) -> Result<(), String> {
@@ -658,6 +675,10 @@ fn read_pairings(path: &FsPath, slot: &Mutex<Vec<Phone>>) {
 fn write_new(path: &FsPath, body: &[u8]) -> Result<(), String> {
     let temporary = path.with_extension("json.tmp");
     let write = || -> std::io::Result<()> {
+        // Nothing else of the app needs this folder, so on a fresh install it does not exist yet.
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
         let mut file = std::fs::File::create(&temporary)?;
         file.write_all(body)?;
         file.sync_all()?;
@@ -941,7 +962,7 @@ async fn pair(
     let phone = Phone {
         token: new_token(),
         name: device_name(request.name.as_deref()),
-        paired_at: unix_seconds(),
+        paired_at: unix_millis(),
     };
     // The code, the list and the file change under one lock, so two phones pairing at once, or
     // a phone and "Forget all phones", cannot interleave. A full list refuses before the code
@@ -979,8 +1000,8 @@ async fn pair(
     json(StatusCode::OK, serde_json::json!({ "token": phone.token, "computer": shared.computer }))
 }
 
-fn unix_seconds() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs())
+fn unix_millis() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis() as u64)
 }
 
 /// What the desktop's "Paired phones" list shows: a label the phone sends, never a hostname.
@@ -1071,6 +1092,30 @@ async fn stream_status(
             end_stream(&shared, &id, Some(&phone.token)).await;
             refused(StatusCode::GONE, &message)
         }
+    }
+}
+
+/// `DELETE /__tandem/pair`: a phone ends its own pairing.
+async fn unpair(AxumState(shared): AxumState<Arc<Shared>>, headers: HeaderMap) -> Response {
+    let phone = match authorize(&shared, &headers) {
+        Ok(phone) => phone,
+        Err(response) => return response,
+    };
+    match revoke(&shared, &phone.token) {
+        Ok(true) => {
+            // Its streams end with its pairing.
+            let ids: Vec<String> = shared.streams.lock().unwrap().open.iter()
+                .filter(|(_, stream)| same_secret(&stream.phone, &phone.token))
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in ids {
+                end_stream(&shared, &id, Some(&phone.token)).await;
+            }
+            (shared.notify)();
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Ok(false) => StatusCode::NO_CONTENT.into_response(),
+        Err(message) => refused(StatusCode::INTERNAL_SERVER_ERROR, &message),
     }
 }
 
@@ -1223,15 +1268,17 @@ mod tests {
 
     #[test]
     fn pairings_round_trip_through_the_file() {
+        // Nothing created this folder: on a fresh install the app data folder is missing too.
         let dir = std::env::temp_dir().join(format!("tandem-computer-test-{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(PAIRING_FILE);
+        let path = dir.join("data").join(PAIRING_FILE);
+        assert!(!path.parent().unwrap().exists());
         // Nothing saved yet: empty, not an error.
         let fresh = Mutex::new(Vec::new());
         read_pairings(&path, &fresh);
         assert!(fresh.lock().unwrap().is_empty());
         let phones = vec![Phone { token: new_token(), name: "iPhone".to_owned(), paired_at: 7 }];
         write_new(&path, &serde_json::to_vec(&PairingFile { phones: phones.clone() }).unwrap()).unwrap();
+        assert!(path.exists(), "the folder is made on the way");
         read_pairings(&path, &fresh);
         assert_eq!(fresh.lock().unwrap()[0].name, "iPhone");
         assert_eq!(fresh.lock().unwrap()[0].paired_at, 7);
@@ -1546,10 +1593,22 @@ mod tests {
                 assert_eq!(answered.status(), StatusCode::OK, "Host {host}");
             }
 
-            // A body is cut at the limit before any handler, or any token, is looked at.
-            let big = client.post(format!("{base}/__tandem/streams")).header(header::CONTENT_TYPE, "application/json")
-                .body(vec![b' '; 64 * 1024]).send().await.unwrap();
-            assert_eq!(big.status(), StatusCode::PAYLOAD_TOO_LARGE);
+            // A body is cut at the limit before any handler, or any token, is looked at. The
+            // server then closes that connection, since it stopped reading, so these requests
+            // get a client of their own: a pooled connection that is closing would fail the
+            // request after them, a client-side race that follows any early refusal.
+            let throwaway = reqwest::Client::builder().no_proxy().build().unwrap();
+            let oversized = throwaway.post(format!("{base}/__tandem/streams")).header(header::CONTENT_TYPE, "application/json")
+                .body(vec![b' '; MAX_BODY_BYTES + 1]).send().await.unwrap();
+            assert_eq!(oversized.status(), StatusCode::PAYLOAD_TOO_LARGE);
+            // A far larger one may be cut off while it is still being written: the server has
+            // answered and closed, which this client reports as a broken pipe.
+            match throwaway.post(format!("{base}/__tandem/streams")).header(header::CONTENT_TYPE, "application/json")
+                .body(vec![b' '; 64 * 1024]).send().await
+            {
+                Ok(answer) => assert_eq!(answer.status(), StatusCode::PAYLOAD_TOO_LARGE),
+                Err(error) => assert!(error.is_request(), "{error}"),
+            }
 
             // A full list refuses before the code is spent, so the same code pairs afterwards.
             *server.shared.pairings.lock().unwrap() = (0..MAX_PHONES)
@@ -1565,8 +1624,11 @@ mod tests {
             assert_eq!(pair("123456").send().await.unwrap().status(), StatusCode::OK);
             assert_eq!(server.shared.pairings.lock().unwrap().len(), MAX_PHONES);
 
-            // A list that cannot be saved takes no phone and keeps its code.
-            let doomed = server_with(Some(PathBuf::from("/nonexistent-for-tandem-tests/computer-pairing.json"))).await;
+            // A list that cannot be saved takes no phone and keeps its code. The folder is made
+            // on the way, so the file is put where no user could make one: inside a file.
+            let blocked = std::env::temp_dir().join(format!("tandem-computer-blocked-{}", Uuid::new_v4()));
+            std::fs::write(&blocked, "a file where a folder should be").unwrap();
+            let doomed = server_with(Some(blocked.join(PAIRING_FILE))).await;
             *doomed.shared.code.lock().unwrap() =
                 Some(PairingCode { digits: "654321".to_owned(), expires: Instant::now() + CODE_TTL });
             let unsaved = doomed.client.post(format!("{}/__tandem/pair", doomed.base))
@@ -1579,6 +1641,10 @@ mod tests {
             doomed.shared.pairings.lock().unwrap().push(Phone { token: new_token(), name: "Kept".to_owned(), paired_at: 9 });
             assert_eq!(forget_all(&doomed.shared), Err(COULD_NOT_SAVE.to_string()));
             assert_eq!(doomed.shared.pairings.lock().unwrap().len(), 1);
+            // Read the token out first: a lock guard kept alive in the argument would deadlock.
+            let kept = doomed.shared.pairings.lock().unwrap()[0].token.clone();
+            assert_eq!(revoke(&doomed.shared, &kept), Err(COULD_NOT_SAVE.to_string()));
+            std::fs::remove_file(&blocked).unwrap();
             // Where saving is possible, it forgets.
             assert_eq!(forget_all(&server.shared), Ok(()));
             assert!(server.shared.pairings.lock().unwrap().is_empty());
@@ -1605,6 +1671,46 @@ mod tests {
             assert!(reserve(&server.shared, &third).is_err(), "the computer is full again");
             drop((again, others));
             assert!(server.shared.streams.lock().unwrap().starting.is_empty());
+        });
+    }
+
+    #[test]
+    fn a_phone_can_end_its_own_pairing() {
+        tauri::async_runtime::block_on(async {
+            let folder = std::env::temp_dir().join(format!("tandem-computer-test-{}", Uuid::new_v4()));
+            let file = folder.join(PAIRING_FILE);
+            let server = server_with(Some(file.clone())).await;
+            let client = &server.client;
+            let base = &server.base;
+            let pair = client.post(format!("{base}/__tandem/pair")).json(&serde_json::json!({ "code": "123456", "name": "iPhone" }))
+                .send().await.unwrap();
+            let (status, paired) = body(pair).await;
+            assert_eq!(status, StatusCode::OK);
+            let token = paired["token"].as_str().unwrap().to_owned();
+            let owned = authorized(&token);
+
+            // It has a stream, which ends with the pairing.
+            let stream_id = Uuid::new_v4().simple().to_string();
+            server.shared.streams.lock().unwrap().open.insert(stream_id.clone(), Stream {
+                phone: token.clone(),
+                lease: "1".to_owned(),
+                proxy: lan_media::proxy("http://127.0.0.1:9/torrents/1/stream/0", stream_id.clone()).unwrap(),
+                seen: Instant::now(),
+            });
+
+            // Ending a pairing that does not exist is refused like any unknown phone.
+            assert_eq!(client.delete(format!("{base}/__tandem/pair")).send().await.unwrap().status(), StatusCode::UNAUTHORIZED);
+            let ended = client.delete(format!("{base}/__tandem/pair")).headers(owned.clone()).send().await.unwrap();
+            assert_eq!(ended.status(), StatusCode::NO_CONTENT);
+            assert!(server.shared.pairings.lock().unwrap().is_empty());
+            assert!(server.shared.streams.lock().unwrap().open.is_empty());
+            // The token is gone from the file as well, and no longer opens anything.
+            let saved = Mutex::new(Vec::new());
+            read_pairings(&file, &saved);
+            assert!(saved.lock().unwrap().is_empty());
+            assert_eq!(client.get(format!("{base}/__tandem/status")).headers(owned.clone()).send().await.unwrap().status(),
+                StatusCode::UNAUTHORIZED);
+            assert_eq!(*server.notified.lock().unwrap(), 2);
         });
     }
 }
