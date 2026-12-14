@@ -65,7 +65,34 @@ Layout shift on Discover is 0.000 in every project.
 - Hosting rooms needs the Windows or Android app.
 - CI only runs on pushes to `main` and on dispatch, so the web job gives no signal on a pull request until that trigger changes.
 
-## Needs a real iPhone
+## Can the HTTPS app play from a computer on the Wi-Fi?
+
+No. An HTTPS page cannot play `http://<lan-ip>:<port>/...` in a video element, in WebKit or in Chromium, so "Use my computer" cannot stream from the PC into the app at `tandem.axolet.com/web/`.
+
+Measured with `scripts/mixed-content/server.mjs` and `scripts/mixed-content/run.mjs` on 2026-12-14. The page was served over HTTPS through the `agenturl` tunnel and the media over plain HTTP from a private address (`172.17.0.1:4191`), which is what a home PC looks like. Loopback (`127.0.0.1`, `localhost`) is exempt from mixed content rules, so a test against it proves nothing.
+
+| Page | Engine | `<video src="http://…/test.mp4">` | `fetch`, XHR, `WebSocket` to the PC |
+| --- | --- | --- | --- |
+| `https://` | WebKit 390×844 (iPhone user agent) | blocked, `MediaError` 4 | blocked |
+| `https://` | Chromium 390×844 and 1440×900 | blocked, `MediaError` 4 | blocked |
+| `http://`, served by the same address as the media | WebKit 390×844 | plays (readyState 4, 33 s) | allowed (the WebSocket was refused by the test server on purpose) |
+| `http://`, same address | Chromium 390×844 and 1440×900 | plays | allowed |
+
+What the engines said:
+
+- WebKit: `[blocked] The page at https://… requested insecure content from http://172.17.0.1:4191/stream/token/test.mp4. This content was blocked and must be served over HTTPS.`
+- Chromium: `Mixed Content: … was loaded over HTTPS, but requested an insecure video 'http://172.17.0.1:4191/stream/token/test.mp4'. This content should also be served over HTTPS.` and `This request was not upgraded to HTTPS because its URL's host is an IP address.`
+
+Why, from the sources:
+
+- The Mixed Content spec makes audio and video upgradeable, never plainly allowed, and skips the upgrade when the host is an IP address ([spec 4.1](https://w3c.github.io/webappsec-mixed-content/)).
+- Chrome has upgraded mixed audio and video since version 80 and blocked what cannot upgrade ([Chromium blog](https://blog.chromium.org/2019/10/no-more-mixed-messages-about-https.html)). Since Chrome 142 a granted Local Network Access permission exempts local requests from mixed content ([Chrome for Developers](https://developer.chrome.com/blog/local-network-access)); headless Chromium grants nothing, and iOS has no such prompt.
+- Safari 18 upgrades images and media to HTTPS ([WebKit blog](https://webkit.org/blog/15865/webkit-features-in-safari-18-0/)) and, per `MixedContentChecker.cpp` on the `safari-7619` branch, does not upgrade an IP host, so it blocks it. Safari 17 loaded mixed media with a warning. Local Network Access in WebKit is behind a preference that defaults off.
+- No iOS setting allows mixed media in Safari. Chrome's `InsecureContentAllowedForUrls` policy is desktop only.
+
+To repeat the spike: run the server with `SPIKE_MEDIA_HOST` set to a private address of the machine, expose the page port with `agenturl <page port>`, then run `run.mjs` against both page URLs. The HLS playlist played on the HTTP page in Chromium and failed with `MediaError` 4 in this WebKit build; the desktop app serves progressive files only, so that does not affect the feature.
+
+Consequence for "Use my computer": the PC itself must serve the page over plain HTTP on the Wi-Fi, so the page and the video share one HTTP origin. That is what the desktop app does, from its own copy of the app bundle.
 
 Headless WebKit is not iOS Safari. Check these on a device with iOS 17.1 or later before calling the video work done:
 
