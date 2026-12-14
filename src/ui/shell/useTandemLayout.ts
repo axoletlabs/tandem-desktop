@@ -119,6 +119,8 @@ export function useTandemLayout(mode: LayoutMode = 'auto'): TandemLayout {
       if (event.target.closest('button, a, input, select, textarea, summary')) return
       const target = event.target.closest<HTMLDialogElement>('dialog.sheet[open]:not(.room-qr)')
       if (!target) return
+      // Compact player sheets (short landscape, desktop picture in picture) keep their floating layout.
+      if (target.classList.contains('player-sheet') && window.innerHeight <= 420) return
       const rect = target.getBoundingClientRect()
       if (event.clientY - rect.top > 40) return
       activeDialog = target

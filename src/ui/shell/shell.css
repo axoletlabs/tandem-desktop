@@ -643,9 +643,10 @@
   height: 44px;
 }
 
-/* -- Adaptive Sheets: Bottom (phone), Center (tablet portrait), Trailing (landscape) - */
+/* -- Adaptive Sheets: Bottom (phone), Center (tablet portrait), Trailing (landscape) -
+   Player sheets keep the compact floating layout of player.css at heights up to 420px. */
 
-:root[data-shell='mobile'][data-two-panes='false'] .sheet:not(.room-qr) {
+:root[data-shell='mobile'][data-two-panes='false'] .sheet:not(.room-qr):not(.player-sheet) {
   position: fixed;
   inset: auto 0 var(--vv-bottom) 0;
   margin: auto auto 0;
@@ -657,7 +658,7 @@
   overscroll-behavior: contain;
 }
 
-:root[data-shell='mobile'][data-two-panes='false'] .sheet:not(.room-qr)::before {
+:root[data-shell='mobile'][data-two-panes='false'] .sheet:not(.room-qr):not(.player-sheet)::before {
   content: '';
   display: block;
   width: 36px;
@@ -670,44 +671,59 @@
 
 /* The grabber band (handle + header) owns its touch gesture for drag-to-dismiss instead of scrolling.
    The header box is stretched up to the sheet edge so the handle area is inside it. */
-:root[data-shell='mobile'][data-two-panes='false'] .sheet:not(.room-qr) .sheet-header {
+:root[data-shell='mobile'][data-two-panes='false'] .sheet:not(.room-qr):not(.player-sheet) .sheet-header {
   margin-top: -21px;
   padding-top: 21px;
   touch-action: none;
   user-select: none;
 }
 
-:root[data-shell='mobile'][data-two-panes='false'] .sheet.player-sheet .player-sheet-head {
-  margin-top: -21px;
-  padding-top: 37px;
-  touch-action: none;
-  user-select: none;
+:root[data-shell='mobile'][data-two-panes='false'] .sheet:not(.room-qr):not(.player-sheet) .sheet-content {
+  padding: 14px 18px calc(20px + var(--safe-bottom));
 }
 
 /* openSheet() keeps focus on the sheet itself on touch shells; the sheet's own ring adds nothing there. */
 :root[data-shell='mobile'] .sheet:focus-visible { outline: none; }
 
-:root[data-shell='mobile'][data-two-panes='false'] .sheet:not(.room-qr) .sheet-content {
-  padding: 14px 18px calc(20px + var(--safe-bottom));
-}
+@media (min-height: 421px) {
+  :root[data-shell='mobile'][data-two-panes='false'] .sheet.player-sheet {
+    position: fixed;
+    inset: auto 0 var(--vv-bottom) 0;
+    margin: auto auto 0;
+    width: min(640px, 100%);
+    max-width: 100%;
+    max-height: min(84dvh, calc(var(--vvh) - var(--safe-top) - 12px));
+    border-radius: 20px 20px 0 0;
+    border-bottom: 0;
+    overscroll-behavior: contain;
+  }
 
-:root[data-shell='mobile'][data-two-panes='false'] .sheet.player-sheet {
-  inset: auto 0 var(--vv-bottom) 0;
-  margin: auto auto 0;
-  width: min(640px, 100%);
-  max-width: 100%;
-  max-height: min(84dvh, calc(var(--vvh) - var(--safe-top) - 12px));
-  border-radius: 20px 20px 0 0;
-  border-bottom: 0;
-}
+  :root[data-shell='mobile'][data-two-panes='false'] .sheet.player-sheet[open]::before {
+    content: '';
+    display: block;
+    width: 36px;
+    height: 5px;
+    margin: 8px auto 0;
+    border-radius: 999px;
+    background: var(--tertiary);
+    flex: none;
+  }
 
-:root[data-shell='mobile'][data-two-panes='false'] .sheet.player-sheet > .player-sheet-inner {
-  max-height: min(82dvh, calc(var(--vvh) - var(--safe-top) - 24px));
-  padding-bottom: var(--safe-bottom);
-}
+  :root[data-shell='mobile'][data-two-panes='false'] .sheet.player-sheet .player-sheet-head {
+    margin-top: -21px;
+    padding-top: 37px;
+    touch-action: none;
+    user-select: none;
+  }
 
-:root[data-shell='mobile'][data-two-panes='false'] .sheet.player-sheet--appearance {
-  height: min(84dvh, calc(var(--vvh) - var(--safe-top) - 12px));
+  :root[data-shell='mobile'][data-two-panes='false'] .sheet.player-sheet > .player-sheet-inner {
+    max-height: min(82dvh, calc(var(--vvh) - var(--safe-top) - 24px));
+    padding-bottom: var(--safe-bottom);
+  }
+
+  :root[data-shell='mobile'][data-two-panes='false'] .sheet.player-sheet--appearance {
+    height: min(84dvh, calc(var(--vvh) - var(--safe-top) - 12px));
+  }
 }
 
 :root[data-shell='mobile'][data-two-panes='true'][data-landscape='false'] .sheet:not(.room-qr):not(.player-sheet) {
@@ -744,7 +760,8 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :root[data-shell='mobile'][data-two-panes='false'] .sheet[open]:not(.room-qr) {
+  :root[data-shell='mobile'][data-two-panes='false'] .sheet[open]:not(.room-qr):not(.player-sheet),
+  :root[data-shell='mobile'][data-two-panes='false'] .sheet.player-sheet--phone-bottom[open] {
     animation: mobile-sheet-up 220ms var(--ease-out);
   }
   @keyframes mobile-sheet-up {

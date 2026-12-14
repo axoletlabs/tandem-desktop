@@ -25,7 +25,24 @@ The web app is the same React code as the Windows app, built as a static site wi
 
 ## Verified
 
-Playwright projects: WebKit at 390×844 and 932×430 (iPhone user agent, touch, 3x), WebKit at 834×1112 (iPad), Chromium at 390×844 and 1440×900. Each runs browse, search, detail, the Sources sheet, MP4 and HLS playback, the guest-only Together screen with a torrent room, and the manifest and icon checks. Chromium also covers the offline shell and the update banner; WebKit covers reduced motion. Every run asserts zero horizontal overflow, zero console errors and a layout shift below 0.01.
+Playwright projects: WebKit at 390×844 and 932×430 (iPhone user agent, touch, 3x), WebKit at 834×1112 (iPad), Chromium at 390×844 and 1440×900. The suite needs `ffmpeg` for the HLS fixture.
+
+- Every project opens Discover, waits for a late second catalog, checks the shell kind, asserts zero horizontal overflow and a layout shift below 0.01, searches, opens a detail, checks the Sources sheet (torrent and header-gated rows carry `aria-disabled` and the "Needs desktop app" tag), plays an MP4 and then an HLS playlist (native URL on WebKit, `blob:` MediaSource on Chromium), and reports zero console errors.
+- Every project joins a mocked relay room from `#/join/CODE` without host controls and sees the torrent message.
+- WebKit and Chromium both check the manifest and icons, that the first service worker activation does not reload the page, that the shell loads offline from the cache, that the offline page answers once the shell entry is removed, and that a new build waits for the Reload tap, replaces the cache and leaves one shell cache behind.
+- WebKit runs with reduced motion and asserts transitions are off.
+
+Measured on the commit that ships this document, headless, on one Linux box:
+
+| Build output | raw | gzip |
+| --- | --- | --- |
+| `index-*.js` (entry, needed for first paint) | 467.6 kB | 141.7 kB |
+| `index-*.css` | 87.1 kB | 15.2 kB |
+| Inter woff2, four weights | 465.6 kB | already compressed |
+| Player + SubtitleAppearance + qrcode, lazy | 63.4 kB | 21.6 kB |
+| `hls.js`, lazy, Chromium and Firefox HLS only | 578.8 kB | 177.7 kB |
+
+The service worker precaches every file of the build, `hls.js` included, so the offline shell is complete and a deploy cannot strand a running page without a chunk.
 
 ## Limits
 

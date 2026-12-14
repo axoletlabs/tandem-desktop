@@ -474,6 +474,57 @@ test.describe('mocked catalogs, playback and guest rooms', () => {
   })
 })
 
+test.describe('shell matrix', () => {
+  test.use({ serviceWorkers: 'block' })
+
+  test('shell and navigation follow the AdaptiveLayout.kt breakpoints across the plan\'s viewport list', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'webkit-390x844' && testInfo.project.name !== 'chromium-1440x900', 'The matrix runs once per engine')
+    const errors = await setupWebFixtures(page)
+    await page.goto('/web/')
+    await expect(page.getByRole('heading', { level: 1, name: 'Discover' })).toBeVisible()
+
+    const cases: ReadonlyArray<[number, number, string, string, string]> = [
+      [390, 844, 'mobile', 'tabs', 'false'],
+      [430, 932, 'mobile', 'tabs', 'false'],
+      [599, 800, 'mobile', 'tabs', 'false'],
+      [600, 960, 'mobile', 'rail', 'false'],
+      [820, 1180, 'mobile', 'rail', 'false'],
+      [839, 900, 'mobile', 'rail', 'false'],
+      [840, 800, 'desktop', 'sidebar', 'false'],
+      [900, 540, 'desktop', 'sidebar', 'false'],
+      [932, 430, 'mobile', 'rail', 'true'],
+      [1066, 480, 'mobile', 'rail', 'true'],
+      [1280, 800, 'desktop', 'sidebar', 'false'],
+      [1920, 1080, 'desktop', 'sidebar', 'false'],
+    ]
+
+    for (const [width, height, shell, nav, short] of cases) {
+      await page.setViewportSize({ width, height })
+      await expect.poll(() => page.evaluate(() => {
+        const root = document.documentElement
+        return `${root.dataset.shell}/${root.dataset.nav}/${root.dataset.short}`
+      }), { message: `${width}x${height} shell` }).toBe(`${shell}/${nav}/${short}`)
+      const chrome = await page.evaluate(() => ({
+        overflow: document.documentElement.scrollWidth > window.innerWidth,
+        tabbar: Boolean(document.querySelector('.mobile-tabbar')),
+        rail: Boolean(document.querySelector('.mobile-rail')),
+        sidebar: Boolean(document.querySelector('aside.sidebar')),
+        railWidth: document.querySelector('.mobile-rail')?.getBoundingClientRect().width ?? 0,
+      }))
+      expect(chrome.overflow, `${width}x${height} horizontal overflow`).toBe(false)
+      expect(chrome.tabbar, `${width}x${height} tab bar`).toBe(nav === 'tabs')
+      expect(chrome.rail, `${width}x${height} rail`).toBe(nav === 'rail')
+      expect(chrome.sidebar, `${width}x${height} sidebar`).toBe(nav === 'sidebar')
+      if (nav === 'rail') expect(chrome.railWidth, `${width}x${height} rail width`).toBe(84)
+    }
+
+    // A phone rotated to landscape keeps its place: Discover stays Discover and nothing overflows.
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect(page.getByRole('heading', { level: 1, name: 'Discover' })).toBeVisible()
+    expect(errors).toEqual([])
+  })
+})
+
 test('PWA: manifest, icons, first visit, offline shell and a graceful update', async ({ page, context, request }, testInfo) => {
   const project = testInfo.project.name
   test.skip(project !== 'chromium-1440x900' && project !== 'webkit-390x844', 'PWA checks run once per engine')
