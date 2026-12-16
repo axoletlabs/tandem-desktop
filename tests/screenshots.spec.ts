@@ -1403,6 +1403,72 @@ test('the community addons list scrolls inside its sheet', async ({ page }, test
   await capture(page, testInfo, 'addons-community-scroll')
 })
 
+test('Settings keeps the picked category selected and follows the reader between picks', async ({ page }, testInfo) => {
+  await installFixtures(page)
+  await page.goto('/#settings')
+  const current = page.locator('.settings-index-item[aria-current="true"]')
+  const thumb = page.locator('.settings-index-thumb')
+  const pane = page.locator('.settings-content')
+  await expect(current).toHaveText('Stremio & library')
+
+  // The last section cannot reach the top of the pane. The pick is kept anyway,
+  // where it used to slip to whichever section sat at the top.
+  await page.getByRole('button', { name: 'About', exact: true }).click()
+  await expect(current).toHaveText('About')
+  await expect(thumb).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 264)')
+  await page.waitForTimeout(1_200)
+  await expect(current).toHaveText('About')
+  expect(await pane.evaluate((element) => element.scrollTop + element.clientHeight >= element.scrollHeight - 1)).toBe(true)
+  await capture(page, testInfo, 'settings-about')
+
+  // A pick in the middle glides the pane to its section and stays selected.
+  await page.getByRole('button', { name: 'Watching', exact: true }).click()
+  await expect(current).toHaveText('Watching')
+  await expect(thumb).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 44)')
+  await expect.poll(() => page.evaluate(() => {
+    const pane = document.querySelector('.settings-content')
+    const section = document.getElementById('settings-panel-watching')
+    return pane && section ? Math.abs(section.getBoundingClientRect().top - pane.getBoundingClientRect().top) : Infinity
+  })).toBeLessThan(2)
+  await page.waitForTimeout(1_200)
+  await expect(current).toHaveText('Watching')
+
+  // Scrolling by hand moves the marker to whichever section has reached the top of the pane.
+  await page.getByRole('button', { name: 'Storage', exact: true }).click()
+  await expect(thumb).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 176)')
+  await page.waitForTimeout(1_200)
+  const endScroll = await pane.evaluate((element) => element.scrollTop)
+  await pane.hover()
+  await page.mouse.wheel(0, -240)
+  await expect.poll(() => pane.evaluate((element) => element.scrollTop)).toBeLessThan(endScroll)
+  const atTop = await page.evaluate(() => {
+    const pane = document.querySelector('.settings-content')
+    if (!pane) return null
+    const line = pane.getBoundingClientRect().top + Math.min(96, pane.clientHeight * .2)
+    const passed = [...pane.querySelectorAll('.settings-pane')].filter((section) => section.getBoundingClientRect().top <= line)
+    return passed.at(-1)?.querySelector('h2')?.textContent ?? null
+  })
+  expect(atTop).not.toBe('Storage')
+  await expect(current).toHaveText(atTop ?? '')
+
+  // Back at the very end, the first section still whole at the top of the pane is
+  // the one named. A line near the top would keep pointing above it.
+  await page.mouse.wheel(0, 800)
+  await expect.poll(() => pane.evaluate((element) => element.scrollTop + element.clientHeight >= element.scrollHeight - 1)).toBe(true)
+  const atEnd = await page.evaluate(() => {
+    const pane = document.querySelector('.settings-content')
+    if (!pane) return null
+    const top = pane.getBoundingClientRect().top
+    const sections = [...pane.querySelectorAll('.settings-pane')]
+    const whole = sections.find((section) => section.getBoundingClientRect().top >= top - 1)
+    if (whole && whole.getBoundingClientRect().top < top + pane.clientHeight / 2) return whole.querySelector('h2')?.textContent ?? null
+    const line = top + Math.min(96, pane.clientHeight * .2)
+    const passed = sections.filter((section) => section.getBoundingClientRect().top <= line)
+    return passed.at(-1)?.querySelector('h2')?.textContent ?? null
+  })
+  await expect(current).toHaveText(atEnd ?? '')
+})
+
 // ---------------------------------------------------------------------------------------------
 // Live integration path: real Cinemeta over the dev proxy
 // ---------------------------------------------------------------------------------------------
