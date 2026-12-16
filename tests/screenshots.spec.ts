@@ -1291,6 +1291,44 @@ test('a paused start offers the play control as soon as the stream is ready', as
 })
 
 // ---------------------------------------------------------------------------------------------
+// Scrolling
+// ---------------------------------------------------------------------------------------------
+
+test('the community addons list scrolls inside its sheet', async ({ page }, testInfo) => {
+  await installFixtures(page)
+  const hub = Array.from({ length: 40 }, (_, index) => ({
+    transportUrl: `https://fixture-${index}.example/manifest.json`,
+    manifest: {
+      id: `org.example.fixture${index}`, name: `Fixture addon ${index + 1}`, version: '1.0',
+      resources: ['subtitles'], types: ['all'],
+    },
+  }))
+  await page.route('https://api.strem.io/addonscollection.json', (route) => fulfillJson(route, hub))
+  await page.goto('/#addons')
+  await page.getByRole('button', { name: 'Browse community addons' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Community addons' })
+  const list = sheet.getByRole('list')
+  await expect(list.getByRole('listitem')).toHaveCount(40)
+
+  // The sheet stays where it is; the list is the one part that gives.
+  expect(await sheet.evaluate((dialog) => {
+    const list = dialog.querySelector('.addon-hub-list')
+    return {
+      sheetStill: dialog.scrollHeight <= dialog.clientHeight && dialog.scrollTop === 0,
+      listOverflows: list !== null && list.scrollHeight > list.clientHeight,
+    }
+  })).toEqual({ sheetStill: true, listOverflows: true })
+  const search = sheet.getByRole('searchbox', { name: 'Search addons' })
+  const searchBefore = await search.boundingBox()
+  await list.hover()
+  await page.mouse.wheel(0, 1_200)
+  await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+  expect(await search.boundingBox()).toEqual(searchBefore)
+  await expect(sheet.getByRole('button', { name: 'Close community addons' })).toBeInViewport()
+  await capture(page, testInfo, 'addons-community-scroll')
+})
+
+// ---------------------------------------------------------------------------------------------
 // Live integration path: real Cinemeta over the dev proxy
 // ---------------------------------------------------------------------------------------------
 

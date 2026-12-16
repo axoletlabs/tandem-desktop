@@ -308,9 +308,17 @@
 .addon-remove-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .addon-remove-actions .addon-danger { color: var(--danger); }
 
-/* Community addons sheet: search, filters and one add action per row. */
-.sheet.addon-hub-sheet { width: min(620px, calc(100vw - 48px)); max-height: min(720px, calc(100vh - 64px)); }
-.addon-hub-sheet .sheet-content { max-height: min(716px, calc(100dvh - 68px)); display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; }
+/* Community addons sheet: search, filters and one add action per row. The sheet is
+   one column, so the title and search stay put and only the list scrolls. */
+.sheet.addon-hub-sheet {
+  width: min(620px, calc(100vw - 48px));
+  max-height: min(720px, calc(100vh - 64px));
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+.sheet.addon-hub-sheet[open] { display: flex; flex-direction: column; }
+.addon-hub-sheet .sheet-content { display: flex; flex-direction: column; min-height: 0; gap: 12px; }
+.addon-hub-sheet .sheet-content > :not(.addon-hub-list) { flex: none; }
 .addon-hub-sheet .sheet-header { margin-bottom: 0; }
 .addon-hub-search { width: 100%; }
 .addon-hub-status { margin: 0; padding: 20px 0; color: var(--secondary); text-align: center; font-size: var(--size-sub); line-height: var(--line-sub); }
@@ -342,7 +350,21 @@
   line-height: var(--line-micro);
   font-variant-numeric: tabular-nums;
 }
-.addon-hub-list { display: grid; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; gap: 8px; margin: 0; padding: 0; list-style: none; }
+/* The list is the one part that gives: it shrinks to the sheet's height and
+   scrolls inside it, with its scrollbar near the sheet edge. */
+.addon-hub-list {
+  display: grid;
+  align-content: start;
+  flex: 0 1 auto;
+  min-height: 0;
+  margin: 0 -12px 0 0;
+  padding: 0 12px 0 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  gap: 8px;
+  list-style: none;
+}
 .addon-hub-row {
   display: flex;
   align-items: center;
