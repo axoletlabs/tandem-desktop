@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Episode, MediaType, MetaDetail, MetaPreview, StreamSource } from '../../core/models/stremio'
 import { sourceForStream } from '../../core/playback/source'
 import type { PlayableTitle } from '../../core/playback/source'
-import { continueFraction, mediaItemFromPreview, progressKey } from '../../core/library/stremioLibrary'
+import { mediaItemFromPreview, progressKey } from '../../core/library/stremioLibrary'
 import type { ContinueItem, MediaItem } from '../../core/library/stremioLibrary'
 import type { CatalogRepository } from '../../core/stremio/catalogRepository'
 import { mark } from '../../native/timing'
@@ -13,6 +13,7 @@ import { native } from '../../native'
 import { Artwork } from '../components/Artwork'
 import { Feedback } from '../components/Feedback'
 import { Sources } from './Sources'
+import { defaultEpisode, episodeLabel, openingSeason, resumeEntry, seasonEpisodes } from './episodeHelpers'
 import './detail.css'
 
 type DetailState =
@@ -117,23 +118,31 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
   preferredEpisode?: string
   onBack: () => void
 }) {
+  const hero = useRef<HTMLElement>(null)
   const seasons = [...new Set(detail.videos.map((episode) => episode.season))].sort((a, b) => a - b)
-  const initialEpisode = detail.videos.find((episode) => episode.id === preferredEpisode)
-  const [season, setSeason] = useState(initialEpisode?.season ?? seasons[0])
-  const [episodeId, setEpisodeId] = useState(preferredEpisode)
+  const initial = detail.videos.find((episode) => episode.id === preferredEpisode)
+  const [season, setSeason] = useState(() => initial?.season ?? openingSeason(seasons, detail.id, library.progress))
+  // A selection is always explicit. Until an episode is picked the hero is the
+  // series, and nothing is highlighted or played behind the reader's back.
+  const [selectedId, setSelectedId] = useState(initial?.id)
   const [showSources, setShowSources] = useState(false)
   const [overviewOpen, setOverviewOpen] = useState(false)
-  const seasonEpisodes = detail.videos.filter((episode) => episode.season === season)
-  const episodes = seasonEpisodes.length > 0
-    ? seasonEpisodes
-    : [...detail.videos].sort((left, right) => left.episode - right.episode)
-  const selected = episodes.find((episode) => episode.id === episodeId) ?? episodes[0]
-  const canPlay = detail.type === 'movie' || Boolean(selected)
-  const sourceId = selected?.id ?? detail.id
+  const [stillReady, setStillReady] = useState<string>()
   const stopWarmup = useRef<() => void>(undefined)
+
+  const series = detail.type === 'series'
+  const episodes = seasonEpisodes(detail.videos, season ?? 0)
+  const selected = series ? detail.videos.find((episode) => episode.id === selectedId) : undefined
+  // What Play opens while the hero shows the whole series.
+  const fallback = series ? defaultEpisode(episodes, detail.id, library.watched, library.progress) : undefined
+  const target = selected ?? fallback
+  const sourceId = series ? target?.id : detail.id
+  const canPlay = !series || Boolean(target)
+  const resume = resumeEntry(library.progress, detail.id, series ? target ?? null : null)
   const mayWarm = canPlay && !onRequestTitle && Boolean(onSelectSource)
+
   useEffect(() => {
-    if (!mayWarm) return
+    if (!mayWarm || !sourceId) return
     const controller = new AbortController()
     let release: (() => void) | undefined
     stopWarmup.current = () => {
@@ -150,37 +159,103 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
     return stopWarmup.current
   }, [repository, detail.type, sourceId, mayWarm])
 
+  /** Selecting shows the episode in the hero, so bring the hero back when the rail was reached by scrolling. */
+  function selectEpisode(episode: Episode | undefined) {
+    setSelectedId(episode?.id)
+    if (!episode) return
+    const page = hero.current?.closest('main')
+    if (page && page.scrollTop > 0) {
+      page.scrollTo({
+        top: 0,
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+      })
+    }
+  }
+
+  /** Opens the source picker. What it will play is selected first, so the hero and the sheet agree. */
+  function startPlayback(episode?: Episode) {
+    if (onRequestTitle) {
+      onRequestTitle(detail)
+      return
+    }
+    const chosen = series ? episode ?? target : undefined
+    if (series) setSelectedId(chosen?.id)
+    setShowSources(true)
+  }
+
+  function changeSeason(next: number) {
+    setSeason(next)
+    setSelectedId(undefined)
+  }
+
   const item = mediaItemFromPreview(detail, detail.videos)
-  const key = progressKey(detail.id, selected ?? null)
-  const watched = library.watched.has(key)
-  const resume = library.progress.find((entry) => progressKey(entry.item.id, entry.episode) === key && continueFraction(entry) < .95)
+  const watched = library.watched.has(progressKey(detail.id, selected ?? null))
   const rating = detail.imdbRating?.trim() || undefined
   const imdb = detail.id.startsWith('tt')
-  const facts = [detail.type === 'series' ? 'Series' : 'Movie', detail.releaseInfo, detail.runtime].filter((value): value is string => Boolean(value))
+  const description = detail.description?.trim() || null
+  const overview = selected?.overview?.trim() || description
+  const facts = selected
+    ? [`Episode ${selected.episode} of ${episodes.length}`, episodeDate(selected.released)]
+      .filter((value): value is string => Boolean(value))
+    : [series ? 'Series' : 'Movie', detail.releaseInfo, detail.runtime].filter((value): value is string => Boolean(value))
   const genres = [...new Set(detail.genres.filter((genre) => genre.trim().length > 0))]
   const trailer = detail.trailer
   const people = castAndCrew(detail)
-  const playLabel = onRequestTitle ? 'Ask host to play' : resume ? 'Resume' : 'Play'
-
-  function startPlayback() {
-    if (onRequestTitle) onRequestTitle(detail)
-    else setShowSources(true)
-  }
+  const playLabel = onRequestTitle ? 'Ask host to play'
+    : !series || selected ? (resume ? 'Resume' : 'Play')
+      : fallback ? `${resume ? 'Resume' : 'Play'} ${episodeLabel(fallback)}` : 'Play'
+  const selectionTitle = target ? `${detail.name} · ${target.title}` : detail.name
+  const stillUrl = selected?.thumbnail && /^https?:\/\//i.test(selected.thumbnail) ? selected.thumbnail : undefined
+  const stillSrc = stillUrl ? native.artworkUrl(stillUrl) : undefined
+  // The episode's still replaces the poster only once it has decoded, so neither layer flashes.
+  const stillShown = stillUrl !== undefined && stillReady === stillUrl
 
   return (
     <>
-      <header className="detail-hero">
+      <header className="detail-hero" ref={hero}>
         <div className="detail-art"><Artwork url={detail.background ?? detail.poster} /></div>
+        {stillSrc && (
+          <div className={`detail-art detail-art--still${stillShown ? ' is-shown' : ''}`} aria-hidden="true">
+            <img key={stillSrc} src={stillSrc} alt="" decoding="async" onLoad={(event) => {
+              if (stillUrl && event.currentTarget.naturalWidth > 1) setStillReady(stillUrl)
+            }} />
+          </div>
+        )}
         <div className="detail-scrim" aria-hidden="true" />
         <button className="detail-back" type="button" onClick={onBack} aria-label="Back">
           <ArrowLeft size={16} aria-hidden="true" /><span>Back</span>
         </button>
         <div className="detail-lead">
-          {detail.poster && detail.background && (
-            <div className="detail-poster"><Artwork url={detail.poster} /></div>
+          {(stillSrc || (detail.poster && detail.background)) && (
+            <div className="detail-poster">
+              {detail.poster && detail.background && (
+                <div className={`detail-poster-art${stillShown ? ' is-behind' : ''}`}><Artwork url={detail.poster} /></div>
+              )}
+              {stillSrc && (
+                <div className={`detail-still${stillShown ? ' is-shown' : ''}`} aria-hidden="true">
+                  <img className="detail-still-fill" src={stillSrc} alt="" decoding="async" />
+                  <img className="detail-still-frame" src={stillSrc} alt="" decoding="async" />
+                </div>
+              )}
+            </div>
           )}
           <div className="detail-copy">
-            <h1 className="detail-title"><span className="detail-title-text">{detail.name}</span></h1>
+            <div className="detail-title-block" key={selected?.id ?? 'title'}>
+              {selected && (
+                <div className="detail-crumb">
+                  <button type="button" className="detail-crumb-series" title="Show the whole series"
+                    onClick={() => selectEpisode(undefined)}>
+                    {detail.name}<ChevronRight size={16} aria-hidden="true" />
+                  </button>
+                  <span className="detail-tag">{episodeLabel(selected)}</span>
+                </div>
+              )}
+              <h1 className="detail-title">
+                <span className={`detail-title-text${selected ? ' detail-title-text--episode' : ''}`}>
+                  {selected ? selected.title : detail.name}
+                </span>
+              </h1>
+            </div>
             {(facts.length > 0 || rating) && (
               <div className="detail-meta">
                 {facts.map((fact) => <span className="detail-meta-item" key={fact}>{fact}</span>)}
@@ -191,14 +266,15 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
                   : rating ? <span className="detail-meta-item">{rating} IMDb</span> : null}
               </div>
             )}
-            {genres.length > 0 && (
+            {!selected && genres.length > 0 && (
               <div className="detail-genres">
                 {genres.map((genre) => <span className="genre-chip" key={genre}>{genre}</span>)}
               </div>
             )}
-            {detail.description && <Synopsis text={detail.description} onMore={() => setOverviewOpen(true)} />}
+            {overview && <Synopsis text={overview} onMore={() => setOverviewOpen(true)} />}
             <div className="detail-actions">
-              <button className="control control--primary play" type="button" onClick={startPlayback} disabled={!canPlay}>
+              <button className="control control--primary play" type="button" onClick={() => startPlayback()}
+                disabled={!canPlay}>
                 <Play size={16} fill="currentColor" aria-hidden="true" />
                 {playLabel}
               </button>
@@ -220,14 +296,13 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
                   <Clapperboard size={16} aria-hidden="true" />Trailer
                 </button>
               )}
-              {selected && <span className="episode-position">S{selected.season} E{selected.episode}</span>}
             </div>
           </div>
         </div>
       </header>
 
       <div className="detail-body">
-        {detail.type === 'series' && episodes.length > 0 && (
+        {series && episodes.length > 0 && (
           <section className="detail-section" aria-labelledby="episodes-title">
             <div className="section-heading detail-heading">
               <div className="detail-heading-lead">
@@ -236,10 +311,7 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
               </div>
               {seasons.length > 1 && (
                 <label className="season-select">
-                  <select aria-label="Season" value={season ?? seasons[0]} onChange={(event) => {
-                    setSeason(Number(event.target.value))
-                    setEpisodeId(undefined)
-                  }}>
+                  <select aria-label="Season" value={season} onChange={(event) => changeSeason(Number(event.target.value))}>
                     {seasons.map((number) => (
                       <option value={number} key={number}>{number === 0 ? 'Specials' : `Season ${number}`}</option>
                     ))}
@@ -249,7 +321,9 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
               )}
             </div>
             <EpisodeRail episodes={episodes} selectedId={selected?.id} mediaId={detail.id}
-              watchedEpisodes={library.watched} onSelect={(episode) => setEpisodeId(episode.id)} />
+              watchedEpisodes={library.watched}
+              onSelect={(episode) => selectEpisode(selected?.id === episode.id ? undefined : episode)}
+              onPlay={startPlayback} />
           </section>
         )}
 
@@ -278,16 +352,16 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
         )}
       </div>
 
-      {showSources && <Sources repository={repository} type={detail.type} id={selected?.id ?? detail.id}
-        title={selected?.title ?? detail.name} onClose={() => { stopWarmup.current?.(); setShowSources(false) }}
+      {showSources && <Sources repository={repository} type={detail.type} id={target?.id ?? detail.id}
+        title={selectionTitle} onClose={() => { stopWarmup.current?.(); setShowSources(false) }}
         onSelectSource={onSelectSource ? (source) => {
           const error = onSelectSource(source, {
-            title: selected ? `${detail.name} · ${selected.title}` : detail.name,
-            poster: selected?.thumbnail ?? detail.poster ?? undefined,
+            title: selectionTitle,
+            poster: target?.thumbnail ?? detail.poster ?? undefined,
             background: detail.background ?? undefined,
-            media: { type: detail.type, id: selected?.id ?? detail.id },
-            episode: selected ? { season: selected.season, episode: selected.episode } : undefined,
-            library: { item, episode: selected ?? null },
+            media: { type: detail.type, id: target?.id ?? detail.id },
+            episode: target ? { season: target.season, episode: target.episode } : undefined,
+            library: { item, episode: target ?? null },
             resumeAt: resume ? resume.positionMs / 1_000 : undefined,
           })
           if (!error) {
@@ -296,22 +370,37 @@ function DetailContent({ detail, repository, onSelectSource, onRequestTitle, lib
           }
           return error
         } : undefined} />}
-      {overviewOpen && detail.description && (
-        <OverviewSheet name={detail.name} description={detail.description} onClose={() => setOverviewOpen(false)} />
+      {overviewOpen && overview && (
+        <OverviewSheet name={selected ? `${detail.name} · ${episodeLabel(selected)}` : detail.name}
+          description={overview} onClose={() => setOverviewOpen(false)} />
       )}
     </>
   )
 }
 
-function EpisodeRail({ episodes, selectedId, mediaId, watchedEpisodes, onSelect }: {
+function EpisodeRail({ episodes, selectedId, mediaId, watchedEpisodes, onSelect, onPlay }: {
   episodes: readonly Episode[]
   selectedId?: string
   mediaId: string
   watchedEpisodes: ReadonlySet<string>
   onSelect: (episode: Episode) => void
+  onPlay: (episode: Episode) => void
 }) {
   const row = useRef<HTMLDivElement>(null)
   const [overflow, setOverflow] = useState({ previous: false, next: false })
+  const revealed = useRef(false)
+
+  // An episode that arrives selected, such as one being resumed, starts in view.
+  // Later selections are clicks on cards that are already on screen.
+  useLayoutEffect(() => {
+    const element = row.current
+    if (!element || revealed.current || !selectedId) return
+    revealed.current = true
+    const card = Array.from(element.children).find((child) => (child as HTMLElement).dataset.episode === selectedId)
+    if (!(card instanceof HTMLElement) || element.scrollWidth <= element.clientWidth) return
+    const left = card.offsetLeft - (element.clientWidth - card.offsetWidth) / 2
+    if (left > 0) element.scrollTo({ left, behavior: 'instant' })
+  }, [selectedId])
 
   useLayoutEffect(() => {
     const element = row.current
@@ -345,7 +434,8 @@ function EpisodeRail({ episodes, selectedId, mediaId, watchedEpisodes, onSelect 
           <EpisodeCard key={episode.id} episode={episode}
             selected={episode.id === selectedId}
             watched={watchedEpisodes.has(progressKey(mediaId, episode))}
-            onSelect={() => onSelect(episode)} />
+            onSelect={() => onSelect(episode)}
+            onPlay={() => onPlay(episode)} />
         ))}
       </div>
       {overflow.previous && (
@@ -362,26 +452,32 @@ function EpisodeRail({ episodes, selectedId, mediaId, watchedEpisodes, onSelect 
   )
 }
 
-function EpisodeCard({ episode, selected, watched, onSelect }: {
+/** A card selects its episode for the hero; the play button on the still starts it straight away. */
+function EpisodeCard({ episode, selected, watched, onSelect, onPlay }: {
   episode: Episode
   selected: boolean
   watched: boolean
   onSelect: () => void
+  onPlay: () => void
 }) {
   const date = episodeDate(episode.released)
   return (
-    <button type="button" className="episode-card" aria-label={episode.title} aria-pressed={selected} onClick={onSelect}>
-      <span className="episode-thumb">
-        <Artwork url={episode.thumbnail} label={episode.title} lazy />
-        {watched && <span className="episode-watched"><Check size={11} aria-hidden="true" /></span>}
-        {selected && <span className="episode-playing"><Play size={11} fill="currentColor" aria-hidden="true" /></span>}
-      </span>
-      <span className="episode-copy">
-        <span className="episode-meta">{date ? `Episode ${episode.episode} · ${date}` : `Episode ${episode.episode}`}</span>
-        <span className="episode-title">{episode.title}</span>
-        {episode.overview && <span className="episode-overview">{episode.overview}</span>}
-      </span>
-    </button>
+    <div className="episode-card" data-episode={episode.id} data-selected={selected || undefined}>
+      <button type="button" className="episode-select" aria-label={episode.title} aria-pressed={selected} onClick={onSelect}>
+        <span className="episode-thumb">
+          <Artwork url={episode.thumbnail} label={episode.title} lazy />
+          {watched && <span className="episode-watched"><Check size={11} aria-hidden="true" /></span>}
+        </span>
+        <span className="episode-copy">
+          <span className="episode-meta">{date ? `Episode ${episode.episode} · ${date}` : `Episode ${episode.episode}`}</span>
+          <span className="episode-title">{episode.title}</span>
+          {episode.overview && <span className="episode-overview">{episode.overview}</span>}
+        </span>
+      </button>
+      <button type="button" className="episode-play" aria-label={`Play ${episode.title}`} onClick={onPlay}>
+        <Play size={16} fill="currentColor" aria-hidden="true" />
+      </button>
+    </div>
   )
 }
 

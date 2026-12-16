@@ -24,6 +24,20 @@
 .detail-art { position: absolute; inset: 0; }
 .detail-art img { object-position: center 32%; }
 
+/* A selected episode re-lights the hero with its own still, softened behind
+   the scrim. It fades in only after the image has decoded. */
+.detail-art--still { opacity: 0; transition: opacity 420ms var(--ease-out); }
+.detail-art--still.is-shown { opacity: 1; }
+/* The blur runs past its own edges, so the picture oversizes the clip instead of scaling. */
+.detail-art--still img {
+  position: absolute;
+  inset: -56px;
+  width: calc(100% + 112px);
+  height: calc(100% + 112px);
+  object-fit: cover;
+  filter: blur(28px) saturate(1.08);
+}
+
 .detail-scrim {
   position: absolute;
   inset: 0;
@@ -81,6 +95,42 @@
   mask-image: linear-gradient(to bottom, black 62%, transparent);
 }
 
+/* One slot for two pictures: the series poster, or the selected episode's
+   still over a softened copy of itself. The swap is a crossfade in place, so
+   the hero never reflows. */
+.detail-poster > * {
+  position: absolute;
+  inset: 0;
+  transition: opacity 320ms var(--ease-out);
+}
+.detail-poster-art.is-behind { opacity: 0; }
+/* The sharp frame sits above the slot's lower fade. */
+.detail-still {
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  padding-top: 24%;
+  opacity: 0;
+}
+.detail-still.is-shown { opacity: 1; }
+.detail-still img { display: block; }
+.detail-still-fill {
+  position: absolute;
+  inset: -24px;
+  width: calc(100% + 48px);
+  height: calc(100% + 48px);
+  object-fit: cover;
+  filter: blur(16px) saturate(1.1);
+}
+.detail-still-frame {
+  position: relative;
+  width: calc(100% - 12px);
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border: 1px solid rgb(255 255 255 / 18%);
+  border-radius: var(--radius-search);
+}
+
 .detail-copy {
   display: flex;
   flex-direction: column;
@@ -102,6 +152,53 @@
   letter-spacing: -.04em;
   overflow-wrap: anywhere;
   text-wrap: balance;
+}
+/* An episode's name sits under its series, so it takes the smaller display size. */
+.detail .detail-title-text--episode {
+  max-width: 24ch;
+  font-size: clamp(34px, calc(22px + 2.4vw), 76px);
+}
+.detail-title-block { display: grid; justify-items: start; }
+
+/* Series › S1 E2: the way back to the whole series, and where this episode sits. */
+.detail-crumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-bottom: 6px;
+}
+.detail-crumb-series {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 32px;
+  padding: 0 8px 0 0;
+  border: 0;
+  background: none;
+  color: var(--label);
+  font-size: var(--size-body);
+  line-height: var(--line-body);
+  font-weight: 600;
+}
+.detail-crumb-series svg {
+  flex: none;
+  color: var(--secondary);
+  transition: color var(--state-change) var(--ease-out);
+}
+.detail-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: 6px;
+  background: var(--accent-tint);
+  color: var(--accent);
+  font-size: var(--size-micro);
+  line-height: var(--line-micro);
+  font-weight: 500;
+  white-space: nowrap;
 }
 .detail-logo {
   display: block;
@@ -181,11 +278,6 @@
   min-height: 44px;
   padding-inline: 18px;
   font-weight: 500;
-}
-.episode-position {
-  color: var(--secondary);
-  font-size: var(--size-micro);
-  line-height: var(--line-micro);
 }
 
 /* -- state views --------------------------------------------------------------------- */
@@ -281,11 +373,19 @@
 }
 .episode-row::-webkit-scrollbar { display: none; }
 
+/* One card, two actions: the card selects its episode for the hero, and the
+   button on the still starts that episode straight away. */
 .episode-card {
+  position: relative;
   display: flex;
   flex: 0 0 var(--ep-width);
+  min-width: 0;
+}
+.episode-select {
+  display: flex;
   flex-direction: column;
   gap: 10px;
+  width: 100%;
   min-width: 0;
   padding: 0;
   border: 0;
@@ -305,17 +405,44 @@
   background: var(--raised);
 }
 
-.episode-watched,
-.episode-playing {
+.episode-watched {
   position: absolute;
+  top: 8px;
+  right: 8px;
   display: grid;
   place-items: center;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   background: var(--accent);
   color: var(--on-accent);
 }
-.episode-watched { top: 8px; right: 8px; width: 18px; height: 18px; }
-.episode-playing { bottom: 8px; left: 8px; width: 24px; height: 24px; }
+
+.episode-play {
+  position: absolute;
+  top: calc(var(--ep-width) * 9 / 16 - 52px);
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 18%);
+  border-radius: 50%;
+  background: rgb(11 11 12 / 78%);
+  color: var(--label);
+  opacity: 0;
+  transition: opacity var(--state-change) var(--ease-out), background-color var(--state-change) var(--ease-out),
+    color var(--state-change) var(--ease-out), border-color var(--state-change) var(--ease-out);
+}
+.episode-card:is(:hover, :focus-within) .episode-play,
+.episode-card[data-selected] .episode-play { opacity: 1; }
+.episode-card[data-selected] .episode-thumb { border-color: var(--accent); }
+.episode-card[data-selected] .episode-play {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
 
 .episode-copy {
   display: grid;
@@ -338,7 +465,7 @@
   line-height: 20px;
   font-weight: 600;
 }
-.episode-card[aria-pressed='true'] .episode-title { color: var(--accent); }
+.episode-card[data-selected] .episode-title { color: var(--accent); }
 .episode-overview {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -455,11 +582,28 @@
   }
   .detail-imdb:hover { color: color-mix(in srgb, var(--accent) 82%, white); }
   .detail-auxiliary:not(:disabled):hover { background: var(--pressed-raised); }
-  .episode-card:hover .episode-thumb { border-color: rgb(255 255 255 / 26%); }
-  .episode-card:hover .episode-title { color: var(--label); }
-  .episode-card[aria-pressed='true']:hover .episode-title { color: var(--accent); }
+  .detail-crumb-series:hover,
+  .detail-crumb-series:hover svg { color: var(--accent); }
+  .episode-card:not([data-selected]):hover .episode-thumb { border-color: rgb(255 255 255 / 26%); }
+  .episode-card:not([data-selected]):hover .episode-title { color: var(--label); }
+  .episode-play:hover {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--on-accent);
+  }
   .cast-credits:hover { color: color-mix(in srgb, var(--accent) 82%, white); }
   .about-more:hover { background: var(--pressed-raised); }
+}
+
+/* Without a hover to reveal it, the play button on each still stays in view. */
+@media (hover: none) {
+  .episode-play { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Selecting or clearing an episode swaps the hero's heading in place. */
+  .detail-title-block { animation: detail-swap 240ms var(--ease-out); }
+  @keyframes detail-swap { from { opacity: 0; translate: 0 6px; } }
 }
 
 /* -- responsive ---------------------------------------------------------------------- */
@@ -468,6 +612,7 @@
   .detail-lead { padding: 84px var(--page-gutter) 28px; }
   .detail-poster { display: none; }
   .detail .detail-title-text { max-width: none; font-size: clamp(36px, 9.5vw, 48px); }
+  .detail .detail-title-text--episode { font-size: clamp(28px, 7.4vw, 40px); }
   .detail-logo { max-width: min(300px, 100%); }
   .detail-synopsis { max-width: none; font-size: clamp(16px, 4.6vw, 18px); }
   .cast-person { flex-basis: clamp(136px, 38vw, 168px); }

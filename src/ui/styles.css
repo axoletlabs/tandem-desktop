@@ -760,7 +760,7 @@ h1, h2, p, dl, dd { margin: 0; }
     animation: selection-in 200ms var(--ease-spring);
   }
   .poster-image, .episode-thumb { transition: border-color var(--state-change) var(--ease-out); }
-  .episode-playing, .detail-auxiliary[aria-pressed='true'] svg, .together-copy .lucide-check {
+  .detail-auxiliary[aria-pressed='true'] svg, .together-copy .lucide-check {
     animation: selection-in 240ms var(--ease-spring);
   }
   @keyframes surface-in { from { opacity: 0; transform: translateY(5px) scale(.99); } }

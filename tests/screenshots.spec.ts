@@ -675,18 +675,76 @@ test('movie detail shows metadata, posters and returns with Back', async ({ page
 test('series detail selects a season and an episode', async ({ page }, testInfo) => {
   await openDetail(page, 'Fixture Series One')
 
+  // Nothing is chosen until an episode is picked. The hero is the series, and
+  // Play says which episode it would open.
   const season = page.getByRole('combobox', { name: 'Season' })
   await expect(season).toBeVisible()
   await expect(titleCard(page, 'Fixture Pilot')).toBeVisible()
+  await expect(page.locator('.episode-card[data-selected]')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Play S1 E1', exact: true })).toBeVisible()
+
+  // Choosing an episode makes the hero that episode, with the way back to the series.
   const secondEpisode = titleCard(page, 'Fixture Second')
   await secondEpisode.click()
   await expect(secondEpisode).toHaveAttribute('aria-pressed', 'true')
+  await expect(heading(page, 1, 'Fixture Second')).toBeVisible()
+  await expect(page.locator('.detail-crumb-series')).toHaveText('Fixture Series One')
+  await expect(page.locator('.detail-tag')).toHaveText('S1 E2')
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Play S1 E1', exact: true })).toHaveCount(0)
+  await capture(page, testInfo, 'detail-series-episode')
+
+  // Choosing it again clears the selection and returns to the whole series.
+  await secondEpisode.click()
+  await expect(secondEpisode).toHaveAttribute('aria-pressed', 'false')
+  await expect(heading(page, 1, 'Fixture Series One')).toBeVisible()
+
+  // The play button on a card opens the source picker for that episode, and
+  // leaves it selected so the hero and the picker agree.
+  await page.getByRole('button', { name: 'Play Fixture Pilot', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Sources', exact: true })
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('Fixture Series One · Fixture Pilot')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(heading(page, 1, 'Fixture Pilot')).toBeVisible()
+
+  // The series name above the episode title returns to the series as well.
+  await page.getByRole('button', { name: 'Fixture Series One', exact: true }).click()
+  await expect(heading(page, 1, 'Fixture Series One')).toBeVisible()
+  await expect(page.locator('.episode-card[data-selected]')).toHaveCount(0)
   await capture(page, testInfo, 'detail-series')
 
   await season.selectOption({ index: 1 })
   await expect(titleCard(page, 'Fixture Season Two Premiere')).toBeVisible()
   await expectNoVisibleCard(page, 'Fixture Pilot')
   await capture(page, testInfo, 'detail-series-season-two')
+})
+
+test('a series whose hero was scrolled away comes back when an episode is chosen', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 560 })
+  await openDetail(page, 'Fixture Series One')
+  const main = page.locator('main')
+  await main.evaluate((element) => { element.scrollTop = 400 })
+  expect(await main.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+  await titleCard(page, 'Fixture Pilot').click()
+  await expect(heading(page, 1, 'Fixture Pilot')).toBeVisible()
+  await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBe(0)
+})
+
+test('Play on an unselected series names the episode it opens, and opens it selected', async ({ page }) => {
+  await openDetail(page, 'Fixture Series One')
+  await expect(page.getByRole('button', { name: 'Play S1 E1', exact: true })).toBeVisible()
+  // Marking the first episode watched moves the default on to the next one.
+  await titleCard(page, 'Fixture Pilot').click()
+  await page.getByRole('button', { name: 'Mark watched', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Watched', exact: true })).toBeVisible()
+  await page.locator('.detail-crumb-series').click()
+  await expect(page.getByRole('button', { name: 'Play S1 E2', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Play S1 E2', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Sources', exact: true })
+  await expect(dialog).toContainText('Fixture Series One · Fixture Second')
+  await expect(page.locator('.detail-tag')).toHaveText('S1 E2')
 })
 
 test('detail shows the unavailable state', async ({ page }, testInfo) => {
