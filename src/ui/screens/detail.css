@@ -273,6 +273,8 @@
   gap: 20px;
   padding: 2px var(--page-gutter) 6px;
   overflow: auto hidden;
+  /* Running out of episodes gives at the rail's own ends and stops there. */
+  overscroll-behavior-x: contain;
   scroll-behavior: smooth;
   scroll-padding-inline: var(--page-gutter);
   scrollbar-width: none;
@@ -370,6 +372,7 @@
   padding: 2px var(--page-gutter) 6px;
   margin: 0;
   overflow: auto hidden;
+  overscroll-behavior-x: contain;
   scroll-behavior: smooth;
   scroll-padding-inline: var(--page-gutter);
   list-style: none;

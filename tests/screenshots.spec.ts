@@ -1294,6 +1294,23 @@ test('a paused start offers the play control as soon as the stream is ready', as
 // Scrolling
 // ---------------------------------------------------------------------------------------------
 
+test('rails keep their overscroll to themselves', async ({ page }) => {
+  await openDiscover(page)
+  await expect(page.locator('html')).toHaveCSS('overscroll-behavior', 'none')
+  await expect(page.locator('main')).toHaveCSS('overscroll-behavior', 'none')
+  const rail = page.locator('.poster-row').first()
+  await expect(rail).toHaveCSS('overscroll-behavior-x', 'contain')
+  // A vertical scroll made over a rail still belongs to the page.
+  const main = page.locator('main')
+  await rail.hover()
+  await page.mouse.wheel(0, 240)
+  await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+
+  await openDetail(page, 'Fixture Series One')
+  await expect(page.locator('.episode-row')).toHaveCSS('overscroll-behavior-x', 'contain')
+  await expect(page.locator('.cast-row')).toHaveCSS('overscroll-behavior-x', 'contain')
+})
+
 test('the community addons list scrolls inside its sheet', async ({ page }, testInfo) => {
   await installFixtures(page)
   const hub = Array.from({ length: 40 }, (_, index) => ({
