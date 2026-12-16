@@ -37,6 +37,7 @@ export function createHtmlVideo(video: HTMLVideoElement, fetcher: VideoFetcher =
   let selectedEmbedded: string | undefined
   let mediaError: string | undefined
   let started = false
+  let framed = false
   let closed = false
 
   const hasHlsAudio = () => hls !== undefined && hls.audioTracks.length > 0
@@ -102,8 +103,12 @@ export function createHtmlVideo(video: HTMLVideoElement, fetcher: VideoFetcher =
     updateCueListener()
     const ready = video.readyState >= HTMLMediaElement.HAVE_METADATA
     const duration = Number.isFinite(video.duration) ? video.duration : 0
+    // A resume seeks as soon as metadata lands and readyState can drop back
+    // during it, so the flag only ever turns on for the life of one load.
+    if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) framed = true
     state = {
       ready,
+      frame: framed,
       playing: !video.paused && !video.ended,
       buffering: Boolean(source) && (!ready || (!video.paused && (video.seeking || video.readyState < 3))),
       ended: video.ended,
@@ -160,6 +165,7 @@ export function createHtmlVideo(video: HTMLVideoElement, fetcher: VideoFetcher =
     mediaBlob = undefined
     mediaError = undefined
     started = false
+    framed = false
   }
 
   function setHls(source: VideoLoad, Hls: typeof import('hls.js').default) {

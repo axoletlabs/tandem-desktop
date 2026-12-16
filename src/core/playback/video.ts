@@ -33,6 +33,8 @@ export interface VideoLoad {
 
 export interface VideoState {
   ready: boolean
+  /** A picture has reached the screen for this load. Stays true until the next load. */
+  frame?: boolean
   playing: boolean
   buffering: boolean
   ended: boolean

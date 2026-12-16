@@ -22,19 +22,36 @@
 
 .player-surface .player-media { object-fit: contain; }
 .player-surface .player-poster { pointer-events: none; }
-.player-poster img { width: 100%; height: 100%; object-fit: contain; opacity: .48; }
+.player-poster img { width: 100%; height: 100%; object-fit: contain; opacity: .9; }
 
-/* The title's own wide art darkens the opening frame; when the addon has none,
-   the poster fills the same space as quiet blurred colour. */
+/* The title's art stays over the video output until the first frame is on
+   screen, then fades out onto the picture. It never leaves a blank window
+   between the poster and the film. */
+.player-curtain {
+  position: absolute;
+  inset: 0;
+  transition: opacity 420ms var(--ease-out), visibility 0s linear 0s;
+}
+.player-curtain.is-lifted {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 420ms var(--ease-out), visibility 0s linear 420ms;
+}
+
+/* The opening is the title's own wide art at close to full light, so it reads as
+   a held picture rather than a blank screen. The chrome carries its own scrims
+   where its text sits. When the addon has no wide art, the poster fills the same
+   space as soft colour. */
 .player-backdrop { overflow: hidden; pointer-events: none; background: #000; }
-.player-backdrop img { width: 100%; height: 100%; object-fit: cover; opacity: .52; }
+.player-backdrop img { width: 100%; height: 100%; object-fit: cover; opacity: .86; }
 .player-backdrop::after {
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(to bottom, rgb(0 0 0 / 46%), rgb(0 0 0 / 72%));
+  background: linear-gradient(to bottom, rgb(0 0 0 / 28%), rgb(0 0 0 / 52%));
 }
-.player-backdrop--fallback img { filter: blur(28px) saturate(1.08); opacity: .3; transform: scale(1.12); }
+.player-backdrop--fallback img { filter: blur(28px) saturate(1.08); opacity: .5; transform: scale(1.12); }
 .player-surface--embedded,
 html:has(.player-surface--embedded),
 body:has(.player-surface--embedded) { background: transparent; }
@@ -61,24 +78,42 @@ body:has(.player-surface--embedded) { background: transparent; }
   background: var(--group);
 }
 .player-feedback .feedback { min-height: 180px; }
+/* The opening status is one compact capsule over the held picture: a spinner,
+   the stage, and what is known about the wait. */
 .player-working {
-  color: var(--label);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 10px;
+  width: auto;
+  max-width: min(520px, calc(100% - 32px));
+  padding: 12px 20px;
   border: 1px solid rgb(255 255 255 / 12%);
-  border-radius: var(--radius-control);
-  display: grid;
-  gap: 8px;
-  width: min(460px, calc(100% - 32px));
+  border-radius: 999px;
+  background: rgb(12 12 14 / 84%);
+  box-shadow: 0 24px 64px rgb(0 0 0 / 45%);
+  color: var(--label);
   text-align: center;
-  font-variant-numeric: tabular-nums;
-  background: #0c0c0e;
-  box-shadow: 0 24px 64px rgb(0 0 0 / 55%);
-  padding: 18px 24px;
-  pointer-events: none;
   font-size: var(--size-body);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
-.player-working strong { font-weight: 600; }
-.player-working .control { justify-self: center; margin-top: 8px; pointer-events: auto; }
-.player-working span { color: var(--caption); min-height: 1.4em; font-size: var(--size-sub); }
+.player-working--actions { border-radius: var(--radius-group); }
+.player-working strong { font-weight: 600; white-space: nowrap; }
+.player-working span { color: var(--caption); font-size: var(--size-sub); line-height: var(--line-sub); }
+.player-working .control {
+  flex-basis: 100%;
+  justify-content: center;
+  margin-top: 6px;
+  pointer-events: auto;
+}
+.player-working-spinner {
+  width: 14px;
+  height: 14px;
+  border-color: rgb(255 255 255 / 24%);
+  border-top-color: var(--label);
+}
 .player-notice {
   position: absolute;
   z-index: 4;

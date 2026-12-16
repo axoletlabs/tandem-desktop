@@ -1243,6 +1243,54 @@ test('a watched mark and a saved film appear in the local library', async ({ pag
 })
 
 // ---------------------------------------------------------------------------------------------
+// Opening a stream
+// ---------------------------------------------------------------------------------------------
+
+test('the player holds the title art until the first frame is on screen', async ({ page }, testInfo) => {
+  await openDetail(page, 'Fixture Movie One', { streams: 'direct' })
+  // A slow source keeps the opening state observable.
+  await page.route(movieUrl, async (route) => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 1_500))
+    await serveMovie(route)
+  })
+  await page.getByRole('button', { name: 'Play', exact: true }).click()
+  await page.getByRole('button', { name: /Fixture video/ }).click()
+  const player = page.getByRole('dialog', { name: 'Player', exact: true })
+  const curtain = player.locator('.player-curtain')
+  await expect(curtain).toBeVisible()
+  await expect(curtain).not.toHaveClass(/is-lifted/)
+  await expect(player.locator('.player-transport')).toHaveCount(0)
+  await expect(player.getByRole('status')).toContainText('Opening video')
+  await expect(page.locator('.player-backdrop img')).toHaveJSProperty('naturalWidth', 1280)
+  await capture(page, testInfo, 'player-opening')
+
+  // The art gives way only once a frame exists, and the transport arrives with it.
+  await expect(curtain).toHaveClass(/is-lifted/)
+  await expect(player.locator('.player-transport')).toBeVisible()
+  await expect(player.locator('.player-working')).toHaveCount(0)
+  expect(await page.locator('video').evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThanOrEqual(2)
+  await capture(page, testInfo, 'player-first-frame')
+})
+
+test('a paused start offers the play control as soon as the stream is ready', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('tandem.player-autoplay', 'off'))
+  await openDetail(page, 'Fixture Movie One', { streams: 'direct' })
+  await page.route(movieUrl, async (route) => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 1_500))
+    await serveMovie(route)
+  })
+  await page.getByRole('button', { name: 'Play', exact: true }).click()
+  await page.getByRole('button', { name: /Fixture video/ }).click()
+  const player = page.getByRole('dialog', { name: 'Player', exact: true })
+  const play = player.getByRole('button', { name: 'Play', exact: true })
+  // Nothing to press before metadata; the control arrives with it, without a
+  // loading notice over a stream that is waiting for the reader.
+  await expect(play).toHaveCount(0)
+  await expect(play).toBeVisible()
+  await expect(player.locator('.player-working')).toHaveCount(0)
+})
+
+// ---------------------------------------------------------------------------------------------
 // Live integration path: real Cinemeta over the dev proxy
 // ---------------------------------------------------------------------------------------------
 

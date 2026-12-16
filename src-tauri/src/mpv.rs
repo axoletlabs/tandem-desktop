@@ -27,6 +27,12 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
+// How long an unpaused stream may run with its output still unconfigured
+// before the UI stops waiting for a picture it will not get.
+const UNFRAMED_LIMIT: Duration = Duration::from_secs(3);
+// How long `load` waits for the core to unload the previous file before
+// opening the next one anyway.
+const UNLOAD_TIMEOUT: Duration = Duration::from_millis(1200);
 
 fn check_runtime() -> bool {
     static LIBRARY: OnceLock<Option<libloading::Library>> = OnceLock::new();
@@ -108,6 +114,8 @@ struct MpvInstance {
     load_started: Option<Instant>,
     window_below: Option<i64>,
     awaiting_frame: bool,
+    frame_shown: bool,
+    unframed_since: Option<Instant>,
 }
 
 impl MpvInstance {
@@ -148,6 +156,8 @@ impl MpvInstance {
             load_started: None,
             window_below: None,
             awaiting_frame: false,
+            frame_shown: false,
+            unframed_since: None,
         };
         instance.try_attach_below();
         Ok(instance)
@@ -162,8 +172,20 @@ impl MpvInstance {
         // The video output can recreate its child window on load. Let the
         // next snapshot put the new one back under the WebView.
         self.window_below = None;
+        self.frame_shown = false;
+        self.unframed_since = None;
 
         let _ = self.context.command("stop", &[]);
+        // The core unloads the previous file on its own loop. Wait for idle so
+        // the first snapshot after this call describes the new load and not the
+        // old one's configured output, which would read as a frame already shown.
+        let settle = Instant::now() + UNLOAD_TIMEOUT;
+        while self.context.get_property::<bool>("idle-active").ok() != Some(true) {
+            if Instant::now() >= settle {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(4));
+        }
         self.apply_headers(&request.headers);
 
         match self.pending_position {
@@ -342,7 +364,28 @@ impl MpvInstance {
         let context = &self.context;
         let paused = context.get_property::<bool>("pause").ok().unwrap_or(true);
         let paused_for_cache = context.get_property::<bool>("paused-for-cache").ok().unwrap_or(false);
-        let buffering = paused_for_cache;
+
+        // The UI keeps the title's art up until a picture is on screen, so the
+        // poster never gives way to a blank window while decoders come up. A
+        // paused start shows its held frame without a clock, so it counts as
+        // soon as the output is configured.
+        if ready && !self.frame_shown {
+            let output = context.get_property::<i64>("video-out-params/dw").is_ok_and(|w| w > 0);
+            let running = !paused && !ended && !paused_for_cache;
+            self.unframed_since = if running {
+                Some(self.unframed_since.unwrap_or_else(Instant::now))
+            } else {
+                None
+            };
+            let stalled = self.unframed_since.is_some_and(|since| since.elapsed() > UNFRAMED_LIMIT);
+            if (output && (running || paused || ended)) || stalled || without_video(context) {
+                self.frame_shown = true;
+            }
+        }
+
+        // An unpaused stream that has shown nothing yet is still starting. Until
+        // then it reads as buffering, never as a pause button over a blank window.
+        let buffering = paused_for_cache || (ready && !self.frame_shown && !paused && !ended);
         let playing = ready && !paused && !ended && !buffering;
 
         let cache_end = context.get_property::<f64>("demuxer-cache-time").ok()
@@ -376,6 +419,7 @@ impl MpvInstance {
 
         MpvSnapshot {
             ready,
+            frame: self.frame_shown,
             playing,
             buffering,
             ended,
@@ -445,6 +489,17 @@ impl MpvInstance {
     }
 }
 
+/// True once the loaded file has tracks but no selected video track among them,
+/// so there is no picture for the UI to wait for.
+fn without_video(context: &Mpv) -> bool {
+    let count = context.get_property::<i64>("track-list/count").ok().unwrap_or(0);
+    count > 0 && !(0..count).any(|index| {
+        let kind = context.get_property::<String>(&format!("track-list/{index}/type")).ok();
+        kind.as_deref() == Some("video")
+            && context.get_property::<bool>(&format!("track-list/{index}/selected")).ok().unwrap_or(false)
+    })
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VideoLoad {
@@ -493,6 +548,8 @@ pub struct VideoTrack {
 #[serde(rename_all = "camelCase")]
 pub struct MpvSnapshot {
     pub ready: bool,
+    /// The video output has presented a frame for the current load.
+    pub frame: bool,
     pub playing: bool,
     pub buffering: bool,
     pub ended: bool,
@@ -509,6 +566,7 @@ impl Default for MpvSnapshot {
     fn default() -> Self {
         Self {
             ready: false,
+            frame: false,
             playing: false,
             buffering: false,
             ended: false,

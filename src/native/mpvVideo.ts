@@ -12,6 +12,8 @@ import type {
 
 interface NativeMpvState {
   ready: boolean
+  /** The video output has presented a frame for this load. Absent on an older runtime. */
+  frame?: boolean
   playing: boolean
   buffering: boolean
   ended: boolean
@@ -25,6 +27,9 @@ interface NativeMpvState {
 }
 
 const POLL_INTERVAL = 250
+// While no picture is on screen the opening art is still up, so follow the
+// native player closely and lift it as soon as the first frame lands.
+const OPENING_POLL_INTERVAL = 100
 const MAX_POLL_FAILURES = 5
 let commandQueue: Promise<unknown> = Promise.resolve()
 
@@ -122,6 +127,9 @@ export function createMpvVideo(): VideoController {
 
     return {
       ready: Boolean(native.ready),
+      // Before the runtime reported frames, a running clock was the only sign
+      // that the picture had arrived.
+      frame: native.frame === undefined ? Boolean(native.ready) && finite(native.position) > 0 : Boolean(native.frame),
       playing: Boolean(native.playing),
       buffering: Boolean(native.buffering) || (hasSource && !native.ready),
       ended: Boolean(native.ended),
@@ -152,7 +160,7 @@ export function createMpvVideo(): VideoController {
       }
     }
     if (!closed && current === generation) {
-      timer = window.setTimeout(() => { void poll() }, POLL_INTERVAL)
+      timer = window.setTimeout(() => { void poll() }, state.frame ? POLL_INTERVAL : OPENING_POLL_INTERVAL)
     }
   }
 
@@ -205,6 +213,7 @@ export function createMpvVideo(): VideoController {
     commit({
       ...state,
       ready: false,
+      frame: false,
       playing: false,
       buffering: true,
       ended: false,
@@ -242,7 +251,10 @@ export function createMpvVideo(): VideoController {
       await ensureInit()
       if (closed) return
       await command('mpv_play')
-      commit({ ...state, playing: true, ended: false })
+      // Unpaused is not yet playing: until the first frame the control shows
+      // the opening state, not a pause button over a blank picture.
+      const opening = state.frame === false
+      commit({ ...state, playing: !opening, buffering: opening ? true : state.buffering, ended: false })
       startPolling()
     } catch (error) {
       fail(error)
@@ -252,7 +264,7 @@ export function createMpvVideo(): VideoController {
 
   function pause() {
     if (!initialized || closed) return
-    commit({ ...state, playing: false })
+    commit({ ...state, playing: false, buffering: state.frame === false ? false : state.buffering })
     if (!initialized) return
     void command('mpv_pause').catch(fail)
   }
