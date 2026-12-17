@@ -232,6 +232,19 @@ describe('Use my computer: the torrent engine through the computer', () => {
     expect(phone.calls.at(-1)?.method).toBe('DELETE')
   })
 
+  test('the Wi-Fi transport keeps the same browser flags at start and on each poll', async () => {
+    const flags = { indexAtEnd: true, browserPlayable: true }
+    const phone = harness((path, init) => {
+      if (path === '/__tandem/streams') return Response.json({ id: 'one', url: '/one/media', ...flags })
+      if (path.endsWith('/one')) return Response.json({ status: { phase: 'ready', progress: 0.37, ...flags } })
+      return healthy(path, init)
+    })
+    await phone.link.pair('123456')
+    const handle = await phone.engine.start(request)
+    expect(handle).toMatchObject(flags)
+    expect(await phone.engine.status(handle.id)).toMatchObject({ ...flags, progress: 0.37 })
+  })
+
   test('a missing file index is sent as null so the computer picks the file', async () => {
     const phone = harness()
     await phone.link.pair('123456')

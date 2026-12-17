@@ -54,3 +54,12 @@ test('drops oversized or malformed frames and lets callers ignore unknown fields
   expect(decodeFrame(`{"t":"state","title":"${'x'.repeat(maxFrameChars)}"}`)).toBeNull()
   expect(decodeFrame('{"t":"ping","extra":true}')).toEqual({ t: 'ping', extra: true })
 })
+
+test('room snapshots carry the shared file flags and progress only with the relay URL', () => {
+  const fields = { browserPlayable: true, indexAtEnd: true, engineProgress: 0.73 }
+  const state = readSnapshot({ ...fields, engineUrl: 'https://media.example/engine/some/media' }, 0)
+  expect(readSnapshot(RoomWire.state(state), 0)).toMatchObject(fields)
+  const unsupported = { ...state, browserPlayable: false, indexAtEnd: false }
+  expect(RoomWire.state(unsupported)).toMatchObject({ browserPlayable: false, indexAtEnd: false })
+  expect(RoomWire.state({ ...unsupported, engineUrl: undefined })).not.toHaveProperty('browserPlayable')
+})

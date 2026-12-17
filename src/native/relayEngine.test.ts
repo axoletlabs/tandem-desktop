@@ -50,6 +50,7 @@ interface FakeRelay {
   startRefusal: { status: number; message: string } | null
   /** When set, a start answers with this file index instead of the one requested. */
   startFileIdx: number | null
+  browser: Record<string, unknown>
   reset: () => void
   close: () => Promise<void>
 }
@@ -92,6 +93,7 @@ async function startRelay(): Promise<FakeRelay> {
     engineOnline: true,
     startRefusal: null,
     startFileIdx: null,
+    browser: {},
     reset: () => {},
     close: async () => {},
   }
@@ -172,7 +174,7 @@ async function startRelay(): Promise<FakeRelay> {
         polls: 0,
       })
       const fileIdx = relay.startFileIdx ?? (typeof record.fileIdx === 'number' ? record.fileIdx : 0)
-      return sendJson(201, { id, url: streamUrl, size: media.length, mime: 'video/mp4', fileIdx })
+      return sendJson(201, { id, url: streamUrl, size: media.length, mime: 'video/mp4', fileIdx, ...relay.browser })
     }
 
     const streamMatch = /^\/engine\/streams\/([^/]+)$/.exec(url.pathname)
@@ -186,7 +188,7 @@ async function startRelay(): Promise<FakeRelay> {
         stream.polls += 1
         return sendJson(200, {
           status: {
-            phase: 'ready', progress: 0.5, verifiedPrefixBytes: 32, verifiedBytes: 32,
+            ...relay.browser, phase: 'ready', progress: 0.5, verifiedPrefixBytes: 32, verifiedBytes: 32,
             downloadBytesPerSecond: 5000, peers: 3,
           },
         })
@@ -239,6 +241,7 @@ async function startRelay(): Promise<FakeRelay> {
     relay.engineOnline = true
     relay.startRefusal = null
     relay.startFileIdx = null
+    relay.browser = {}
   }
   let closing: Promise<void> | undefined
   relay.close = () => {
@@ -412,6 +415,21 @@ describe('Use my computer: torrents through the relay', () => {
     expect(handle).toEqual({ id, url: `${relay.base}/${id}/media`, fileIdx: 5 })
     expect(handle.url).toBe(relay.streams.get(id)?.url)
     expect(handle.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/engine\/[0-9a-f]{32}\/media$/)
+  })
+
+  test('browser flags survive start and status, including false and absent values', async () => {
+    const phone = harness()
+    await phone.link.pair('123456')
+    relay.browser = { indexAtEnd: true, browserPlayable: true }
+    const handle = await phone.engine.start(request)
+    expect(handle).toMatchObject(relay.browser)
+    expect(await phone.engine.status(handle.id)).toMatchObject({ ...relay.browser, progress: 0.5 })
+    relay.browser = { indexAtEnd: false, browserPlayable: false }
+    expect(await phone.engine.status(handle.id)).toMatchObject(relay.browser)
+    relay.browser = { indexAtEnd: 'false', browserPlayable: 0 }
+    const invalid = await phone.engine.status(handle.id)
+    expect(invalid.browserPlayable).toBeUndefined()
+    expect(invalid.indexAtEnd).toBeUndefined()
   })
 
   test('missing file hints are sent as null so the computer picks the file', async () => {

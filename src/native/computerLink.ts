@@ -1,4 +1,4 @@
-import { magnetFor } from '../core/sources/torrentEngine'
+import { browserFields, magnetFor } from '../core/sources/torrentEngine'
 import type { TorrentEngine, TorrentHandle, TorrentRequest, TorrentStatus } from '../core/sources/torrentEngine'
 import { localPreferences } from './preferences'
 import type { Preferences } from './preferences'
@@ -212,6 +212,7 @@ export function httpTransport(shape: {
         throw new ComputerError('The computer did not start the stream.', 'rejected')
       }
       return {
+        ...browserFields(started),
         id: started.id,
         url: shape.resolve(started.url),
         fileIdx: typeof started.fileIdx === 'number' ? started.fileIdx : requested.fileIdx ?? 0,
@@ -221,7 +222,8 @@ export function httpTransport(shape: {
       const body = await ask(`/streams/${encodeURIComponent(id)}`, { timeoutMs: streamTimeoutMs })
       const status = body.status as TorrentStatus | undefined
       if (!status || typeof status.phase !== 'string') throw new ComputerError('The computer sent an unknown stream status.', 'rejected')
-      return status
+      const { indexAtEnd, browserPlayable, ...progress } = status
+      return { ...progress, ...browserFields({ indexAtEnd, browserPlayable }) }
     },
     async stop(id) {
       try {

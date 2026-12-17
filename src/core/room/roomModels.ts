@@ -1,3 +1,5 @@
+import type { BrowserFile } from '../sources/torrentEngine'
+
 export const lanRoomPort = 8987
 export const guestRequestTimeoutMs = 30_000
 
@@ -47,7 +49,7 @@ export interface RequestResult {
   reason?: string
 }
 
-export interface PlaybackSnapshot {
+export interface PlaybackSnapshot extends BrowserFile {
   infoHash: string
   fileIdx: number
   title: string
@@ -60,6 +62,7 @@ export interface PlaybackSnapshot {
   /** Through the Tandem relay only: the host's computer's stream for guests who cannot play a
    * torrent themselves. Guests who can, Android included, keep to the torrent. */
   engineUrl?: string
+  engineProgress?: number
   trackers: string[]
   filename?: string
   buffering: boolean

@@ -17,7 +17,20 @@ export interface TorrentRequest {
   episode?: { season: number; episode: number }
 }
 
-export interface TorrentHandle {
+/** Optional when the computer could not identify the container or uses the older protocol. */
+export interface BrowserFile {
+  indexAtEnd?: boolean
+  browserPlayable?: boolean
+}
+
+export function browserFields(raw: { indexAtEnd?: unknown; browserPlayable?: unknown }): BrowserFile {
+  return {
+    ...(typeof raw.indexAtEnd === 'boolean' ? { indexAtEnd: raw.indexAtEnd } : {}),
+    ...(typeof raw.browserPlayable === 'boolean' ? { browserPlayable: raw.browserPlayable } : {}),
+  }
+}
+
+export interface TorrentHandle extends BrowserFile {
   id: string
   /** Loopback URL with a byte-range endpoint. Machine-local: never relay it to a room. */
   url: string
@@ -27,7 +40,7 @@ export interface TorrentHandle {
 export type TorrentPhase = 'metadata' | 'ready' | 'paused' | 'error'
 
 /** Progress is 0..1 of the torrent; speed is bytes per second; peers is live peer count. */
-export interface TorrentStatus {
+export interface TorrentStatus extends BrowserFile {
   phase: TorrentPhase
   progress: number
   verifiedPrefixBytes?: number

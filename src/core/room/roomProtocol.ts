@@ -1,3 +1,4 @@
+import { browserFields } from '../sources/torrentEngine'
 import type { MovieRequest, PlaybackSnapshot, RequestKind } from './roomModels'
 
 export const maxFrameChars = 512 * 1024
@@ -76,7 +77,11 @@ export const RoomWire = {
     position: snapshot.position,
     ...(snapshot.end ? { end: true } : {}),
     ...(snapshot.streamUrl ? { streamUrl: snapshot.streamUrl } : {}),
-    ...(snapshot.engineUrl ? { engineUrl: snapshot.engineUrl } : {}),
+    ...(snapshot.engineUrl ? {
+      engineUrl: snapshot.engineUrl,
+      ...browserFields(snapshot),
+      ...(snapshot.engineProgress !== undefined ? { engineProgress: snapshot.engineProgress } : {}),
+    } : {}),
     ...(snapshot.trackers.length ? { trackers: snapshot.trackers.slice(0, maxTrackers) } : {}),
     ...(snapshot.filename ? { filename: snapshot.filename } : {}),
     ...(snapshot.buffering ? { buffering: true } : {}),
@@ -123,6 +128,8 @@ export function readSnapshot(frame: RoomFrame, fallbackAt: number): PlaybackSnap
     end: frameBoolean(frame, 'end') ?? false,
     streamUrl: frameString(frame, 'streamUrl') || undefined,
     engineUrl: frameString(frame, 'engineUrl') || undefined,
+    ...browserFields(frame),
+    engineProgress: frameNumber(frame, 'engineProgress'),
     trackers: trackers.flatMap((tracker) => {
       if (typeof tracker === 'string') return tracker.trim() ? [tracker] : []
       return typeof tracker === 'number' || typeof tracker === 'boolean' ? [String(tracker)] : []

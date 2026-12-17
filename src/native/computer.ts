@@ -1,4 +1,4 @@
-import type { TorrentEngine } from '../core/sources/torrentEngine'
+import type { BrowserFile, TorrentEngine } from '../core/sources/torrentEngine'
 import type { Preferences } from './preferences'
 import { createComputerEngine, httpTransport, unknownPhoneMessage } from './computerLink'
 import type { ComputerLink, Fetcher } from './computerLink'
@@ -58,7 +58,7 @@ export interface RoomShare {
 }
 
 /** The stream the relay made of it, for the guests to read. */
-export interface SharedRoom {
+export interface SharedRoom extends BrowserFile {
   id: string
   url: string
   size: number
