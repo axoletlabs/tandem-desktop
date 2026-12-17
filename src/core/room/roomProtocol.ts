@@ -76,6 +76,7 @@ export const RoomWire = {
     position: snapshot.position,
     ...(snapshot.end ? { end: true } : {}),
     ...(snapshot.streamUrl ? { streamUrl: snapshot.streamUrl } : {}),
+    ...(snapshot.engineUrl ? { engineUrl: snapshot.engineUrl } : {}),
     ...(snapshot.trackers.length ? { trackers: snapshot.trackers.slice(0, maxTrackers) } : {}),
     ...(snapshot.filename ? { filename: snapshot.filename } : {}),
     ...(snapshot.buffering ? { buffering: true } : {}),
@@ -121,6 +122,7 @@ export function readSnapshot(frame: RoomFrame, fallbackAt: number): PlaybackSnap
     at: frameInteger(frame, 'at') ?? fallbackAt,
     end: frameBoolean(frame, 'end') ?? false,
     streamUrl: frameString(frame, 'streamUrl') || undefined,
+    engineUrl: frameString(frame, 'engineUrl') || undefined,
     trackers: trackers.flatMap((tracker) => {
       if (typeof tracker === 'string') return tracker.trim() ? [tracker] : []
       return typeof tracker === 'number' || typeof tracker === 'boolean' ? [String(tracker)] : []

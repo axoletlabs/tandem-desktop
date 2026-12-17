@@ -21,6 +21,16 @@ test('preserves direct playback state and lets the server stamp its clock', () =
   })
 })
 
+test('carries the engine stream a host offers its guests, and leaves it out when there is none', () => {
+  const engineUrl = 'https://tandem.axolet.com/engine/0123456789abcdef0123456789abcdef/media'
+  const snapshot = readSnapshot({ infoHash: 'a'.repeat(40), engineUrl }, 0)
+  expect(snapshot.engineUrl).toBe(engineUrl)
+  expect(RoomWire.state(snapshot)).toMatchObject({ infoHash: 'a'.repeat(40), engineUrl })
+  const bare = readSnapshot({ infoHash: 'a'.repeat(40) }, 0)
+  expect(bare.engineUrl).toBeUndefined()
+  expect('engineUrl' in RoomWire.state(bare)).toBe(false)
+})
+
 test('caps trackers and preserves the terminal flag', () => {
   const trackers = Array.from({ length: 30 }, (_, index) => `udp://tracker.example/${index}`)
   const snapshot = readSnapshot({ trackers, end: true }, 250)

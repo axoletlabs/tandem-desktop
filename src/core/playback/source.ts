@@ -63,7 +63,12 @@ export function sourceForStream(stream: StreamSource, episode?: PlayableTitle['e
   }
 }
 
-export function sourceForRoom(snapshot: PlaybackSnapshot, session: RoomSession): PlaybackSource | undefined {
+/**
+ * What a guest plays for the host's state. `viaEngine` is for a guest that cannot play a
+ * torrent itself: it then reads the stream the host's computer keeps on the relay, when there
+ * is one, instead of refusing the torrent.
+ */
+export function sourceForRoom(snapshot: PlaybackSnapshot, session: RoomSession, viaEngine = false): PlaybackSource | undefined {
   if (snapshot.end) return
   const direct = mediaUrl(snapshot.streamUrl)
   if (direct && (direct.startsWith('https:') || session.local)) {
@@ -71,6 +76,8 @@ export function sourceForRoom(snapshot: PlaybackSnapshot, session: RoomSession):
     if (url.protocol === 'http:' && session.local && session.hostAddress) url.hostname = session.hostAddress
     return { kind: 'direct', url: url.href }
   }
+  const engine = mediaUrl(snapshot.engineUrl)
+  if (viaEngine && engine && engine.startsWith('https:')) return { kind: 'direct', url: engine }
   if (!/^[0-9a-f]{40}$/i.test(snapshot.infoHash)) return
   return {
     kind: 'torrent',

@@ -9,6 +9,8 @@ export const tauriComputerServer: ComputerServer = {
   info: () => invoke('computer_info'),
   newCode: () => invoke('computer_new_code'),
   forgetPhones: () => invoke('computer_forget_phones'),
+  shareRoom: (share) => invoke('computer_room_share', { share }),
+  unshareRoom: (id) => invoke('computer_room_unshare', { id }),
   subscribe(listener) {
     let disposed = false
     let unlisten: (() => void) | undefined

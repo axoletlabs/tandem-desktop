@@ -467,11 +467,18 @@ test.describe('mocked catalogs, playback and guest rooms', () => {
     expect(errors).toEqual([])
   })
 
-  test('Together joins by code as a guest only and explains a torrent room', async ({ page }, testInfo) => {
+  test('Together explains a torrent room and plays the stream when the host shares it', async ({ page }, testInfo) => {
     const errors = await setupWebFixtures(page)
     const project = testInfo.project.name
 
+    const engineUrl = 'https://media.example.test/engine/0123456789abcdef0123456789abcdef/media'
+    await page.route(engineUrl, serveMovie)
+    let share: () => void
     await page.routeWebSocket('wss://tandem.axolet.com/relay', (ws) => {
+      share = () => ws.send(JSON.stringify({
+        t: 'state', infoHash: '2'.repeat(40), fileIdx: 0, title: 'Torrent Film', engineUrl,
+        playing: false, position: 12, at: Date.now(), seq: 2,
+      }))
       ws.onMessage((raw) => {
         const frame = JSON.parse(String(raw)) as { t?: string; code?: string; name?: string }
         if (frame.t !== 'join') return
@@ -514,6 +521,13 @@ test.describe('mocked catalogs, playback and guest rooms', () => {
     await expect(page.getByText('The host has nothing playing yet.')).toHaveCount(0)
     await expect(page.getByRole('dialog', { name: 'Player' })).toHaveCount(0)
 
+    // A Windows host can finish opening the relay stream after the guest joined.
+    share!()
+    const player = page.getByRole('dialog', { name: 'Player', exact: true })
+    const video = player.locator('video')
+    await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.currentSrc)).toBe(engineUrl)
+    await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeCloseTo(12, 0)
+    await player.getByRole('button', { name: 'Back', exact: true }).click()
     await page.getByRole('button', { name: 'Leave room' }).click()
     expect(errors).toEqual([])
   })

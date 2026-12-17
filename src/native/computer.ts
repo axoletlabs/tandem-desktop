@@ -48,6 +48,23 @@ export interface ComputerServerInfo {
   phones: readonly ComputerServerPhone[]
 }
 
+/** What a host asks its computer to open for the guests of its room. */
+export interface RoomShare {
+  /** The room's code, as the relay knows it. */
+  room: string
+  magnet: string
+  fileIdx: number | null
+  filename: string | null
+}
+
+/** The stream the relay made of it, for the guests to read. */
+export interface SharedRoom {
+  id: string
+  url: string
+  size: number
+  mime: string
+}
+
 /** The desktop app's side: the server phones pair with. */
 export interface ComputerServer {
   start(): Promise<ComputerServerInfo>
@@ -56,6 +73,12 @@ export interface ComputerServer {
   newCode(): Promise<ComputerServerInfo>
   forgetPhones(): Promise<ComputerServerInfo>
   subscribe(listener: () => void): () => void
+  /**
+   * "Watch together" hosted here, for guests who cannot play a torrent: the room's file is
+   * opened on the relay. It needs the relay link, which is up while "Use my computer" is on.
+   */
+  shareRoom?(share: RoomShare): Promise<SharedRoom>
+  unshareRoom?(id: string): Promise<void>
 }
 
 /** Reads the block the desktop app's server puts into `index.html`. */

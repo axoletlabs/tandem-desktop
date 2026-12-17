@@ -57,6 +57,9 @@ export interface PlaybackSnapshot {
   at: number
   end: boolean
   streamUrl?: string
+  /** Through the Tandem relay only: the host's computer's stream for guests who cannot play a
+   * torrent themselves. Guests who can, Android included, keep to the torrent. */
+  engineUrl?: string
   trackers: string[]
   filename?: string
   buffering: boolean

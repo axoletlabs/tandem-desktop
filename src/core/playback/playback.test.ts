@@ -42,6 +42,22 @@ test('prefers a secure relay URL and rewrites LAN HTTP playback to the join addr
     .toMatchObject({ kind: 'torrent', request: { fileIdx: 3 } })
 })
 
+test('a guest that cannot play a torrent reads the engine stream the host offers, over HTTPS only', () => {
+  const session = { phase: 'live', code: 'ABC123', port: 8987, participants: [], requests: [], pendingSince: 0 } as const
+  const relay = { ...session, local: false, participants: [], requests: [] }
+  const engineUrl = 'https://tandem.axolet.com/engine/0123456789abcdef0123456789abcdef/media'
+  const snapshot = readSnapshot({ infoHash: 'a'.repeat(40), fileIdx: 3, engineUrl }, 0)
+  // A guest with an engine of its own keeps to the torrent, as the Android app does.
+  expect(sourceForRoom(snapshot, relay)).toMatchObject({ kind: 'torrent', request: { fileIdx: 3 } })
+  expect(sourceForRoom(snapshot, relay, true)).toEqual({ kind: 'direct', url: engineUrl })
+  // Only a secure address: a relay room never plays plain HTTP.
+  const insecure = readSnapshot({ infoHash: 'a'.repeat(40), engineUrl: engineUrl.replace('https:', 'http:') }, 0)
+  expect(sourceForRoom(insecure, relay, true)).toMatchObject({ kind: 'torrent' })
+  // A stream the host shares directly still comes first.
+  const direct = readSnapshot({ infoHash: 'a'.repeat(40), streamUrl: 'https://media.example/film.mp4', engineUrl }, 0)
+  expect(sourceForRoom(direct, relay, true)).toEqual({ kind: 'direct', url: 'https://media.example/film.mp4' })
+})
+
 test('shares progressive HTTP over LAN and accepts HTTPS playlists in either room', () => {
   expect(roomStreamError('http://media.example/video.mp4', true)).toBeUndefined()
   expect(roomStreamError('http://media.example/video.mp4', false)).toBe('Relay rooms need an HTTPS stream.')

@@ -95,7 +95,8 @@ export function App() {
   const guest = roomConnected && session.role === 'guest'
   const host = session.role === 'host' && session.phase === 'live'
   const snapshot = guest ? session.lastState : undefined
-  const guestSource = snapshot ? sourceForRoom(snapshot, session) : undefined
+  // A guest that cannot play a torrent reads the one the host's computer keeps on the relay.
+  const guestSource = snapshot ? sourceForRoom(snapshot, session, !caps.torrents) : undefined
   const guestTorrentBlocked = Boolean(guest && guestSource?.kind === 'torrent' && !caps.torrents)
   const guestScreening = guestSource && snapshot && !guestTorrentBlocked ? {
     source: guestSource, title: snapshot.title, poster: snapshot.poster,

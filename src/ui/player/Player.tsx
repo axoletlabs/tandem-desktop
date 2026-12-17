@@ -13,10 +13,12 @@ import type { VideoController, VideoState } from '../../core/playback/video'
 import type { StreamSource } from '../../core/models/stremio'
 import type { GuestRequest, MovieRequest, PlaybackSnapshot, RoomSession } from '../../core/room/roomModels'
 import type { WatchRoom } from '../../core/room/watchRoom'
+import { magnetFor } from '../../core/sources/torrentEngine'
 import type { TorrentHandle, TorrentStatus } from '../../core/sources/torrentEngine'
 import type { CatalogRepository } from '../../core/stremio/catalogRepository'
 import { mark } from '../../native/timing'
 import { native } from '../../native'
+import type { SharedRoom } from '../../native/computer'
 import { capabilitiesOf } from '../../native/types'
 import type { LanMediaLease } from '../../native/types'
 import type { WebKitVideoElement } from '../../native/webCapabilities'
@@ -50,6 +52,8 @@ interface PlayerProps {
 interface ReadySource {
   torrent?: TorrentHandle
   sharedUrl?: string
+  /** The host's stream on the relay, for guests who cannot play a torrent. */
+  engineUrl?: string
 }
 
 const controlDelayMs = 2_500
@@ -110,6 +114,7 @@ export function Player(props: PlayerProps) {
     let open: VideoController | undefined
     let torrent: TorrentHandle | undefined
     let lanMedia: LanMediaLease | undefined
+    let sharing: Promise<SharedRoom | undefined> | undefined
     let unsubscribe: (() => void) | undefined
     let stopMeter: (() => void) | undefined
     let statusTimer: number | undefined
@@ -123,6 +128,15 @@ export function Player(props: PlayerProps) {
       const { id } = lanMedia
       lanMedia = undefined
       void native.lanMedia?.close(id).catch(() => undefined)
+    }
+
+    /** Ends the room's stream on the relay when the host leaves the player. */
+    function stopRoomShare() {
+      // The room can close before either the video or the share finishes opening.
+      void sharing?.then((shared) => {
+        if (shared) void native.computerServer?.unshareRoom?.(shared.id).catch(() => undefined)
+      })
+      sharing = undefined
     }
 
     function stopTorrent() {
@@ -140,6 +154,7 @@ export function Player(props: PlayerProps) {
         // Through a computer, the status says what became of the stream: the phone was forgotten,
         // or the computer fell silent.
         setError(native.computer && status.message ? status.message : 'The torrent stopped. Try another source.')
+        stopRoomShare()
         stopTorrent()
         return
       }
@@ -171,6 +186,13 @@ export function Player(props: PlayerProps) {
             return
           }
           void readTorrent(torrent.id)
+          // "Watch together" over the relay: a guest that cannot play a torrent reads this
+          // computer's file through it. Asked for now, without holding up the host's own playback.
+          if (host && !lanHost && native.computerServer?.shareRoom) {
+            sharing = native.computerServer.shareRoom({
+              room: room.getSession().code, magnet: magnetFor(source.request), fileIdx: torrent.fileIdx, filename: source.request.filename ?? null,
+            }).catch(() => undefined)
+          }
         }
         const href = source.kind === 'direct' ? source.url : torrent?.url
         if (!href) throw new Error('The stream could not open.')
@@ -204,9 +226,18 @@ export function Player(props: PlayerProps) {
         const options = new Map((selection.subtitles ?? []).map((track) => [track.url, track]))
         for (const track of videoSubtitles(subtitleOptions)) options.set(track.url, options.get(track.url) ?? track)
         const snapshot = room.getSession().lastState
-        const sameSource = snapshot && (source.kind === 'direct' ? snapshot.streamUrl === source.url : snapshot.infoHash === source.request.infoHash)
+        const sameSource = snapshot && (source.kind === 'direct' ? (snapshot.streamUrl === source.url || snapshot.engineUrl === source.url) : snapshot.infoHash === source.request.infoHash)
         const resume = purpose !== 'solo' && sameSource ? room.targetPosition(snapshot) : selection.resumeAt
-        loadedMedia.current = { torrent, sharedUrl: lanMedia?.url ?? (source.kind === 'direct' ? source.url : undefined) }
+        const ready: ReadySource = { torrent, sharedUrl: lanMedia?.url ?? (source.kind === 'direct' ? source.url : undefined) }
+        loadedMedia.current = ready
+        if (sharing) {
+          void sharing.then((shared) => {
+            // The player left, or the computer could not share: the guests keep to the torrent.
+            if (!shared || !sharing) return
+            ready.engineUrl = shared.url
+            sendSnapshot.current?.()
+          })
+        }
         prepared = true
         mark('video-load')
         await next.load({
@@ -215,6 +246,7 @@ export function Player(props: PlayerProps) {
         })
       } catch (reason) {
         stopLanMedia()
+        stopRoomShare()
         stopTorrent()
         if (!abort.signal.aborted) setError(playbackError(reason))
       }
@@ -233,6 +265,7 @@ export function Player(props: PlayerProps) {
       open?.close()
       if (controller.current === open) controller.current = undefined
       stopLanMedia()
+      stopRoomShare()
       stopTorrent()
     }
   }, [repository, selection, room, guest, host, lanHost, purpose, attempt, nextSequence, onCheckpoint])
@@ -287,6 +320,7 @@ export function Player(props: PlayerProps) {
         title: selection.title, poster: selection.poster,
         playing: view.playing, position: view.position, at: now, end: false,
         streamUrl: prepared.sharedUrl,
+        engineUrl: prepared.engineUrl,
         filename: roomSource.kind === 'torrent' ? roomSource.request.filename : undefined,
         trackers: roomSource.kind === 'torrent' ? (roomSource.request.trackers ?? []) : [],
         buffering: view.buffering, seq: nextSequence(),
