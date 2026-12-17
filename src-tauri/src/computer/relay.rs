@@ -378,7 +378,7 @@ impl Link {
         let outcome = tokio::time::timeout(SHARE_TIMEOUT, answered).await;
         self.shares.lock().unwrap().remove(&rid);
         match outcome {
-            Ok(Ok(shared)) => Ok(shared),
+            Ok(Ok(answer)) => answer,
             Ok(Err(_)) => Err(SHARE_LINK_CLOSED.to_string()),
             Err(_) => Err(SHARE_TOO_LONG.to_string()),
         }
