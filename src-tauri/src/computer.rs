@@ -1,6 +1,6 @@
 //! "Use my computer": the desktop app serves its own app bundle to phones on the same Wi-Fi.
 //!
-//! An HTTPS page cannot play `http://<lan-ip>` media (measured, see docs/web-app.md), so the
+//! An HTTPS page cannot play `http://<lan-ip>` media (mixed content), so the
 //! page a phone opens has to come from this computer over plain HTTP, which makes the video
 //! same-origin. One listener serves the embedded app at `/`, marked with a JSON block, and a
 //! small API under `/__tandem`:

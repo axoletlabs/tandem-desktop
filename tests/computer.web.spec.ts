@@ -6,7 +6,7 @@ import { movieUrl, serveMovie } from './videoFixture'
 
 /**
  * "Use my computer", the phone half. The desktop app serves this same bundle over plain HTTP
- * because an HTTPS page cannot play the computer's media (docs/web-app.md). The fake computer in
+ * because an HTTPS page cannot play the computer's media (mixed content). The fake computer in
  * `computerFixture.ts` serves the real desktop bundle from `dist/` the way the desktop server
  * does, so these tests open a page whose origin is the computer's own.
  */

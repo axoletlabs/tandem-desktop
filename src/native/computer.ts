@@ -14,7 +14,7 @@ export type { ComputerLink, ComputerPhase, ComputerState } from './computerLink'
  * its torrents.
  *
  * The desktop app serves this same app bundle over plain HTTP from its own server, because an
- * HTTPS page may not play HTTP media (see docs/web-app.md). That server puts a JSON block with
+ * HTTPS page may not play HTTP media (mixed content). That server puts a JSON block with
  * the id `tandem-computer` into `index.html`; finding it is how the app knows a computer served
  * it. The phone pairs once with a six-digit code from the computer's Settings and keeps a token
  * under `computer-token`; every later request carries that token to `/__tandem`. The pairing
