@@ -1,7 +1,7 @@
 # Tandem web app
 
-Status: first milestone built on `feat/web-app`, verified in headless WebKit and Chromium, not yet checked on a real iPhone. "Use my computer" was added on 2026-12-15, see below.
-Date: 2026-12-14.
+Status: first milestone built on `feat/web-app`, verified in headless WebKit and Chromium, not yet checked on a real iPhone. "Use my computer" was added on 2026-12-15 and its relay path ("Away from home") on 2026-12-17, see below.
+Date: 2026-12-17.
 Plan: `docs/web-platform-plan.md` on `research/web-platform`.
 
 The web app is the same React code as the Windows app, built as a static site with `pnpm build:web` and served under `/web/`. It is a responsive PWA: phones get the Android layout, tablets and desktops keep the desktop layout.
@@ -11,7 +11,7 @@ The web app is the same React code as the Windows app, built as a static site wi
 - **Build target.** `vite build --mode web` resolves `src/native/index.ts` to `src/native/web.ts` through a Vite alias, so `@tauri-apps/*`, mpv, the updater and the LAN room transport never enter the bundle. `scripts/check-web-bundle.mjs` fails the build when a desktop package name or command appears in `dist-web/`, and when a service worker precache entry is missing.
 - **Capabilities.** `NativeAdapter.capabilities` (see `src/native/types.ts`) is what screens read: `torrents`, `lanRooms`, `hostRooms`, `mpv`, `nativeHls`, `mse`, fullscreen and picture in picture support. Web reports no torrents, no LAN rooms and no hosting.
 - **Browse.** Discover, Search, Detail and Sources work from direct addon fetches. A third-party addon without CORS headers fails with "This addon does not allow browser access. Add it in the desktop or Android app."
-- **Playback.** Direct HTTP(S) files, HLS (native on Safari with AirPlay allowed, `hls.js` on Chromium and Firefox) and debrid links that arrive as direct URLs. Torrent rows stay listed, disabled, with a "Needs desktop app" tag. A title with only torrents or header-gated files shows a note on Detail and in Sources. Web never downloads a video into a blob.
+- **Playback.** Direct HTTP(S) files, HLS (native on Safari with AirPlay allowed, `hls.js` on Chromium and Firefox) and debrid links that arrive as direct URLs. Torrent rows play through a paired computer ("Use my computer", on the Wi-Fi or away from home); without one they stay listed, disabled, with a "Pair your computer" tag. Header-gated files keep the "Needs desktop app" tag. A title with only torrents or header-gated files shows a note on Detail and in Sources. Web never downloads a video into a blob.
 - **Shells.** `src/ui/shell/tandemLayout.ts` ports `AdaptiveLayout.kt`: below 600 the Android tab bar (49px plus the safe area), 600 to 839 and short landscape windows the 84px rail, 840 and above the desktop sidebar. `useTandemLayout` sets `data-shell`, `data-nav`, `data-short` and `data-two-panes` on the root before the first paint. Sheets are bottom sheets on phones with a drag handle, centered on portrait tablets and trailing panels in landscape.
 - **Together.** Guests join from `web/#/join/CODE`, `#together?code=CODE` or `?code=CODE`. Hosting is off; the lobby says so. A host playing a torrent produces "The host is playing a torrent. Browsers can't join this source." Blocked autoplay shows "Start viewing".
 - **PWA.** `viteWebPwa.ts` emits `manifest.webmanifest`, icons (192, 512, maskable 512, Apple 180), `offline.html` and `sw.js`. The worker is network-first for navigation with an offline fallback, cache-first for hashed assets, and never touches media, range requests or other origins. A new build waits until the user taps Reload, and never reloads during playback or a room.
@@ -21,7 +21,7 @@ The web app is the same React code as the Windows app, built as a static site wi
 ## Commands
 
 - `pnpm build:web`: typecheck, build `dist-web/`, scan the bundle.
-- `pnpm test:web`: build `dist/` and `dist-web/`, then play `tests/web.spec.ts` and `tests/computer.web.spec.ts` with `playwright.web.config.ts`. Browsers live in the ignored `.tool-cache/playwright` (`PLAYWRIGHT_BROWSERS_PATH=.tool-cache/playwright pnpm exec playwright install --with-deps chromium webkit`). The suite needs `ffmpeg` to cut the HLS fixture.
+- `pnpm test:web`: build `dist/` and `dist-web/`, then play `tests/web.spec.ts`, `tests/computer.web.spec.ts` and `tests/relay.web.spec.ts` with `playwright.web.config.ts`. The HTTPS bundle is built with `VITE_ENGINE_URL=http://127.0.0.1:4180/engine`, the address of the stand-in relay of `tests/relayFixture.ts`; `pnpm build:web` alone builds the real address. Browsers live in the ignored `.tool-cache/playwright` (`PLAYWRIGHT_BROWSERS_PATH=.tool-cache/playwright pnpm exec playwright install --with-deps chromium webkit`). The suite needs `ffmpeg` to cut the HLS fixture.
 - `cargo test --manifest-path src-tauri/Cargo.toml --lib`: the Rust unit tests, among them the "Use my computer" server.
 - `node scripts/serve-web-preview.mjs --port 4178`: serve a build at `http://127.0.0.1:4178/web/` with the production cache headers.
 
@@ -29,7 +29,7 @@ The web app is the same React code as the Windows app, built as a static site wi
 
 Playwright projects: WebKit at 390×844 and 932×430 (iPhone user agent, touch, 3x), WebKit at 834×1112 (iPad), Chromium at 390×844 and 1440×900. The suite needs `ffmpeg` for the HLS fixture.
 
-- Every project opens Discover, waits for a late second catalog, checks the shell kind, asserts zero horizontal overflow and a layout shift below 0.01, searches, opens a detail, checks the Sources sheet (torrent and header-gated rows carry `aria-disabled` and the "Needs desktop app" tag), plays an MP4 and then an HLS playlist (native URL on WebKit, `blob:` MediaSource on Chromium), and reports zero console errors.
+- Every project opens Discover, waits for a late second catalog, checks the shell kind, asserts zero horizontal overflow and a layout shift below 0.01, searches, opens a detail, checks the Sources sheet (torrent rows carry `aria-disabled` and the "Pair your computer" tag, header-gated rows the "Needs desktop app" tag), plays an MP4 and then an HLS playlist (native URL on WebKit, `blob:` MediaSource on Chromium), and reports zero console errors.
 - Every project joins a mocked relay room from `#/join/CODE` without host controls and sees the torrent message.
 - WebKit and Chromium both check the manifest and icons, that the first service worker activation does not reload the page, that the shell loads offline from the cache, that the offline page answers once the shell entry is removed, and that a new build waits for the Reload tap, replaces the cache and leaves one shell cache behind.
 - WebKit runs with reduced motion and asserts transitions are off.
@@ -59,7 +59,7 @@ Layout shift on Discover is 0.000 in every project.
 
 ## Limits
 
-- Torrents never play from the HTTPS site. With the default addons a title only has torrents, so web users need a direct or debrid addon, the Windows and Android apps, or "Use my computer" below on a phone that is on the same Wi-Fi as a computer running the desktop app.
+- Torrents never play from the HTTPS site on their own. With the default addons a title only has torrents, so web users need a direct or debrid addon, the Windows and Android apps, or "Use my computer" below: a computer running the desktop app, on the same Wi-Fi or anywhere through the relay.
 - A `<video>` element cannot send custom headers. Header-gated MP4 links are unavailable on web; header-gated HLS plays only where `hls.js` can run.
 - Safari on iPhone plays H.264/AAC and HEVC in MP4 and HLS, not MKV, AC-3 or DTS. The player reports "This file's format can't play in a browser."
 - iPhone has no element fullscreen: the Fullscreen button uses the system player, which replaces the custom controls. AirPlay has no in-app picker; use Control Center.
@@ -97,7 +97,7 @@ Consequence for "Use my computer": the PC itself must serve the page over plain 
 
 ## Use my computer
 
-A phone on the same Wi-Fi can play torrents through the Tandem desktop app. The computer serves the page itself over plain HTTP, because of the mixed content result above, so the page and the video share one origin. The HTTPS site at `tandem.axolet.com/web/` is unchanged: no torrents, and no "Use my computer" in Settings.
+A phone on the same Wi-Fi can play torrents through the Tandem desktop app. The computer serves the page itself over plain HTTP, because of the mixed content result above, so the page and the video share one origin. A phone anywhere else does the same through the Tandem relay, from the HTTPS site; that is the next section, "Away from home: through the relay".
 
 How it works:
 
@@ -123,7 +123,7 @@ Verified on 2026-12-15:
 
 - `cargo test --lib` on Linux, 11 tests of which 10 are new in `computer.rs`. They cover the `pickFile` port against every case of `fileSelection.test.ts`, code generation and expiry, the rate limit, the pairing file (round trip, damage, a folder that does not exist yet, a write that cannot be made), the marker block, a phone ending its own pairing, and a full HTTP round trip against the real router on loopback: the page and its headers, hashed asset caching, status with and without a token, a refused stream without one, a refused preflight, wrong and right codes with lockout and single use, the refusals of a server without an engine, byte ranges through the LAN proxy, stream ownership and end of stream, and the hard limits: a named `Host`, an oversized body, a full phone list that never spends a code, and the places held by starts in flight. The Windows job runs the same tests.
 - Vitest, 22 tests in `src/native/computer.test.ts`: pairing state, the token header, a phone that ends its own pairing, storage that refuses to keep the token, overlapping checks, offline and recovery, a stale token dropped, a wrong code, the device label, the marker block, start, status and stop against a fake computer with the sentences the player shows, giving up a start, timeouts and stalled bodies, and a stream lost mid-play to a silent computer or a forgotten phone.
-- Playwright, WebKit and Chromium at 390×844, in `tests/computer.web.spec.ts`. `tests/computerFixture.ts` serves the real desktop bundle from `dist/` over plain HTTP with the marker and the same `/__tandem` routes. A phone pairs with the code after a wrong one is refused, keeps the pairing when the page is loaded again from the computer, sees the torrent row turn playable, plays the MP4 from `/__tandem/streams/{id}/media` while the computer is polled for status, and its stream is deleted when the player closes. Mid-play, a computer that stops answering ends the stream with its sentence and the player stops asking, the rows fall back to "Computer not responding", Settings says "Not responding" and "Try again" repairs it; a phone the computer forgot is told so and sends no token afterwards; and a direct source still plays without the computer. The HTTPS build has no "Use my computer" category.
+- Playwright, WebKit and Chromium at 390×844, in `tests/computer.web.spec.ts`. `tests/computerFixture.ts` serves the real desktop bundle from `dist/` over plain HTTP with the marker and the same `/__tandem` routes. A phone pairs with the code after a wrong one is refused, keeps the pairing when the page is loaded again from the computer, sees the torrent row turn playable, plays the MP4 from `/__tandem/streams/{id}/media` while the computer is polled for status, and its stream is deleted when the player closes. Mid-play, a computer that stops answering ends the stream with its sentence and the player stops asking, the rows fall back to "Computer not responding", Settings says "Not responding" and "Try again" repairs it; a phone the computer forgot is told so and sends no token afterwards; and a direct source still plays without the computer. The HTTPS build never makes a `/__tandem` request: its "Use my computer" goes through the relay, which `tests/relay.web.spec.ts` covers.
 - `tests/computer.desktop.spec.ts`, in the desktop Playwright suite, mounts the desktop pane with a stand-in server and runs the selectors and scripts of the Windows smoke check on every `pnpm shots`: a start that fails says so and leaves the switch off, the switch starts the server, the code shows and an expired one is withdrawn, a paired phone is listed with the day it paired, "New code" and "Forget all phones" act, the switch stops the server, and a launch with the switch on brings the server back.
 - The Windows smoke job in CI drives the real pane on Windows: its switch starts the server, the pane's code pairs a phone over HTTP, "New code" and "Forget all phones" act, and the switch stops the server. Its result is in the CI run, not in this document.
 
@@ -131,10 +131,51 @@ Limits:
 
 - The page, the token and the video travel in plain HTTP on the Wi-Fi. Anyone who can listen on that network can read the token and use the computer as that phone. That is the trust level of a password-protected home Wi-Fi; leave the switch off on a network you do not trust.
 - Anyone on the Wi-Fi can open the page and use it unpaired, with their own account and direct sources. Nothing of the computer's is reachable without a pairing.
-- One network only. Away from home through the relay is not part of this.
+- One network only. Away from home goes through the relay, in the next section, with other limits.
 - The browser suite reaches its fake computer over loopback, which browsers treat as a secure context. The private-address case is covered by the mixed content spike (page and MP4 over HTTP from `172.17.0.1`), not by the suite.
 - Nothing in the installer opens the port. The first listen depends on the Windows Defender Firewall prompt. A computer with no IPv4 address of its own still serves, but the pane has no address to show for it.
 - Headless WebKit on Linux decodes through GStreamer, and no real iPhone has run this yet.
+
+## Away from home: through the relay
+
+A phone that is not on the computer's Wi-Fi plays the computer's torrents from the HTTPS site, `tandem.axolet.com/web/`. The desktop app keeps one socket open to the Tandem relay and is an engine there; the phone pairs with the same six-digit code as on the Wi-Fi; the relay asks the computer for the file's bytes and serves them to the phone's video element over HTTPS. Every video byte crosses the relay, which is what playing away from home costs without a server at home.
+
+How it works:
+
+- **Relay.** `backend/server.mjs` in axoletlabs/tandem keeps its room sync as it was and gains the engine API under `/engine`. Its header comment is the protocol: the paths, the frames of the engine socket, the limits, and the reason behind each choice. The computer opens `wss://tandem.axolet.com/engine`; nginx passes that upgrade and `/engine/...` to the same server as the rooms. `node smoke.mjs` (rooms) and `node engine.test.mjs` (engines) run from `backend/`.
+- **Identity.** The desktop app generates an engine id and a secret once and keeps them in `computer-engine.json`, next to `computer-pairing.json`. It proves the secret with every connection; the relay keeps only its hash, and nothing on disk. The hello carries the computer's relay-paired phones, by token hash, and the relay follows that list: a relay restart, or a phone unpaired while the computer was away, changes nothing for the phones that remain. A phone the relay forgets while the computer is away is left out of the computer's next hello and named again, so the computer forgets it too.
+- **Pairing.** The pane's pairing code is registered with the relay and works once there as well. "New code" replaces it on both sides, and a code spent on the Wi-Fi is withdrawn from the relay. `POST /engine/pair { code, name }` answers `{ token, engine: { name } }`; `GET /engine/status` says whether the phone is paired and whether the computer is connected; `DELETE /engine/pair` forgets. Five wrong codes from one address lock pairing for a minute. A wrong code names no computer, so forty wrong codes from anywhere lock it for everyone for a minute.
+- **Streams.** `POST /engine/streams` has the relay ask the computer with `stream.start`. The computer runs the two steps of `torrent_start` and picks the file with `pickFile`, as for the Wi-Fi, then answers with the size and type that its own media route reports. The phone gets `{ id, url, size, mime }`, with the url on the relay. `GET /engine/streams/{id}` once a second follows the stream and keeps it alive; a stream nobody reads, asks about or writes to for three minutes is stopped on the computer, as on the Wi-Fi.
+- **Reading.** `GET /engine/{streamToken}/media` serves one byte range; the stream token is a 128-bit capability, since a video element cannot send headers. The relay reads the file from the computer in chunks of 2 MiB, one `stream.read` per chunk over the engine socket, with one chunk asked for at once and a second once half of the current chunk is on its way. Every chunk on the relay counts against one budget of 24 MiB, so the relay's 96 MB heap is never in reach of the media path, and a chunk is only asked for once the viewer has reached the chunk before it. The computer answers each read from its own loopback media route, the same `lan_media` proxy the Wi-Fi phones use, in binary frames of at most 64 KiB; it reads no faster than the relay takes them.
+- **Limits.** 4 streams per computer, 2 per phone and 8 per relay, starts in flight included; 16 phones per computer; bodies of 8 KiB; CORS for the origin `https://tandem.axolet.com` exactly, and no browser origin at all on the engine socket.
+- **Desktop.** `src-tauri/src/computer/relay.rs` is the engine's half; `computer.rs` starts it with the switch and shares the pairing code and the table of streams with it. The pane names both ways in: "On this Wi-Fi" with the address and the QR code, and "Away from home" with "Through the Tandem relay" and "Connected" or "Not connected".
+- **Web.** `src/native/relayEngine.ts` carries the contract of `computer.ts` over the relay's API; `src/native/computerLink.ts` holds what the two share. The HTTPS bundle has the relay transport only (`scripts/check-web-bundle.mjs` still fails it on `/__tandem`) and the page a computer serves has the Wi-Fi one only. A visitor with no token is unpaired without a request. `VITE_ENGINE_URL` at build time replaces the relay's address, for the browser suite.
+
+To pair:
+
+1. On the computer, open Settings, "Use my computer", and switch "Let phones use this computer" on. "Away from home" says "Connected" once the relay answered.
+2. On the phone, anywhere, open `tandem.axolet.com/web/`, Settings, "Use my computer", type the six digits and tap Pair. The status turns to "Paired with <computer>".
+3. Play a torrent source as on the desktop. "Forget this computer" on the phone, or "Forget all phones" on the computer, ends the pairing on both sides.
+
+Without a pairing, torrent rows say "Pair your computer" and a tap says where to pair. When the relay answers but the computer is not connected, they say "Computer offline" and a tap says "Your computer is offline."; when the relay itself does not answer, they say "Computer not responding" with the Wi-Fi sentence. Mid-play, a computer that drops off the relay ends the stream with "Your computer is offline." at the next poll, and a relay that stops answering ends it with "Your computer stopped responding. Check that Tandem is open on it." after three unanswered polls. Direct and debrid sources never need the computer or the relay.
+
+Verified on 2026-12-17:
+
+VERIFIED-RELAY
+
+Limits:
+
+- Every video byte crosses the relay: the computer's upload, the relay's line, and the phone's download. The relay serves at most 8 streams at once and holds at most 24 MiB of video.
+- A stream ends when the computer's socket to the relay closes, after a relay deploy or a network change. The phone plays the source again.
+- The relay sees the bytes and the magnets; it stores neither. Its log must stay free of them: nothing in `server.mjs` prints a request, and the media path holds a stream token, so nginx must not log request paths or query strings for `/engine/` (see the deploy checklist).
+- Registration needs no account. The relay keeps at most 1024 computers and forgets the one that has been away longest when the table is full; a computer that is connected is never forgotten.
+- The desktop app opens one outbound WebSocket to `tandem.axolet.com` on port 443 while the switch is on. Nothing in the installer changes the firewall for that, since outbound connections need no rule.
+- Not checked on real hardware: a Windows PC through the production relay with an iPhone and an Android browser, Safari's range pattern on a real device, and the outbound WebSocket on a home network.
+
+Deploying the relay (for whoever deploys anchit):
+
+- The file is `/srv/tandem-relay/server.mjs`, the whole of `backend/server.mjs`; the unit `tandem-relay.service` needs no change beyond what it has (`--max-old-space-size=96` holds). `ENGINE_ORIGIN` defaults to `https://tandem.axolet.com`; `ENGINE_PUBLIC_ORIGIN` defaults to the same.
+- nginx, in the `tandem` site, next to the existing `location = /relay`: one location for `/engine` that passes HTTP and the WebSocket upgrade, with `proxy_buffering off` so video flows as it arrives, a read timeout above the relay's heartbeat (at least 120 s), request bodies capped at 8 KiB, and no access log for it, because a media path holds a stream token.
 
 ## Needs a real iPhone
 

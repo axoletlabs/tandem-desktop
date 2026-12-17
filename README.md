@@ -51,7 +51,7 @@ Run `pnpm typecheck`, `pnpm lint`, `pnpm test`, and `pnpm build` for the fronten
 `pnpm build:web` builds the static web app into `dist-web/` from the same React code, served under `/web/`. The bundle contains no Tauri or Rust code; `scripts/check-web-bundle.mjs` fails the build if any desktop command or package name appears in it.
 
 - Phones below 600px get the Android layout with the bottom tab bar, tablets and landscape phones the Android rail, and windows of 840px and above the desktop sidebar. The thresholds mirror `AdaptiveLayout.kt`.
-- Playback is direct HTTP(S), HLS (native on Safari, hls.js elsewhere) and debrid links that arrive as direct URLs. Torrent rows stay visible and are marked "Needs desktop app".
+- Playback is direct HTTP(S), HLS (native on Safari, hls.js elsewhere) and debrid links that arrive as direct URLs. Torrent rows play through a paired computer running the desktop app ("Use my computer", on the same Wi-Fi or anywhere through the Tandem relay) and are marked "Pair your computer" until one is paired.
 - Together joins rooms as a guest from `web/#/join/CODE` or `?code=CODE`. Hosting needs the Windows or Android app.
 - `pnpm test:web` runs the WebKit and Chromium suite in `tests/web.spec.ts` against `dist-web/`. Install the browsers into the ignored tool cache first: `PLAYWRIGHT_BROWSERS_PATH=.tool-cache/playwright pnpm exec playwright install --with-deps chromium webkit`.
 - `node scripts/serve-web-preview.mjs --port 4178` serves a build at `http://127.0.0.1:4178/web/` with gzip and the production cache headers.
