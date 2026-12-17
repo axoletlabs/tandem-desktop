@@ -49,7 +49,10 @@ use uuid::Uuid;
 
 use crate::{lan, lan_media, torrent};
 
+mod browser;
 mod relay;
+
+use browser::BrowserInfo;
 
 /// Next to the LAN room port (8987). Another program on it means an ephemeral port.
 const PREFERRED_PORT: u16 = 8988;
@@ -151,6 +154,7 @@ struct Limiter {
 
 /// One phone's open torrent: its lease in the engine and the proxy a video element reads.
 struct Stream {
+    browser: BrowserInfo,
     phone: String,
     lease: String,
     proxy: lan_media::Proxy,
@@ -222,6 +226,8 @@ pub struct SharedRoom {
     pub(crate) url: String,
     pub(crate) size: u64,
     pub(crate) mime: String,
+    #[serde(flatten)]
+    browser: BrowserInfo,
 }
 
 /// What the desktop's Settings read. Sent as camelCase.
@@ -610,7 +616,7 @@ async fn open_stream(
     torrents: &TorrentAccess,
     phone: &str,
     request: StreamRequest,
-) -> Result<(String, usize), String> {
+) -> Result<(String, usize, BrowserInfo), String> {
     let pairings = shared.pairings.clone();
     open_stream_with(shared, torrents, phone, request, None, &move |token: &str| {
         pairings.lock().unwrap().iter().any(|known| same_secret(&known.token, token))
@@ -628,7 +634,7 @@ async fn open_stream_with(
     request: StreamRequest,
     wanted: Option<&str>,
     paired: &(dyn Fn(&str) -> bool + Send + Sync),
-) -> Result<(String, usize), String> {
+) -> Result<(String, usize, BrowserInfo), String> {
     let opened = torrents.open(&request.magnet).await?;
     let lease = opened.id;
     let Some(file) = pick_file(&opened.files, request.file_idx, request.filename.as_deref()) else {
@@ -637,6 +643,16 @@ async fn open_stream_with(
     };
     let activated = match torrents.activate(&lease, file).await {
         Ok(activated) => activated,
+        Err(message) => {
+            release(torrents, &lease).await;
+            return Err(message);
+        }
+    };
+    let selection = browser::choose(&activated.base_url, &activated.files, file, |files| {
+        torrents.select(&lease, files)
+    }).await;
+    let (file, browser) = match selection {
+        Ok(result) => result,
         Err(message) => {
             release(torrents, &lease).await;
             return Err(message);
@@ -669,12 +685,13 @@ async fn open_stream_with(
         }
         streams.open.insert(id.clone(), Stream {
             phone: phone.to_owned(),
+            browser,
             lease,
             proxy,
             seen: Instant::now(),
         });
     }
-    Ok((id, file))
+    Ok((id, file, browser))
 }
 
 impl TorrentAccess {
@@ -693,6 +710,11 @@ impl TorrentAccess {
         file: usize,
     ) -> Result<torrent::TorrentSessionResponse, String> {
         torrent::activate(&self.runtime().await?, file, Some(lease), 0).await
+    }
+
+    async fn select(&self, lease: &str, files: Vec<usize>) -> Result<(), String> {
+        let id = lease.parse().map_err(|_| "The torrent session is invalid.".to_string())?;
+        torrent::select_files(&self.runtime().await?, id, files).await
     }
 
     async fn status(&self, lease: &str) -> Result<torrent::TorrentStatusResponse, String> {
@@ -1153,7 +1175,7 @@ async fn start_stream(
         // Holds the place taken above until this task ends, however it ends.
         let _place = place;
         let outcome = open_stream(&opened, &torrents, &phone.token, request).await;
-        let started = outcome.as_ref().ok().map(|(id, _)| id.clone());
+        let started = outcome.as_ref().ok().map(|(id, _, _)| id.clone());
         if done.send(outcome).is_err() {
             // The phone left before the answer: nothing will ever ask for this stream.
             if let Some(id) = started {
@@ -1162,12 +1184,12 @@ async fn start_stream(
         }
     });
     match result.await {
-        Ok(Ok((id, file))) => json(StatusCode::CREATED, serde_json::json!({
+        Ok(Ok((id, file, browser))) => json(StatusCode::CREATED, browser.fields(serde_json::json!({
             // Relative, so the phone reads from the very address it opened the page on.
             "id": id,
             "url": format!("/__tandem/streams/{id}/media"),
             "fileIdx": file,
-        })),
+        }))),
         Ok(Err(message)) => refused(StatusCode::UNPROCESSABLE_ENTITY, &message),
         Err(_) => refused(StatusCode::SERVICE_UNAVAILABLE, "The stream could not start."),
     }
@@ -1182,12 +1204,12 @@ async fn stream_status(
         Ok(phone) => phone,
         Err(response) => return response,
     };
-    let lease = {
+    let (lease, browser) = {
         let mut streams = shared.streams.lock().unwrap();
         match streams.open.get_mut(&id) {
             Some(stream) if same_secret(&stream.phone, &phone.token) => {
                 stream.seen = Instant::now();
-                stream.lease.clone()
+                (stream.lease.clone(), stream.browser)
             }
             _ => return refused(StatusCode::NOT_FOUND, STREAM_ENDED),
         }
@@ -1196,7 +1218,7 @@ async fn stream_status(
         return refused(StatusCode::SERVICE_UNAVAILABLE, NO_ENGINE);
     };
     match torrents.status(&lease).await {
-        Ok(status) => json(StatusCode::OK, serde_json::json!({ "status": status })),
+        Ok(status) => json(StatusCode::OK, serde_json::json!({ "status": browser.fields(serde_json::json!(status)) })),
         Err(message) => {
             // The engine lost the lease; the phone is told to play the source again.
             end_stream(&shared, &id, Some(&phone.token)).await;
@@ -1651,6 +1673,7 @@ mod tests {
             server.shared.streams.lock().unwrap().open.insert(id.clone(), Stream {
                 phone: token.clone(),
                 lease: "1".to_owned(),
+                browser: BrowserInfo::default(),
                 proxy: lan_media::proxy(&upstream, id.clone()).unwrap(),
                 seen: Instant::now(),
             });
@@ -1805,6 +1828,7 @@ mod tests {
             server.shared.streams.lock().unwrap().open.insert(stream_id.clone(), Stream {
                 phone: token.clone(),
                 lease: "1".to_owned(),
+                browser: BrowserInfo::default(),
                 proxy: lan_media::proxy("http://127.0.0.1:9/torrents/1/stream/0", stream_id.clone()).unwrap(),
                 seen: Instant::now(),
             });

@@ -49,7 +49,7 @@ use uuid::Uuid;
 use super::MAX_PHONES;
 use super::{
     COULD_NOT_SAVE, COULD_NOT_START, MAX_STREAMS, NO_ENGINE, STOP_GRACE, TOO_MANY_STREAMS, TURN_ON_FIRST, UNPAIRED,
-    Phone, PhoneInfo, Shared, SharedRoom, StreamRequest, device_name, end_stream, open_stream_with, reserve, write_new,
+    BrowserInfo, Phone, PhoneInfo, Shared, SharedRoom, StreamRequest, device_name, end_stream, open_stream_with, reserve, write_new,
 };
 
 /// The relay's engine socket. Tests and the CI smoke run point it at loopback.
@@ -621,7 +621,7 @@ impl Link {
             },
         )
         .await;
-        let (_, file) = match opened {
+        let (_, file, browser) = match opened {
             Ok(opened) => opened,
             Err(message) => {
                 failed(&message);
@@ -664,9 +664,9 @@ impl Link {
             failed(STREAM_STOPPED);
             return;
         }
-        self.post(json!({
+        self.post(browser.fields(json!({
             "t": "stream.ready", "id": id, "size": size, "mime": mime, "fileIdx": file,
-        }).to_string());
+        })).to_string());
     }
 
     /// `stream.read { id, offset, length, rid }`: one range of the file, in data frames.
@@ -767,15 +767,15 @@ impl Link {
         };
         let lease = match self.touch(&id) {
             false => None,
-            true => self.shared.streams.lock().unwrap().open.get(&id).map(|stream| stream.lease.clone()),
+            true => self.shared.streams.lock().unwrap().open.get(&id).map(|stream| (stream.lease.clone(), stream.browser)),
         };
         let link = self.clone();
         tauri::async_runtime::spawn(async move {
             let answer = match (lease, link.shared.torrents.as_ref()) {
                 (None, _) => json!({ "t": "stream.state", "id": id, "rid": rid, "error": STREAM_ENDED }),
                 (_, None) => json!({ "t": "stream.state", "id": id, "rid": rid, "error": NO_ENGINE }),
-                (Some(lease), Some(torrents)) => match torrents.status(&lease).await {
-                    Ok(status) => json!({ "t": "stream.state", "id": id, "rid": rid, "status": status }),
+                (Some((lease, browser)), Some(torrents)) => match torrents.status(&lease).await {
+                    Ok(status) => json!({ "t": "stream.state", "id": id, "rid": rid, "status": browser.fields(json!(status)) }),
                     Err(message) => {
                         // The engine lost the lease; the phone is told to play the source again.
                         end_stream(&link.shared, &id, None).await;
@@ -809,7 +809,13 @@ impl Link {
         let answer = match text_of(frame, "error") {
             Some(error) => Err(error),
             None => match (id_of(frame, "id"), text_of(frame, "url"), number_of(frame, "size"), text_of(frame, "mime")) {
-                (Some(id), Some(url), Some(size), Some(mime)) => Ok(SharedRoom { id, url, size, mime }),
+                (Some(id), Some(url), Some(size), Some(mime)) => Ok(SharedRoom {
+                    id, url, size, mime,
+                    browser: BrowserInfo {
+                        index_at_end: frame.get("indexAtEnd").and_then(Value::as_bool),
+                        browser_playable: frame.get("browserPlayable").and_then(Value::as_bool),
+                    },
+                }),
                 _ => return Err(()),
             },
         };
@@ -1108,6 +1114,7 @@ mod tests {
         shared.streams.lock().unwrap().open.insert(id.to_owned(), Stream {
             phone: phone.to_owned(),
             lease: "1".to_owned(),
+            browser: BrowserInfo::default(),
             proxy: lan_media::proxy(upstream, id.to_owned()).unwrap(),
             seen: Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now),
         });
@@ -1256,10 +1263,13 @@ mod tests {
             assert_eq!(rid.len(), 32);
             say.send(Say::Frame(json!({
                 "t": "room.shared", "rid": rid, "id": "c".repeat(32), "size": 1234, "mime": "video/mp4",
+                "indexAtEnd": true, "browserPlayable": true,
                 "url": "https://tandem.axolet.com/engine/0123456789abcdef0123456789abcdef/media",
             }))).unwrap();
             let room_stream = tokio::time::timeout(Duration::from_secs(5), sharing).await.unwrap().unwrap().unwrap();
             assert_eq!((room_stream.id.as_str(), room_stream.size, room_stream.mime.as_str()), ("c".repeat(32).as_str(), 1234, "video/mp4"));
+            assert_eq!(room_stream.browser.index_at_end, Some(true));
+            assert_eq!(room_stream.browser.browser_playable, Some(true));
             assert!(room_stream.url.ends_with("/engine/0123456789abcdef0123456789abcdef/media"));
             // A room the computer does not host comes back as the relay's sentence.
             let linker = link.clone();

@@ -64,10 +64,20 @@ pub(crate) struct TorrentRuntime {
 struct TorrentLeases {
     next: u64,
     torrents: HashMap<u64, usize>,
+    // Each viewer keeps its own selection. The first file is the one it plays, followed
+    // by any temporary probes. librqbit has just one only_files set per torrent.
+    selections: HashMap<u64, Vec<usize>>,
     descriptors: HashMap<u64, ListOnlyResponse>,
 }
 
 impl TorrentLeases {
+    fn selected(&self, id: usize) -> HashSet<usize> {
+        self.selections.iter()
+            .filter(|(lease, _)| self.torrents.get(*lease) == Some(&id))
+            .flat_map(|(_, files)| files.iter().copied())
+            .collect()
+    }
+
     fn register(&mut self, id: usize) -> u64 {
         self.next += 1;
         self.torrents.insert(self.next, id);
@@ -258,7 +268,10 @@ pub(crate) async fn status(
     let lease: u64 = id
         .parse()
         .map_err(|_| "The torrent session is invalid.".to_string())?;
-    let id = runtime.leases.lock().await.torrent(lease)?;
+    let (id, selected) = {
+        let leases = runtime.leases.lock().await;
+        (leases.torrent(lease)?, leases.selections.get(&lease).and_then(|files| files.first()).copied())
+    };
     let handle = runtime
         .session
         .get(TorrentIdOrHash::Id(id))
@@ -270,10 +283,16 @@ pub(crate) async fn status(
         .as_ref()
         .map(|live| (live.download_speed.as_bytes(), live.snapshot.peer_stats.live))
         .unwrap_or((0, 0));
-    let progress = if stats.total_bytes == 0 {
+    // A room's browser may be watching a different encoding from the host.
+    let (verified_bytes, total_bytes) = selected.and_then(|file| {
+        let bytes = *stats.file_progress.get(file)?;
+        let size = handle.with_metadata(|meta| meta.file_infos[file].len).ok()?;
+        Some((bytes, size))
+    }).unwrap_or((stats.progress_bytes, stats.total_bytes));
+    let progress = if total_bytes == 0 {
         0.0
     } else {
-        (stats.progress_bytes as f32 / stats.total_bytes as f32).clamp(0.0, 1.0)
+        (verified_bytes as f32 / total_bytes as f32).clamp(0.0, 1.0)
     };
     let phase = match stats.state {
         TorrentStatsState::Initializing { .. } => "metadata",
@@ -284,7 +303,7 @@ pub(crate) async fn status(
 
     // A verified tail or a later seek must never count towards the opening bytes.
     let verified_prefix_bytes = (|| {
-        let file = *handle.only_files()?.first()?;
+        let file = selected?;
         let api = librqbit::Api::new(runtime.session.clone(), None, None);
         let (pieces, _) = api.api_dump_haves(TorrentIdOrHash::Id(id)).ok()?;
         handle.with_metadata(|meta| {
@@ -297,7 +316,7 @@ pub(crate) async fn status(
     })().unwrap_or_default();
     Ok(TorrentStatusResponse {
         verified_prefix_bytes,
-        verified_bytes: stats.progress_bytes,
+        verified_bytes,
         phase,
         progress,
         download_bytes_per_second,
@@ -329,13 +348,42 @@ pub(crate) async fn stop(runtime: &Arc<TorrentRuntime>, id: &str) -> Result<(), 
     let Some(id) = leases.torrents.remove(&lease) else {
         return Ok(());
     };
+    let selected = leases.selections.remove(&lease);
     if leases.torrents.values().any(|other| *other == id) {
+        if selected.is_some() {
+            if let Some(handle) = runtime.session.get(TorrentIdOrHash::Id(id)) {
+                runtime.session.update_only_files(&handle, &leases.selected(id)).await
+                    .map_err(|_| "The torrent could not release that file.".to_string())?;
+            }
+        }
         return Ok(());
     }
     // Each download has a private directory. Only its last lease may remove it.
     runtime.session.delete(TorrentIdOrHash::Id(id), true).await
         .map_err(|_| "Tandem could not remove the stream cache.".to_string())?;
     crate::timing::mark("stream-removed");
+    Ok(())
+}
+
+/// Apply the union while holding the same lock as stop, so a concurrent viewer's file
+/// cannot disappear between choosing a set and handing it to the session.
+pub(crate) async fn select_files(
+    runtime: &Arc<TorrentRuntime>,
+    lease: u64,
+    files: Vec<usize>,
+) -> Result<(), String> {
+    let mut leases = runtime.leases.lock().await;
+    let id = leases.torrent(lease)?;
+    let handle = runtime.session.get(TorrentIdOrHash::Id(id))
+        .ok_or_else(|| "The torrent session ended. Play the source again.".to_string())?;
+    let previous = leases.selections.insert(lease, files);
+    if runtime.session.update_only_files(&handle, &leases.selected(id)).await.is_err() {
+        leases.selections.remove(&lease);
+        if let Some(old) = previous {
+            leases.selections.insert(lease, old);
+        }
+        return Err("The torrent could not open that file.".to_string());
+    }
     Ok(())
 }
 
@@ -409,11 +457,7 @@ pub(crate) async fn activate(
         return Err("The torrent does not have that file.".to_string());
     }
 
-    runtime
-        .session
-        .update_only_files(&handle, &HashSet::from([file_idx]))
-        .await
-        .map_err(|_| "The torrent could not open that file.".to_string())?;
+    select_files(runtime, lease, vec![file_idx]).await?;
     // Register the head before connecting peers. librqbit gives streams
     // priority over the general file queue, even before mpv opens its URL.
     let head = handle.clone().stream(file_idx).await.ok();
@@ -599,5 +643,27 @@ pub async fn shutdown(state: &TorrentEngineState) {
     }
     if std::fs::remove_dir_all(&runtime.directory).is_ok() {
         crate::timing::mark("session-removed");
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn probing_and_releasing_a_sibling_preserves_the_hosts_file() {
+        let mut leases = TorrentLeases::default();
+        let host = leases.register(7);
+        let room = leases.register(7);
+        let other = leases.register(8);
+        leases.selections.insert(host, vec![1]);
+        leases.selections.insert(other, vec![0]);
+        leases.selections.insert(room, vec![1, 2, 3]);
+        assert_eq!(leases.selected(7), HashSet::from([1, 2, 3]));
+        leases.selections.insert(room, vec![2]);
+        assert_eq!(leases.selected(7), HashSet::from([1, 2]));
+        leases.selections.remove(&room);
+        assert_eq!(leases.selected(7), HashSet::from([1]));
     }
 }
