@@ -19,12 +19,16 @@
 //!   64 KiB, each behind four bytes of read id. `stream.status` and `stream.stop` finish the
 //!   contract. Every stream lives in the parent's table under the relay's id, so the idle
 //!   sweep, the limits and "forget" cover it, and every one of them ends when the socket goes.
+//! - **Rooms.** "Watch together" hosted here, over the relay: `computer_room_share` has the
+//!   link send `room.share` for the room's file, and the relay answers `room.shared` with the
+//!   address the host gives its guests. The stream is a stream like any other, owned by
+//!   `room`, and kept while the room lasts; `computer_room_unshare` ends it.
 //! - **Link.** A socket that closes is reopened after a growing delay; a relay that stays
 //!   silent for 45 seconds is treated as gone. The app sends `ping` every 15 seconds to tell
 //!   the difference. Nothing here is logged: the frames carry magnets and hashes.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path as FsPath, PathBuf},
     sync::{
         Arc, Mutex,
@@ -37,15 +41,15 @@ use axum::http::{StatusCode, header};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use uuid::Uuid;
 
 use super::MAX_PHONES;
 use super::{
-    COULD_NOT_SAVE, COULD_NOT_START, MAX_STREAMS, NO_ENGINE, STOP_GRACE, TOO_MANY_STREAMS, UNPAIRED,
-    Phone, PhoneInfo, Shared, StreamRequest, device_name, end_stream, open_stream_with, reserve, write_new,
+    COULD_NOT_SAVE, COULD_NOT_START, MAX_STREAMS, NO_ENGINE, STOP_GRACE, TOO_MANY_STREAMS, TURN_ON_FIRST, UNPAIRED,
+    Phone, PhoneInfo, Shared, SharedRoom, StreamRequest, device_name, end_stream, open_stream_with, reserve, write_new,
 };
 
 /// The relay's engine socket. Tests and the CI smoke run point it at loopback.
@@ -58,6 +62,10 @@ const HELLO_TIMEOUT: Duration = Duration::from_secs(15);
 const KEEPALIVE: Duration = Duration::from_secs(15);
 const SILENCE_LIMIT: Duration = Duration::from_secs(45);
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
+/// Metadata can take a minute when the host's own torrent has only just started.
+const SHARE_TIMEOUT: Duration = Duration::from_secs(3 * 60);
+/// The relay's id, in the stream table, for the stream a room's host shares.
+const ROOM_OWNER: &str = "room";
 /// File bytes in one binary frame, after the four bytes of read id.
 const DATA_FRAME_BYTES: usize = 64 * 1024;
 /// The most one `stream.read` may ask for: one chunk of the relay's cache.
@@ -71,6 +79,8 @@ const MAX_FRAME_CHARS: usize = 16 * 1024;
 const MAX_READS: usize = 32;
 const READ_BUSY: &str = "The computer is busy. Try again in a moment.";
 const STREAM_STOPPED: &str = "The stream was stopped.";
+const SHARE_LINK_CLOSED: &str = "The relay link closed before the room was shared.";
+const SHARE_TOO_LONG: &str = "The relay took too long to share the room.";
 const STREAM_ENDED: &str = "The stream ended. Play the source again.";
 const COULD_NOT_READ: &str = "The computer could not read the stream.";
 const READ_TOO_LONG: &str = "The computer took too long to read the stream.";
@@ -125,6 +135,8 @@ pub(crate) struct Link {
     generation: Arc<AtomicU64>,
     /// Reads being served right now.
     reading: AtomicUsize,
+    /// Shares asked for and not yet answered, by this computer's own id.
+    shares: Mutex<HashMap<String, oneshot::Sender<Result<SharedRoom, String>>>>,
     /// Stream ids with a start still in flight.
     starting: Mutex<HashSet<String>>,
     /// Starts to undo as soon as they are done.
@@ -289,6 +301,7 @@ impl Link {
             control: Mutex::new(None),
             generation: Arc::new(AtomicU64::new(0)),
             reading: AtomicUsize::new(0),
+            shares: Mutex::new(HashMap::new()),
             starting: Mutex::new(HashSet::new()),
             stopping: Mutex::new(HashSet::new()),
             connected: AtomicBool::new(false),
@@ -342,6 +355,38 @@ impl Link {
     /// The code was spent on the Wi-Fi: the relay must not accept it too.
     pub(crate) fn clear_code(&self) {
         self.post(json!({ "t": "engine.code", "code": null }).to_string());
+    }
+
+    /// `room.share`: this computer's file for the guests of a room it hosts. The relay names
+    /// the stream and answers with its address there, or with why it would not.
+    pub(crate) async fn share(
+        &self,
+        room: &str,
+        magnet: String,
+        file_idx: Option<usize>,
+        filename: Option<String>,
+    ) -> Result<SharedRoom, String> {
+        if !self.connected() {
+            return Err(TURN_ON_FIRST.to_string());
+        }
+        let rid = random_hex();
+        let (done, answered) = oneshot::channel();
+        self.shares.lock().unwrap().insert(rid.clone(), done);
+        self.post(json!({
+            "t": "room.share", "rid": rid, "room": room, "magnet": magnet, "fileIdx": file_idx, "filename": filename,
+        }).to_string());
+        let outcome = tokio::time::timeout(SHARE_TIMEOUT, answered).await;
+        self.shares.lock().unwrap().remove(&rid);
+        match outcome {
+            Ok(Ok(shared)) => Ok(shared),
+            Ok(Err(_)) => Err(SHARE_LINK_CLOSED.to_string()),
+            Err(_) => Err(SHARE_TOO_LONG.to_string()),
+        }
+    }
+
+    /// `room.unshare`: the room's stream ends when its host leaves the player.
+    pub(crate) fn unshare(&self, id: &str) {
+        self.post(json!({ "t": "room.unshare", "id": id }).to_string());
     }
 
     /// Ends the link and its streams. Safe to call twice.
@@ -401,11 +446,12 @@ impl Link {
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.starting.lock().unwrap().clear();
         self.stopping.lock().unwrap().clear();
+        self.shares.lock().unwrap().clear();
         if self.connected.swap(false, Ordering::SeqCst) {
             (self.shared.notify)();
         }
         let phones: Vec<String> = self.phones.lock().unwrap().iter().map(|phone| phone.id.clone()).collect();
-        for id in streams_of(&self.shared, &|owner| phones.iter().any(|phone| phone == owner)) {
+        for id in streams_of(&self.shared, &|owner| owner == ROOM_OWNER || phones.iter().any(|phone| phone == owner)) {
             end_stream(&self.shared, &id, None).await;
         }
     }
@@ -424,6 +470,7 @@ impl Link {
             Some("stream.read") => self.read(&frame),
             Some("stream.status") => self.stream_status(&frame),
             Some("stream.stop") => self.stop_stream(&frame),
+            Some("room.shared") => self.room_shared(&frame),
             _ => Ok(()),
         }
     }
@@ -504,7 +551,8 @@ impl Link {
         let magnet = text_of(frame, "magnet").unwrap_or_default();
         let file_idx = number_of(frame, "fileIdx").and_then(|value| usize::try_from(value).ok());
         let filename = text_of(frame, "filename");
-        if !self.phones.lock().unwrap().iter().any(|known| known.id == phone) {
+        // The room's stream is asked for by this computer itself, for its guests.
+        if phone != ROOM_OWNER && !self.phones.lock().unwrap().iter().any(|known| known.id == phone) {
             self.post(json!({ "t": "stream.failed", "id": id, "message": UNPAIRED }).to_string());
             return Ok(());
         }
@@ -569,7 +617,7 @@ impl Link {
             Some(id),
             &move |owner: &str| {
                 generation.load(Ordering::SeqCst) == began
-                    && paired.lock().unwrap().iter().any(|known| known.id == owner)
+                    && (owner == ROOM_OWNER || paired.lock().unwrap().iter().any(|known| known.id == owner))
             },
         )
         .await;
@@ -753,6 +801,41 @@ impl Link {
         Ok(())
     }
 
+    /// The relay's answer to `room.share`, for whoever is waiting for it.
+    fn room_shared(self: &Arc<Self>, frame: &Frame) -> Result<(), ()> {
+        let Some(rid) = id_of(frame, "rid") else {
+            return Ok(());
+        };
+        let answer = match text_of(frame, "error") {
+            Some(error) => Err(error),
+            None => match (id_of(frame, "id"), text_of(frame, "url"), number_of(frame, "size"), text_of(frame, "mime")) {
+                (Some(id), Some(url), Some(size), Some(mime)) => Ok(SharedRoom { id, url, size, mime }),
+                _ => return Err(()),
+            },
+        };
+        // If the host timed out or left while the file opened, release the late share.
+        let waiting = self.shares.lock().unwrap().remove(&rid);
+        let undelivered = match waiting {
+            Some(done) => done.send(answer).err(),
+            None => Some(answer),
+        };
+        if let Some(Ok(shared)) = undelivered {
+            self.unshare(&shared.id);
+        }
+        Ok(())
+    }
+
+    /// The engine's own sweep stops a stream nobody reads for three minutes. A room's guests
+    /// ask nothing while the film is paused, and the relay keeps its side: kept here as well.
+    fn keep_room_streams(&self) {
+        let now = Instant::now();
+        for stream in self.shared.streams.lock().unwrap().open.values_mut() {
+            if stream.phone == ROOM_OWNER {
+                stream.seen = now;
+            }
+        }
+    }
+
     /// Counts this request as the stream being watched; false when there is no such stream.
     fn touch(&self, id: &str) -> bool {
         match self.shared.streams.lock().unwrap().open.get_mut(id) {
@@ -877,6 +960,7 @@ async fn session(link: &Arc<Link>, stopped: &mut watch::Receiver<bool>) -> Sessi
                 if last_frame.elapsed() > SILENCE_LIMIT {
                     break SessionEnd::Dropped;
                 }
+                link.keep_room_streams();
                 if socket.send(Message::text(json!({ "t": "ping" }).to_string())).await.is_err() {
                     break SessionEnd::Dropped;
                 }
@@ -1157,12 +1241,49 @@ mod tests {
             assert!(until(|| link.phones().is_empty()).await);
             assert!(!std::fs::read_to_string(folder.join(ENGINE_FILE)).unwrap().contains(&hash));
 
+            // "Watch together" hosted here: the host asks for the room's file, and the relay
+            // answers with the stream's address on it.
+            let linker = link.clone();
+            let sharing = tauri::async_runtime::spawn(async move {
+                linker.share("SHARE1", "magnet:?xt=urn:btih:".to_owned(), Some(2), Some("Film.mkv".to_owned())).await
+            });
+            let asked = frame_from(&mut seen, "room.share").await;
+            assert_eq!(
+                (asked["room"].as_str(), asked["magnet"].as_str(), asked["fileIdx"].as_u64(), asked["filename"].as_str()),
+                (Some("SHARE1"), Some("magnet:?xt=urn:btih:"), Some(2), Some("Film.mkv")),
+            );
+            let rid = asked["rid"].as_str().unwrap().to_owned();
+            assert_eq!(rid.len(), 32);
+            say.send(Say::Frame(json!({
+                "t": "room.shared", "rid": rid, "id": "c".repeat(32), "size": 1234, "mime": "video/mp4",
+                "url": "https://tandem.axolet.com/engine/0123456789abcdef0123456789abcdef/media",
+            }))).unwrap();
+            let shared = tokio::time::timeout(Duration::from_secs(5), sharing).await.unwrap().unwrap().unwrap();
+            assert_eq!((shared.id.as_str(), shared.size, shared.mime.as_str()), ("c".repeat(32).as_str(), 1234, "video/mp4"));
+            assert!(shared.url.ends_with("/engine/0123456789abcdef0123456789abcdef/media"));
+            // A room the computer does not host comes back as the relay's sentence.
+            let linker = link.clone();
+            let sharing = tauri::async_runtime::spawn(async move { linker.share("NOPE42", "magnet:?xt=urn:btih:".to_owned(), None, None).await });
+            let asked = frame_from(&mut seen, "room.share").await;
+            say.send(Say::Frame(json!({ "t": "room.shared", "rid": asked["rid"], "error": "This computer does not host that room." }))).unwrap();
+            let refused = tokio::time::timeout(Duration::from_secs(5), sharing).await.unwrap().unwrap();
+            assert!(matches!(refused, Err(message) if message == "This computer does not host that room."));
+            // Leaving the player ends the room's stream, and a start of the room's own is
+            // answered like any other.
+            link.unshare(&"c".repeat(32));
+            let ended = frame_from(&mut seen, "room.unshare").await;
+            assert_eq!(ended["id"], "c".repeat(32));
+            say.send(Say::Frame(json!({ "t": "stream.start", "id": "d".repeat(32), "phone": "room", "magnet": "magnet:?xt=urn:btih:", "fileIdx": null, "filename": null }))).unwrap();
+            let failed = frame_from(&mut seen, "stream.failed").await;
+            assert_eq!(failed["message"], NO_ENGINE);
+
             // A socket that ends takes the relay's streams with it; the next one says hello
             // again, with the phone the file still has.
             let hash = "b".repeat(64);
             say.send(Say::Frame(json!({ "t": "phone.paired", "phone": { "id": "p2", "tokenHash": hash, "name": "Pixel 8", "pairedAt": 9 } }))).unwrap();
             assert!(until(|| link.phones().len() == 1).await);
             insert_stream(&shared, &upstream, stream_id, "p2");
+            insert_stream(&shared, &upstream, &"e".repeat(32), ROOM_OWNER);
             say.send(Say::Close).unwrap();
             assert!(until(|| !link.connected()).await);
             assert!(until(|| shared.streams.lock().unwrap().open.is_empty()).await);
@@ -1180,6 +1301,8 @@ mod tests {
             assert!(!std::fs::read_to_string(folder.join(ENGINE_FILE)).unwrap().contains(&hash));
             link.stop().await;
             assert!(!link.connected());
+            // Without a link there is nothing to share through.
+            assert!(matches!(link.share("SHARE1", "magnet:?xt=urn:btih:".to_owned(), None, None).await, Err(message) if message == TURN_ON_FIRST));
             std::fs::remove_dir_all(&folder).unwrap();
         });
     }

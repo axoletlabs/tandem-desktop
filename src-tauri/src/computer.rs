@@ -203,6 +203,27 @@ struct TorrentAccess {
     app: AppHandle,
 }
 
+/// What the host of a room asks its computer for ("Watch together" over the relay).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomShare {
+    /// The room's code, as the relay knows it.
+    room: String,
+    magnet: String,
+    file_idx: Option<usize>,
+    filename: Option<String>,
+}
+
+/// The stream the relay made of a room's file, for the guests to read.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedRoom {
+    pub(crate) id: String,
+    pub(crate) url: String,
+    pub(crate) size: u64,
+    pub(crate) mime: String,
+}
+
 /// What the desktop's Settings read. Sent as camelCase.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -358,6 +379,30 @@ pub async fn computer_forget_phones(
     stop_all(&running.shared).await;
     (running.shared.notify)();
     Ok(info_of(running))
+}
+
+/// The relay link of the running server. Switched off, there is none to share a room through.
+async fn running_link(state: &ComputerState) -> Option<Arc<relay::Link>> {
+    let slot = state.running.lock().await;
+    slot.as_ref().and_then(|running| running.shared.relay.lock().unwrap().clone())
+}
+
+/// Opens this computer's file on the relay for the guests of a room hosted here.
+#[tauri::command]
+pub async fn computer_room_share(state: State<'_, ComputerState>, share: RoomShare) -> Result<SharedRoom, String> {
+    let Some(link) = running_link(&state).await else {
+        return Err(TURN_ON_FIRST.to_string());
+    };
+    link.share(&share.room, share.magnet, share.file_idx, share.filename).await
+}
+
+/// Ends the stream of a room its host has left.
+#[tauri::command]
+pub async fn computer_room_unshare(state: State<'_, ComputerState>, id: String) -> Result<(), String> {
+    if let Some(link) = running_link(&state).await {
+        link.unshare(&id);
+    }
+    Ok(())
 }
 
 pub async fn shutdown(state: &ComputerState) {

@@ -83,6 +83,8 @@ pub fn run() {
             computer::computer_info,
             computer::computer_new_code,
             computer::computer_forget_phones,
+            computer::computer_room_share,
+            computer::computer_room_unshare,
             lan::room_socket_listen,
             lan::room_socket_stop_listener,
             lan::room_socket_connect,
