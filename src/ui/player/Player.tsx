@@ -425,7 +425,8 @@ export function Player(props: PlayerProps) {
     if (!sheet && document.activeElement === document.body) surface.current?.focus()
   }, [sheet])
 
-  const chromeVisible = visible || !state.playing
+  // A failed relay stream can still have buffered video playing behind the error. Keep Back available.
+  const chromeVisible = visible || !state.playing || Boolean(error || state.error)
   useEffect(() => {
     currentStyle.current = style
     native.preferences.set(subtitlePreference, JSON.stringify(style))
