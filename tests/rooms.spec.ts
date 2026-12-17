@@ -1,19 +1,33 @@
 import { movieUrl, serveMovie } from './videoFixture'
 import { mkdir } from 'node:fs/promises'
+import { connect } from 'node:net'
 import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Locator, Page, TestInfo } from '@playwright/test'
 import { shareJoinLink } from '../src/core/room/joinLinks'
 
 const relay = 'wss://tandem.axolet.com/relay'
+const localRelayPort = 8830
 
 // The multi-window tests need the real room protocol, including reconnects. Run the
-// relay's backend/server.mjs locally. A missing server must never fall back to production.
+// relay's backend/server.mjs locally (`node server.mjs` in axoletlabs/tandem's backend/).
+// A missing server must never fall back to production: those tests are skipped instead.
+async function localRelayListening(): Promise<boolean> {
+  return await new Promise((done) => {
+    const socket = connect({ port: localRelayPort, host: '127.0.0.1' })
+    socket.once('connect', () => { socket.destroy(); done(true) })
+    socket.once('error', () => done(false))
+  })
+}
+let relayListening: Promise<boolean> | undefined
+
 async function useLocalRoom(page: Page) {
+  test.skip(!(await (relayListening ??= localRelayListening())),
+    `the Tandem relay is not listening on 127.0.0.1:${localRelayPort}`)
   await page.addInitScript((remote) => {
     window.WebSocket = class extends WebSocket {
       constructor(url: string | URL, protocols?: string | string[]) {
-        super(String(url) === remote ? 'ws://127.0.0.1:8830/relay' : url, protocols)
+        super(String(url) === remote ? `ws://127.0.0.1:${localRelayPort}/relay` : url, protocols)
       }
     }
   }, relay)
