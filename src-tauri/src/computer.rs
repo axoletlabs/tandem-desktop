@@ -1285,13 +1285,21 @@ async fn media(
                 if method == Method::GET {
                     stream.seen = Instant::now();
                 }
-                Some(stream.proxy.route.clone())
+                Some((stream.proxy.route.clone(), stream.browser.mime))
             }
             None => None,
         }
     };
     match route {
-        Some(route) => lan_media::forward(route, &id, method, headers).await,
+        Some((route, mime)) => {
+            let mut response = lan_media::forward(route, &id, method, headers).await;
+            if response.status().is_success() {
+                if let Some(mime) = mime {
+                    response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+                }
+            }
+            response
+        }
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -1676,7 +1684,7 @@ mod tests {
             server.shared.streams.lock().unwrap().open.insert(id.clone(), Stream {
                 phone: token.clone(),
                 lease: "1".to_owned(),
-                browser: BrowserInfo::default(),
+                browser: BrowserInfo { mime: Some("video/x-matroska"), ..BrowserInfo::default() },
                 proxy: lan_media::proxy(&upstream, id.clone()).unwrap(),
                 seen: Instant::now(),
             });
@@ -1684,11 +1692,13 @@ mod tests {
             let head = client.head(&media).send().await.unwrap();
             assert_eq!(head.status(), StatusCode::OK);
             assert_eq!(head.headers().get(header::CONTENT_LENGTH).unwrap(), "5");
+            assert_eq!(head.headers()[header::CONTENT_TYPE], "video/x-matroska");
             let whole = client.get(&media).send().await.unwrap();
             assert_eq!((whole.status(), whole.text().await.unwrap()), (StatusCode::OK, "abcde".to_owned()));
             let part = client.get(&media).header(header::RANGE, "bytes=1-3").send().await.unwrap();
             assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
             assert_eq!(part.headers().get(header::CONTENT_RANGE).unwrap(), "bytes 1-3/5");
+            assert_eq!(part.headers()[header::CONTENT_TYPE], "video/x-matroska");
             assert_eq!(part.text().await.unwrap(), "bcd");
             assert_eq!(client.post(&media).send().await.unwrap().status(), StatusCode::METHOD_NOT_ALLOWED);
             assert_eq!(client.get(format!("{base}/__tandem/streams/{}/media", "0".repeat(32))).send().await.unwrap().status(), StatusCode::NOT_FOUND);

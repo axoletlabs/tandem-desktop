@@ -812,6 +812,7 @@ impl Link {
                 (Some(id), Some(url), Some(size), Some(mime)) => Ok(SharedRoom {
                     id, url, size, mime,
                     browser: BrowserInfo {
+                        mime: None,
                         index_at_end: frame.get("indexAtEnd").and_then(Value::as_bool),
                         browser_playable: frame.get("browserPlayable").and_then(Value::as_bool),
                     },

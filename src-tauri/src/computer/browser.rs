@@ -18,6 +18,9 @@ pub(super) struct BrowserInfo {
     pub index_at_end: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub browser_playable: Option<bool>,
+    // The local media route supplies this to both the LAN viewer and the relay's HEAD.
+    #[serde(skip)]
+    pub mime: Option<&'static str>,
 }
 
 impl BrowserInfo {
@@ -129,40 +132,93 @@ fn encoding_key(file: &File) -> Option<&str> {
     (year || episode).then_some(stem)
 }
 
-fn unsupported(ext: &str) -> bool {
-    matches!(ext, "mkv" | "avi" | "wmv" | "ts" | "m2ts" | "mts" | "flv")
+const EBML: u32 = 0x1a45dfa3;
+const SEGMENT: u32 = 0x18538067;
+const CUES: u32 = 0x1c53bb6b;
+
+/// EBML IDs retain their width bit. Sizes drop it, with all value bits set meaning
+/// unknown length. Never allocate from the declared size or walk beyond the probe.
+fn element<'a>(input: &mut &'a [u8]) -> Option<(u32, &'a [u8])> {
+    let bytes = *input;
+    let id_len = bytes.first()?.leading_zeros() as usize + 1;
+    if id_len > 4 { return None; }
+    let id = bytes.get(..id_len)?.iter().fold(0u32, |n, &b| (n << 8) | u32::from(b));
+    let size_len = bytes.get(id_len)?.leading_zeros() as usize + 1;
+    if size_len > 8 { return None; }
+    let size_bytes = bytes.get(id_len..id_len + size_len)?;
+    let mask = (1u64 << (7 * size_len)) - 1;
+    let size = size_bytes.iter().fold(0u64, |n, &b| (n << 8) | u64::from(b)) & mask;
+    let payload = &bytes[id_len + size_len..];
+    let length = if size == mask {
+        // Only Segment and Cluster may have unknown sizes in Matroska.
+        if !matches!(id, SEGMENT | 0x1f43b675) { return None; }
+        payload.len()
+    } else {
+        if size > payload.len() as u64 && matches!(id, EBML | 0x4282) { return None; }
+        size.min(payload.len() as u64) as usize
+    };
+    let (data, rest) = payload.split_at(length);
+    *input = rest;
+    Some((id, data))
 }
 
-fn inspect(ext: &str, head: &[u8], len: u64) -> BrowserInfo {
-    let ebml = head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]);
-    // Matroska and WebM share EBML. Distinguish their DocType elements.
-    let prefix = &head[..head.len().min(4096)];
-    let doc = |name: &[u8]| prefix.windows(name.len()).any(|part| part == name);
+fn ebml_info(mut head: &[u8], complete_probe: bool) -> Option<BrowserInfo> {
+    let (EBML, mut header) = element(&mut head)? else { return None };
+    let mut mime = None;
+    while !header.is_empty() {
+        let (id, value) = element(&mut header)?;
+        if id == 0x4282 {
+            mime = Some(match value {
+                b"matroska" => "video/x-matroska",
+                b"webm" => "video/webm",
+                _ => return None,
+            });
+        }
+    }
+    let mut info = BrowserInfo {
+        mime: Some(mime?), browser_playable: Some(true), index_at_end: None,
+    };
+    while !head.is_empty() {
+        let (id, mut segment) = element(&mut head)?;
+        if id == 0xec { continue; } // Void
+        if id != SEGMENT { return None; }
+        // SeekHead contains the Cues ID as a reference even when the actual index
+        // is at EOF. Only a direct child of Segment counts. Skip entire clusters.
+        while !segment.is_empty() {
+            let Some((id, _)) = element(&mut segment) else { return Some(info) };
+            if id == CUES {
+                info.index_at_end = Some(false);
+                return Some(info);
+            }
+        }
+        if complete_probe { info.index_at_end = Some(true); }
+        break;
+    }
+    Some(info)
+}
+
+fn inspect(head: &[u8], len: u64) -> BrowserInfo {
+    if head.starts_with(&EBML.to_be_bytes()) {
+        return ebml_info(head, head.len() as u64 >= len.min(HEAD as u64)).unwrap_or_default();
+    }
+    if let Some(tail) = index_at_end(head, len) {
+        return BrowserInfo {
+            index_at_end: Some(tail), browser_playable: Some(true), mime: Some("video/mp4"),
+        };
+    }
     let transport = |start: usize, stride: usize| (0..3).all(|n| head.get(start + n * stride) == Some(&0x47));
-    let blocked = (ebml && doc(b"\x42\x82\x88matroska"))
-        || (head.starts_with(b"RIFF") && head.get(8..12) == Some(b"AVI "))
+    let blocked = (head.starts_with(b"RIFF") && head.get(8..12) == Some(b"AVI "))
         || head.starts_with(b"FLV")
         || head.starts_with(&[0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11,
                               0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c])
         || transport(0, 188) || transport(4, 192);
-    let tail = index_at_end(head, len);
-    let playable = if blocked {
-        Some(false)
-    } else if tail.is_some() || (ebml && doc(b"\x42\x82\x84webm")) {
-        Some(true)
-    } else {
-        unsupported(ext).then_some(false)
-    };
-    BrowserInfo { index_at_end: tail, browser_playable: playable }
+    BrowserInfo { browser_playable: blocked.then_some(false), ..BrowserInfo::default() }
 }
 
 async fn probe(client: &Client, base: &str, file: &File) -> BrowserInfo {
-    let ext = extension(file);
     let limit = file.length.min(HEAD as u64) as usize;
     let mut head = Vec::with_capacity(limit);
-    // An unsupported extension needs only a short opportunity to check for a mislabeled file.
-    let wait = if unsupported(&ext) { Duration::from_millis(500) } else { Duration::from_secs(10) };
-    let _ = tokio::time::timeout(wait, async {
+    let _ = tokio::time::timeout(Duration::from_secs(10), async {
         let Ok(mut response) = client.get(format!("{base}/stream/{}", file.index))
             .header(header::RANGE, format!("bytes=0-{}", limit - 1)).send().await else { return };
         if response.status() != StatusCode::PARTIAL_CONTENT {
@@ -173,7 +229,7 @@ async fn probe(client: &Client, base: &str, file: &File) -> BrowserInfo {
             head.extend_from_slice(&bytes[..bytes.len().min(limit - head.len())]);
         }
     }).await;
-    inspect(&ext, &head, file.length)
+    inspect(&head, file.length)
 }
 
 /// Temporarily add at most three encodings of the same title. Independent requests let
@@ -341,21 +397,63 @@ mod tests {
         assert_eq!(index_at_end(&boxes(&[b"ftyp", b"mdat"]), 16), None);
     }
 
+    fn matroska_head(cues: bool) -> Vec<u8> {
+        // The SeekHead points at Cues in both files. The first cluster spans
+        // the end of our probe and can also contain the four ID bytes.
+        let mut bytes = b"\x1a\x45\xdf\xa3\x8b\x42\x82\x88matroska".to_vec();
+        bytes.extend_from_slice(b"\x18\x53\x80\x67\x01\x00\x00\x00\x00\x0f\x00\x00");
+        bytes.extend_from_slice(b"\x11\x4d\x9b\x74\x87\x53\xab\x84\x1c\x53\xbb\x6b");
+        if cues {
+            bytes.extend_from_slice(b"\x1c\x53\xbb\x6b\x40\x02\xbb\x80");
+        }
+        bytes.extend_from_slice(b"\x1f\x43\xb6\x75\x28\x00\x00\x1c\x53\xbb\x6b");
+        bytes.resize(HEAD, 0);
+        bytes
+    }
+
     #[test]
-    fn checks_container_signatures_and_does_not_confuse_webm_with_matroska() {
-        for ext in ["mkv", "avi", "wmv", "ts", "m2ts", "mts", "flv"] {
-            assert_eq!(inspect(ext, &[], 300).browser_playable, Some(false));
+    fn matroska_looks_for_cues_in_the_segment_and_ignores_seek_references() {
+        for cues in [true, false] {
+            let info = inspect(&matroska_head(cues), 1_000_000);
+            assert_eq!(info.browser_playable, Some(true));
+            assert_eq!(info.index_at_end, Some(!cues));
+            assert_eq!(info.mime, Some("video/x-matroska"));
         }
-        for bytes in [&b"\x1a\x45\xdf\xa3\x42\x82\x88matroska"[..], b"RIFF1234AVI ", b"FLV"] {
-            assert_eq!(inspect("mp4", bytes, 500).browser_playable, Some(false));
+        let partial = matroska_head(false);
+        assert_eq!(inspect(&partial[..64], 1_000_000).index_at_end, None);
+    }
+
+    #[test]
+    fn webm_has_its_own_type_and_accepts_an_unknown_segment_size() {
+        let head = b"\x1a\x45\xdf\xa3\x87\x42\x82\x84webm\x18\x53\x80\x67\xff\x1c\x53\xbb\x6b\x80";
+        let info = inspect(head, head.len() as u64);
+        assert_eq!(info.mime, Some("video/webm"));
+        assert_eq!(info.browser_playable, Some(true));
+        assert_eq!(info.index_at_end, Some(false));
+    }
+
+    #[test]
+    fn unknown_or_incomplete_bytes_never_refuse_playback() {
+        for bytes in [&b""[..], b"RIFF1234WAVE", b"FL", b"\x1a\x45\xdf\xa3\x00",
+                      b"\x1a\x45\xdf\xa3\x8b\x42\x82\x88matr", b"\x1a\x45\xdf\xa3\x87\x42\x82\x84test"] {
+            assert_eq!(inspect(bytes, 500), BrowserInfo::default());
         }
-        let webm = b"\x1a\x45\xdf\xa3\x42\x82\x84webm";
-        assert_eq!(inspect("mkv", webm, 500).browser_playable, Some(true));
-        assert_eq!(inspect("mkv", &boxes(&[b"ftyp", b"moov", b"mdat"]), 24).browser_playable, Some(true));
-        assert_eq!(inspect("mp4", &[], 300), BrowserInfo::default());
-        let mut ts = [0; 400];
-        for i in [4, 196, 388] { ts[i] = 0x47; }
-        assert_eq!(inspect("mp4", &ts, 500).browser_playable, Some(false));
+    }
+
+    #[test]
+    fn only_confirmed_avi_asf_flv_and_transport_streams_are_refused() {
+        let asf = b"\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\x00\xaa\x00\x62\xce\x6c";
+        for bytes in [&b"RIFF1234AVI "[..], b"FLV", asf] {
+            assert_eq!(inspect(bytes, 500).browser_playable, Some(false));
+        }
+        for (start, stride) in [(0, 188), (4, 192)] {
+            let mut ts = [0; 400];
+            ts[start] = 0x47;
+            ts[start + stride] = 0x47;
+            assert_eq!(inspect(&ts, 500), BrowserInfo::default());
+            ts[start + 2 * stride] = 0x47;
+            assert_eq!(inspect(&ts, 500).browser_playable, Some(false));
+        }
     }
 
     #[test]
@@ -367,6 +465,8 @@ mod tests {
                 let mut body = match idx {
                     0 => boxes(&[b"ftyp", b"mdat", b"moov"]),
                     1 | 5 => boxes(&[b"ftyp", b"moov", b"mdat"]),
+                    7 => matroska_head(false),
+                    8 => b"RIFF1234AVI ".to_vec(),
                     _ => vec![0; 5],
                 };
                 body.resize(HEAD, 0);
@@ -375,6 +475,14 @@ mod tests {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
             let task = tauri::async_runtime::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            // The same loopback route may be mislabeled in either direction.
+            let client = Client::builder().no_proxy().build().unwrap();
+            let mkv = probe(&client, &base, &video(7, "Film.avi")).await;
+            assert_eq!((mkv.mime, mkv.browser_playable, mkv.index_at_end), (Some("video/x-matroska"), Some(true), Some(true)));
+            let mp4 = probe(&client, &base, &video(1, "Film.wmv")).await;
+            assert_eq!((mp4.mime, mp4.browser_playable), (Some("video/mp4"), Some(true)));
+            assert_eq!(probe(&client, &base, &video(8, "Film.mkv")).await.browser_playable, Some(false));
+            assert_eq!(probe(&client, &base, &video(9, "Film.avi")).await, BrowserInfo::default());
             let mut files = [
                 video(0, "Show.S01E01.2160p.mp4"),
                 video(1, "Show.S01E02.1080p.mp4"),
