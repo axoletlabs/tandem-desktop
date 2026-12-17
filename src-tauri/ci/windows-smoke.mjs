@@ -181,6 +181,12 @@ async function checkComputer() {
     assert.deepEqual(info.phones, [])
     assert.ok(info.codeExpiresInSeconds > 0 && info.codeExpiresInSeconds <= 600, 'The code expires')
     assert.ok(Number.isInteger(info.port) && info.port > 0, 'The server reports its port')
+    // Away from home goes through the Tandem relay. This run is pointed at a closed loopback
+    // port (TANDEM_ENGINE_URL), so nothing here reaches the real relay, and it says so.
+    assert.equal(info.relayConnected, false, 'The relay link reports its state')
+    assert.equal(await evaluate(`return document.querySelector(${JSON.stringify(`${pane} #computer-relay`)})?.textContent ?? ''`), 'Not connected',
+      'The pane shows the relay as not connected')
+    assert.match(await paneText(), /Away from home[\s\S]*Through the Tandem relay/, 'The pane names both ways in')
     // Loopback reaches the same listener; a phone would use info.url on the Wi-Fi.
     const base = `http://127.0.0.1:${info.port}`
 

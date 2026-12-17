@@ -102,7 +102,7 @@ export function ComputerServerPane({ server }: { server: ComputerServer }) {
       <div className="inset">
         <label className="settings-row">
           <span className="settings-row-copy">
-            <span>Let phones on this Wi-Fi use this computer</span>
+            <span>Let phones use this computer</span>
             <span id="computer-description" className="settings-row-note">Starts this computer's torrents and streams them to a paired phone.</span>
           </span>
           <input className="tandem-switch" type="checkbox" role="switch" aria-describedby="computer-description"
@@ -118,9 +118,34 @@ export function ComputerServerPane({ server }: { server: ComputerServer }) {
         <p className="settings-note">This computer has no Wi-Fi or Ethernet address yet. Connect it to the same network as your phone, then switch this off and on.</p>
       )}
 
+      {running && (
+        <>
+          <div className="inset">
+            {info?.url && (
+              <div className="settings-row">
+                <span className="settings-row-copy">
+                  <span>On this Wi-Fi</span>
+                  <span className="settings-row-note">On your phone, open this address on the same Wi-Fi, or scan the code below.</span>
+                </span>
+                <span className="settings-value">{info.url}</span>
+              </div>
+            )}
+            <div className="settings-row">
+              <span className="settings-row-copy">
+                <span>Away from home</span>
+                <span className="settings-row-note">Through the Tandem relay</span>
+              </span>
+              <span id="computer-relay" className={`settings-value${info?.relayConnected ? '' : ' settings-sign-in'}`} role="status">
+                {info?.relayConnected ? 'Connected' : 'Not connected'}
+              </span>
+            </div>
+          </div>
+          <p className="settings-note">Video played away from home travels through the Tandem relay.</p>
+        </>
+      )}
+
       {info?.url && (
         <div className="computer-address-block">
-          <p className="settings-note">On your phone, open this address on the same Wi-Fi, or scan the code.</p>
           <div className="computer-address">
             <span className="computer-address-value">{info.url}</span>
             <button type="button" className="control computer-copy" onClick={() => {

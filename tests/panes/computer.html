@@ -26,7 +26,7 @@
         failNextStart = false
         throw new Error('Could not start the computer server. Try again.')
       }
-      info = { running: true, url: 'http://192.168.1.50:8988/', address: '192.168.1.50', port: 8988, code: '123456', codeExpiresInSeconds: 600, phones: [] }
+      info = { running: true, url: 'http://192.168.1.50:8988/', address: '192.168.1.50', port: 8988, code: '123456', codeExpiresInSeconds: 600, relayConnected: false, phones: [] }
       emit()
       return info
     },
@@ -42,6 +42,8 @@
   window.failNextStart = () => { failNextStart = true }
   // The code ran out, as it does after ten minutes.
   window.expire = () => { info = { ...info, codeExpiresInSeconds: 0 }; emit() }
+  // The relay link came up or dropped, as the computer-changed event reports.
+  window.relay = (connected) => { info = { ...info, relayConnected: connected }; emit() }
 
   createRoot(document.getElementById('root')).render(React.createElement('section',
     { id: 'settings-panel-computer', 'aria-labelledby': 'settings-computer', className: 'settings-pane' },

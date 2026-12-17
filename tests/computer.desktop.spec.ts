@@ -38,6 +38,16 @@ test('the Use my computer pane starts the server by its switch, shows the code a
   await expect.poll(shownCode).toBe('123456')
   expect(await paneText()).toContain('http://192.168.1.50:8988/')
 
+  // Both ways in are named: the address for this Wi-Fi, and the relay for away from home,
+  // which says whether the computer is connected to it.
+  expect(await paneText()).toContain('On this Wi-Fi')
+  expect(await paneText()).toContain('Away from home')
+  expect(await paneText()).toContain('Through the Tandem relay')
+  expect(await paneText()).toContain('Video played away from home travels through the Tandem relay.')
+  await expect(page.locator(`${pane} #computer-relay`)).toHaveText('Not connected')
+  await evaluate('window.relay(true)')
+  await expect(page.locator(`${pane} #computer-relay`)).toHaveText('Connected')
+
   // The pane hears of a phone that paired, lists it, and shows the day it paired.
   await evaluate('window.pair("CI phone", Date.UTC(2026, 11, 15))')
   await expect.poll(paneText).toContain('CI phone')
@@ -61,6 +71,7 @@ test('the Use my computer pane starts the server by its switch, shows the code a
   // The switch stops the server, and the app remembers that for its next launch.
   await page.locator(toggle).click()
   await expect.poll(paneText).not.toContain('Pairing code')
+  await expect.poll(paneText).not.toContain('Away from home')
   expect(await evaluate('return localStorage.getItem("tandem.computer-enabled")')).toBe('off')
 
   // Switched on earlier: after a launch the pane finds the server off and starts it itself.

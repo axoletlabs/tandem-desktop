@@ -17,6 +17,10 @@
 //! instead of the token; only the phone that started the stream is told it. A stream its phone
 //! stops asking about (`GET /__tandem/streams/{id}`, once a second while its player is open) is
 //! stopped and its cache removed, so a phone that leaves does not keep a download running.
+//!
+//! Away from home the same server is an engine on the Tandem relay ([`relay`]): the switch
+//! starts both, the pairing code and the table of streams are shared, and the relay reads its
+//! ranges from this server's own media route over loopback.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -44,6 +48,8 @@ use tokio::{net::TcpListener, sync::watch};
 use uuid::Uuid;
 
 use crate::{lan, lan_media, torrent};
+
+mod relay;
 
 /// Next to the LAN room port (8987). Another program on it means an ephemeral port.
 const PREFERRED_PORT: u16 = 8988;
@@ -110,6 +116,8 @@ struct Shared {
     /// `None` only in tests, which have no app to start torrents with.
     torrents: Option<TorrentAccess>,
     streams: Arc<Mutex<Streams>>,
+    /// The link to the Tandem relay while the server runs; `None` only in tests.
+    relay: Mutex<Option<Arc<relay::Link>>>,
     /// Set before the listener closes, so a start still in flight releases its torrent.
     closing: AtomicBool,
 }
@@ -212,6 +220,9 @@ pub struct ComputerInfo {
     code: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     code_expires_in_seconds: Option<u64>,
+    /// True while the computer is connected to the Tandem relay, for phones away from home.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    relay_connected: Option<bool>,
     phones: Vec<PhoneInfo>,
 }
 
@@ -251,6 +262,7 @@ pub async fn computer_start(
         return Ok(info_of(running));
     }
     let pairing_file = pairing_path(&app)?;
+    let folder = pairing_file.parent().map(|dir| dir.to_path_buf());
     read_pairings(&pairing_file, &state.pairings);
 
     let address = lan::lan_address();
@@ -267,8 +279,12 @@ pub async fn computer_start(
         attempts: Limiter::default(),
         torrents: Some(TorrentAccess { app: app.clone() }),
         streams: Arc::new(Mutex::new(Streams::default())),
+        relay: Mutex::new(None),
         closing: AtomicBool::new(false),
     });
+    // Away from home: the same server and the same code, reached through the Tandem relay.
+    let link = relay::Link::start(shared.clone(), port, folder, None)?;
+    *shared.relay.lock().unwrap() = Some(link);
     let (stop, stopped) = watch::channel(false);
     let task = serve(listener, shared.clone(), stopped);
     let info = info_values(&shared, address, port, Instant::now());
@@ -283,6 +299,10 @@ pub async fn computer_stop(state: State<'_, ComputerState>) -> Result<(), String
         return Ok(());
     };
     running.shared.closing.store(true, Ordering::SeqCst);
+    let link = running.shared.relay.lock().unwrap().take();
+    if let Some(link) = link {
+        link.stop().await;
+    }
     // The cleanup runs to the end even when the caller stops waiting for it.
     let shared = running.shared.clone();
     let mut cleanup = tauri::async_runtime::spawn(async move { stop_all(&shared).await });
@@ -308,7 +328,15 @@ pub async fn computer_new_code(state: State<'_, ComputerState>) -> Result<Comput
     let Some(running) = slot.as_ref() else {
         return Err(TURN_ON_FIRST.to_string());
     };
-    *running.shared.code.lock().unwrap() = Some(PairingCode::generate(Instant::now()));
+    let code = PairingCode::generate(Instant::now());
+    let left = code.expires - Instant::now();
+    let digits = code.digits.clone();
+    *running.shared.code.lock().unwrap() = Some(code);
+    // The relay shows the same code, for a phone away from home.
+    let link = running.shared.relay.lock().unwrap().clone();
+    if let Some(link) = link {
+        link.set_code(&digits, left);
+    }
     (running.shared.notify)();
     Ok(info_of(running))
 }
@@ -322,6 +350,10 @@ pub async fn computer_forget_phones(
         return Err(TURN_ON_FIRST.to_string());
     };
     forget_all(&running.shared)?;
+    let link = running.shared.relay.lock().unwrap().clone();
+    if let Some(link) = link {
+        link.forget_phones().await?;
+    }
     // A forgotten phone's streams end with its pairing.
     stop_all(&running.shared).await;
     (running.shared.notify)();
@@ -331,6 +363,10 @@ pub async fn computer_forget_phones(
 pub async fn shutdown(state: &ComputerState) {
     if let Some(running) = state.running.lock().await.take() {
         running.shared.closing.store(true, Ordering::SeqCst);
+        let link = running.shared.relay.lock().unwrap().take();
+        if let Some(link) = link {
+            link.stop().await;
+        }
         let _ = running.stop.send(true);
         running.task.abort();
         let _ = running.task.await;
@@ -343,6 +379,14 @@ fn info_of(running: &Running) -> ComputerInfo {
 
 fn info_values(shared: &Shared, address: Option<Ipv4Addr>, port: u16, now: Instant) -> ComputerInfo {
     let code = shared.code.lock().unwrap().as_ref().filter(|code| code.expires > now).cloned();
+    let relay = shared.relay.lock().unwrap().clone();
+    let mut phones: Vec<PhoneInfo> = shared.pairings.lock().unwrap().iter().map(|phone| PhoneInfo {
+        name: phone.name.clone(),
+        paired_at: phone.paired_at,
+    }).collect();
+    if let Some(link) = &relay {
+        phones.extend(link.phones());
+    }
     ComputerInfo {
         running: true,
         url: address.map(|address| format!("http://{address}:{port}/")),
@@ -350,10 +394,8 @@ fn info_values(shared: &Shared, address: Option<Ipv4Addr>, port: u16, now: Insta
         port: Some(port),
         code: code.as_ref().map(|code| code.digits.clone()),
         code_expires_in_seconds: code.map(|code| (code.expires - now).as_secs()),
-        phones: shared.pairings.lock().unwrap().iter().map(|phone| PhoneInfo {
-            name: phone.name.clone(),
-            paired_at: phone.paired_at,
-        }).collect(),
+        relay_connected: Some(relay.is_some_and(|link| link.connected())),
+        phones,
     }
 }
 
@@ -366,6 +408,7 @@ impl ComputerInfo {
             port: None,
             code: None,
             code_expires_in_seconds: None,
+            relay_connected: None,
             phones: Vec::new(),
         }
     }
@@ -523,6 +566,24 @@ async fn open_stream(
     phone: &str,
     request: StreamRequest,
 ) -> Result<(String, usize), String> {
+    let pairings = shared.pairings.clone();
+    open_stream_with(shared, torrents, phone, request, None, &move |token: &str| {
+        pairings.lock().unwrap().iter().any(|known| same_secret(&known.token, token))
+    })
+    .await
+}
+
+/// [`open_stream`] for a phone of another list, under an id the caller chose: the relay names
+/// its streams, and pairs its phones by its own id. `paired` vouches for the owner when the
+/// engine is done, under the same lock as the insert.
+async fn open_stream_with(
+    shared: &Shared,
+    torrents: &TorrentAccess,
+    phone: &str,
+    request: StreamRequest,
+    wanted: Option<&str>,
+    paired: &(dyn Fn(&str) -> bool + Send + Sync),
+) -> Result<(String, usize), String> {
     let opened = torrents.open(&request.magnet).await?;
     let lease = opened.id;
     let Some(file) = pick_file(&opened.files, request.file_idx, request.filename.as_deref()) else {
@@ -536,7 +597,7 @@ async fn open_stream(
             return Err(message);
         }
     };
-    let id = Uuid::new_v4().simple().to_string();
+    let id = wanted.map(str::to_owned).unwrap_or_else(|| Uuid::new_v4().simple().to_string());
     let proxy = match lan_media::proxy(&format!("{}/stream/{file}", activated.base_url), id.clone()) {
         Ok(proxy) => proxy,
         Err(message) => {
@@ -548,7 +609,7 @@ async fn open_stream(
         let mut streams = shared.streams.lock().unwrap();
         // Under the same lock as the insert, so a server that is stopping, or a phone forgotten
         // while the engine worked, never ends up with a stream nobody would sweep.
-        let still_paired = shared.pairings.lock().unwrap().iter().any(|known| same_secret(&known.token, phone));
+        let still_paired = paired(phone);
         let refused = if shared.closing.load(Ordering::SeqCst) {
             Some("The computer server is stopping. Play the source again.")
         } else if !still_paired {
@@ -993,6 +1054,10 @@ async fn pair(
             }
             return refused(StatusCode::INTERNAL_SERVER_ERROR, &message);
         }
+        // One code, two ways in: the relay must not accept it as well.
+        if let Some(link) = shared.relay.lock().unwrap().clone() {
+            link.clear_code();
+        }
     }
     // A phone that paired has proven it is not guessing.
     shared.attempts.forget(peer.ip());
@@ -1334,11 +1399,11 @@ mod tests {
         url
     }
 
-    struct Server {
-        shared: Arc<Shared>,
+    pub(super) struct Server {
+        pub(super) shared: Arc<Shared>,
         notified: Arc<Mutex<usize>>,
         client: reqwest::Client,
-        base: String,
+        pub(super) base: String,
         task: JoinHandle<()>,
     }
 
@@ -1349,7 +1414,7 @@ mod tests {
     }
 
     /// The real router and handlers on a loopback port, with a stand-in bundle and no engine.
-    async fn server() -> Server {
+    pub(super) async fn server() -> Server {
         server_with(None).await
     }
 
@@ -1384,6 +1449,7 @@ mod tests {
             attempts: Limiter::default(),
             torrents: None,
             streams: Arc::new(Mutex::new(Streams::default())),
+            relay: Mutex::new(None),
             closing: AtomicBool::new(false),
         });
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
