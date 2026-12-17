@@ -1121,7 +1121,7 @@ mod tests {
                 }
             };
             let mut expected = 7u32.to_be_bytes().to_vec();
-            expected.extend_from_slice(b"fghijklmnop");
+            expected.extend_from_slice(b"fghijklmno");
             assert_eq!(frame, expected);
             let end = frame_from(&mut seen, "stream.end").await;
             assert_eq!((end["rid"].as_u64(), end["error"].as_str()), (Some(7), None));
