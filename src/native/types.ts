@@ -68,7 +68,7 @@ export interface NativeAdapter {
   }
   supportsLanRooms: boolean
   artworkUrl(url: string): string
-  /** Only when the desktop app served this page ("Use my computer"): the computer this phone paired with. */
+  /** Only where a phone can pair with a computer ("Use my computer"): the computer this phone paired with. */
   computer?: ComputerLink
   /** Only in the installed desktop app: the server phones on the Wi-Fi pair with. */
   computerServer?: ComputerServer

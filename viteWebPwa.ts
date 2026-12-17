@@ -253,16 +253,33 @@ self.addEventListener('fetch', (event) => {
 `
 }
 
+/**
+ * The origin to add to the policy for the engine API ("Use my computer" away from home). In
+ * production it is the site's own origin, which the policy already covers. A build that points
+ * it elsewhere through VITE_ENGINE_URL, as the browser suite does at a loopback relay, needs
+ * it named: plain http is covered by nothing else.
+ */
+function extraEngineOrigin(): string {
+  if (!process.env.VITE_ENGINE_URL) return ''
+  try {
+    const { origin, protocol } = new URL(process.env.VITE_ENGINE_URL)
+    return protocol === 'http:' ? ` ${origin}` : ''
+  } catch {
+    return ''
+  }
+}
+
 export function viteWebPwa(rawBase: string, options: { root?: string } = {}): Plugin {
   const base = normalizeWebBase(rawBase)
   const root = options.root ?? process.cwd()
+  const engine = extraEngineOrigin()
   const csp = [
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' https: data: blob:",
-    "media-src 'self' https: blob:",
-    "connect-src 'self' https: wss:",
+    `media-src 'self' https: blob:${engine}`,
+    `connect-src 'self' https: wss:${engine}`,
     "font-src 'self'",
     "worker-src 'self' blob:",
     "manifest-src 'self'",

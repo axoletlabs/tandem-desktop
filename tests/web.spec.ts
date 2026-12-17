@@ -409,13 +409,15 @@ test.describe('mocked catalogs, playback and guest rooms', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     await saveShot(page, `${project}-detail`)
 
-    // Sources: direct and debrid rows play; torrent and header-gated MP4 rows are listed but disabled.
+    // Sources: direct and debrid rows play; torrent and header-gated MP4 rows are listed but
+    // disabled. A torrent waits for a paired computer ("Use my computer"), a header-gated file
+    // for the desktop app.
     await page.getByRole('button', { name: 'Play', exact: true }).click()
     const sourcesDialog = page.getByRole('dialog', { name: 'Sources', exact: true })
     await expect(sourcesDialog).toBeVisible()
     const torrentRow = sourcesDialog.getByRole('button', { name: /Torrentio · Torrent/ })
     await expect(torrentRow).toHaveAttribute('aria-disabled', 'true')
-    await expect(torrentRow).toContainText('Needs desktop app')
+    await expect(torrentRow).toContainText('Pair your computer')
     const headerRow = sourcesDialog.getByRole('button', { name: /Header-gated/ })
     await expect(headerRow).toHaveAttribute('aria-disabled', 'true')
     await expect(headerRow).toContainText('Needs desktop app')
@@ -426,8 +428,12 @@ test.describe('mocked catalogs, playback and guest rooms', () => {
       expect(box).not.toBeNull()
       expect(Math.round((box?.y ?? 0) + (box?.height ?? 0))).toBeGreaterThanOrEqual(metrics.innerHeight - 1)
     }
+    // A torrent waits for a paired computer, and the tap says where to pair one; a header-gated
+    // file needs the desktop app.
     await torrentRow.click({ force: true })
-    await expect(sourcesDialog.getByRole('alert')).toContainText('Torrent streams play in Tandem for Windows or Android.')
+    await expect(sourcesDialog.getByRole('alert')).toContainText('Pair this phone with your computer first. Open Settings, then Use my computer.')
+    await headerRow.click({ force: true })
+    await expect(sourcesDialog.getByRole('alert')).toContainText('This stream needs custom headers that browsers cannot send.')
     await saveShot(page, `${project}-sources`)
 
     const directRow = sourcesDialog.getByRole('button', { name: /Debrid\+ · Direct stream/ }).first()

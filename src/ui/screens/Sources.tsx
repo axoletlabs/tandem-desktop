@@ -5,11 +5,10 @@ import { webStreamUnavailableReason } from '../../core/playback/source'
 import type { SourceEntry } from '../../core/sources/sourceRanking'
 import type { CatalogRepository } from '../../core/stremio/catalogRepository'
 import { native } from '../../native'
-import { computerOfflineMessage, computerUnavailableMessage } from '../../native/computer'
 import { mark } from '../../native/timing'
 import { capabilitiesOf } from '../../native/types'
 import { Feedback } from '../components/Feedback'
-import { computerBadge, useTorrentsAvailable } from '../useTorrentsAvailable'
+import { computerBadge, computerProblem, useTorrentsAvailable } from '../useTorrentsAvailable'
 import {
   NO_FILTER, buildChips, formatCount, isChipSelected, matchesFilter, selectChip, shouldShowFilterRow,
 } from './sourceFilter'
@@ -132,12 +131,10 @@ export function Sources({ repository, type, id, title, onClose, onSelectSource }
                             aria-pressed={selected} aria-disabled={disabled || undefined}
                             onClick={() => {
                               if (unavailableReason) {
-                                // A torrent on a page the computer served: say how to pair, or that it went away.
+                                // A torrent where only a computer can start it: say how to pair, or why it cannot.
                                 const computer = native.computer
                                 const torrent = !entry.source.url && Boolean(entry.source.infoHash)
-                                setSelectionError(computer && torrent
-                                  ? (computer.getState().phase === 'offline' ? computerOfflineMessage : computerUnavailableMessage)
-                                  : unavailableReason)
+                                setSelectionError(computer && torrent ? computerProblem(computer.getState()) : unavailableReason)
                                 return
                               }
                               choose(entry)

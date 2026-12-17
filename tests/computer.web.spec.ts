@@ -262,12 +262,18 @@ test.describe('Use my computer', () => {
     }
   })
 
-  test('the HTTPS site does not offer Use my computer', async ({ page }, testInfo) => {
+  test('the HTTPS site never talks to a computer over the Wi-Fi API', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'webkit-390x844', 'Checked once')
+    // "Use my computer" on the HTTPS site goes through the relay only (tests/relay.web.spec.ts);
+    // the computer's own server is reachable from its own page alone.
+    const asked: string[] = []
+    page.on('request', (request) => { asked.push(new URL(request.url()).pathname) })
     await stubCatalogs(page)
     await page.goto('/web/#settings')
     await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Use my computer' })).toHaveCount(0)
-    await expect(page.locator('#settings-panel-computer')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Use my computer' }).click()
+    await expect(page.locator('#settings-panel-computer')).toBeVisible()
+    await expect(page.getByLabel('Pairing code')).toBeVisible()
+    expect(asked.filter((path) => path.startsWith('/__tandem'))).toEqual([])
   })
 })

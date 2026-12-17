@@ -1,7 +1,7 @@
 import { Check, Copy, MonitorSmartphone, RefreshCw, Smartphone } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { FormEvent } from 'react'
-import { computerOfflineMessage, pairingCodeDigits } from '../../native/computer'
+import { computerOfflineMessage, engineOfflineMessage, pairingCodeDigits } from '../../native/computer'
 import type { ComputerLink, ComputerServer, ComputerServerInfo, ComputerState } from '../../native/computer'
 import { native } from '../../native'
 import { QrImage } from '../components/QrImage'
@@ -195,8 +195,9 @@ export function ComputerServerPane({ server }: { server: ComputerServer }) {
   )
 }
 
-/** The phone's half, on the page the computer served. */
+/** The phone's half: on the page the computer served, and on the HTTPS site through the relay. */
 export function ComputerPairPane({ link }: { link: ComputerLink }) {
+  const remote = link.via === 'relay'
   const subscribe = useCallback((listener: () => void) => link.subscribe(listener), [link])
   const getState = useCallback(() => link.getState(), [link])
   const state = useSyncExternalStore(subscribe, getState, getState)
@@ -233,7 +234,7 @@ export function ComputerPairPane({ link }: { link: ComputerLink }) {
 
   return (
     <div className="computer-pane">
-      <ComputerStatus state={state} onRetry={() => { void link.check() }} />
+      <ComputerStatus state={state} remote={remote} onRetry={() => { void link.check() }} />
       {(state.phase === 'unpaired' || state.phase === 'offline') && (
         <form className="inset computer-form" onSubmit={(event) => { void pair(event) }}>
           <div className="settings-row">
@@ -258,7 +259,7 @@ export function ComputerPairPane({ link }: { link: ComputerLink }) {
       {state.phase === 'paired' && (
         <div className="inset">
           <button type="button" className="settings-row" onClick={() => { void link.forget() }}>
-            <span><MonitorSmartphone size={18} aria-hidden="true" />Forget this phone</span>
+            <span><MonitorSmartphone size={18} aria-hidden="true" />{remote ? 'Forget this computer' : 'Forget this phone'}</span>
             <span className="settings-value">Stops pairing</span>
           </button>
         </div>
@@ -267,17 +268,22 @@ export function ComputerPairPane({ link }: { link: ComputerLink }) {
   )
 }
 
-function ComputerStatus({ state, onRetry }: { state: ComputerState; onRetry: () => void }) {
+function ComputerStatus({ state, remote, onRetry }: { state: ComputerState; remote: boolean; onRetry: () => void }) {
   const status = state.phase === 'checking' ? 'Checking…'
-    : state.phase === 'paired' ? 'Paired'
+    : state.phase === 'paired' ? (remote && state.name ? `Paired with ${state.name}` : 'Paired')
       : state.phase === 'offline' ? 'Not responding'
-        : 'Not paired'
-  const note = state.phase === 'checking' ? 'Asking the computer.'
+        : state.phase === 'disconnected' ? 'Computer offline'
+          : 'Not paired'
+  const note = state.phase === 'checking' ? (remote ? 'Asking the Tandem relay.' : 'Asking the computer.')
     : state.phase === 'paired'
-      ? `Torrents play through ${state.name ?? 'this computer'}${state.version ? ` (Tandem ${state.version})` : ''}.`
+      ? (remote
+        ? `Torrents play through ${state.name ?? 'your computer'} by way of the Tandem relay.`
+        : `Torrents play through ${state.name ?? 'this computer'}${state.version ? ` (Tandem ${state.version})` : ''}.`)
       : state.phase === 'offline'
-        ? `${computerOfflineMessage} Both must be on the same Wi-Fi.`
-        : 'Open Tandem on the computer and type its pairing code.'
+        ? (remote ? 'The Tandem relay is not answering. Check this phone\'s connection.' : `${computerOfflineMessage} Both must be on the same Wi-Fi.`)
+        : state.phase === 'disconnected'
+          ? `${engineOfflineMessage} Check that Tandem is open on it, with Use my computer switched on.`
+          : 'Open Tandem on the computer and type its pairing code.'
   return (
     <div className="inset">
       <div className="settings-row">
@@ -290,7 +296,7 @@ function ComputerStatus({ state, onRetry }: { state: ComputerState; onRetry: () 
           {status}
         </span>
       </div>
-      {state.phase === 'offline' && (
+      {(state.phase === 'offline' || state.phase === 'disconnected') && (
         <button type="button" className="settings-row" onClick={onRetry}>
           <span><RefreshCw size={18} aria-hidden="true" />Try again</span>
         </button>
