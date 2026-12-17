@@ -144,6 +144,19 @@ impl MpvInstance {
             ] {
                 let _ = options.set_option(name, value);
             }
+            // Diagnostics, only while TANDEM_TIMINGS is on: mpv's own log and
+            // operator-supplied options (TANDEM_MPV_OPTIONS="name=value ...").
+            // Nothing here runs in a normal session.
+            if crate::timing::enabled() {
+                let log = std::env::temp_dir().join(format!("tandem-mpv-{}.log", std::process::id()));
+                let _ = options.set_option("log-file", log.to_string_lossy().as_ref());
+                let _ = options.set_option("msg-level", "all=v");
+                for pair in std::env::var("TANDEM_MPV_OPTIONS").unwrap_or_default().split_whitespace() {
+                    if let Some((name, value)) = pair.split_once('=') {
+                        let _ = options.set_option(name, value);
+                    }
+                }
+            }
             Ok(())
         }).map_err(|error| error.to_string())?;
         let _ = context.set_property("pause", true);
@@ -306,6 +319,7 @@ impl MpvInstance {
     }
 
     fn snapshot(&mut self) -> MpvSnapshot {
+        let started = Instant::now();
         self.try_attach_below();
         let context = &self.context;
 
@@ -417,7 +431,7 @@ impl MpvInstance {
             Vec::new()
         };
 
-        MpvSnapshot {
+        let snapshot = MpvSnapshot {
             ready,
             frame: self.frame_shown,
             playing,
@@ -430,7 +444,12 @@ impl MpvInstance {
             muted,
             tracks,
             delayed,
+        };
+        // A slow poll means the player core did not answer; name it in the log.
+        if crate::timing::enabled() && started.elapsed() > Duration::from_millis(200) {
+            crate::timing::mark(&format!("snapshot-slow us={}", started.elapsed().as_micros()));
         }
+        snapshot
     }
 
     fn track_list(&self) -> Vec<VideoTrack> {
