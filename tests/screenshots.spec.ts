@@ -675,18 +675,76 @@ test('movie detail shows metadata, posters and returns with Back', async ({ page
 test('series detail selects a season and an episode', async ({ page }, testInfo) => {
   await openDetail(page, 'Fixture Series One')
 
+  // Nothing is chosen until an episode is picked. The hero is the series, and
+  // Play says which episode it would open.
   const season = page.getByRole('combobox', { name: 'Season' })
   await expect(season).toBeVisible()
   await expect(titleCard(page, 'Fixture Pilot')).toBeVisible()
+  await expect(page.locator('.episode-card[data-selected]')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Play S1 E1', exact: true })).toBeVisible()
+
+  // Choosing an episode makes the hero that episode, with the way back to the series.
   const secondEpisode = titleCard(page, 'Fixture Second')
   await secondEpisode.click()
   await expect(secondEpisode).toHaveAttribute('aria-pressed', 'true')
+  await expect(heading(page, 1, 'Fixture Second')).toBeVisible()
+  await expect(page.locator('.detail-crumb-series')).toHaveText('Fixture Series One')
+  await expect(page.locator('.detail-tag')).toHaveText('S1 E2')
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Play S1 E1', exact: true })).toHaveCount(0)
+  await capture(page, testInfo, 'detail-series-episode')
+
+  // Choosing it again clears the selection and returns to the whole series.
+  await secondEpisode.click()
+  await expect(secondEpisode).toHaveAttribute('aria-pressed', 'false')
+  await expect(heading(page, 1, 'Fixture Series One')).toBeVisible()
+
+  // The play button on a card opens the source picker for that episode, and
+  // leaves it selected so the hero and the picker agree.
+  await page.getByRole('button', { name: 'Play Fixture Pilot', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Sources', exact: true })
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('Fixture Series One · Fixture Pilot')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(heading(page, 1, 'Fixture Pilot')).toBeVisible()
+
+  // The series name above the episode title returns to the series as well.
+  await page.getByRole('button', { name: 'Fixture Series One', exact: true }).click()
+  await expect(heading(page, 1, 'Fixture Series One')).toBeVisible()
+  await expect(page.locator('.episode-card[data-selected]')).toHaveCount(0)
   await capture(page, testInfo, 'detail-series')
 
   await season.selectOption({ index: 1 })
   await expect(titleCard(page, 'Fixture Season Two Premiere')).toBeVisible()
   await expectNoVisibleCard(page, 'Fixture Pilot')
   await capture(page, testInfo, 'detail-series-season-two')
+})
+
+test('a series whose hero was scrolled away comes back when an episode is chosen', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 560 })
+  await openDetail(page, 'Fixture Series One')
+  const main = page.locator('main')
+  await main.evaluate((element) => { element.scrollTop = 400 })
+  expect(await main.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+  await titleCard(page, 'Fixture Pilot').click()
+  await expect(heading(page, 1, 'Fixture Pilot')).toBeVisible()
+  await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBe(0)
+})
+
+test('Play on an unselected series names the episode it opens, and opens it selected', async ({ page }) => {
+  await openDetail(page, 'Fixture Series One')
+  await expect(page.getByRole('button', { name: 'Play S1 E1', exact: true })).toBeVisible()
+  // Marking the first episode watched moves the default on to the next one.
+  await titleCard(page, 'Fixture Pilot').click()
+  await page.getByRole('button', { name: 'Mark watched', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Watched', exact: true })).toBeVisible()
+  await page.locator('.detail-crumb-series').click()
+  await expect(page.getByRole('button', { name: 'Play S1 E2', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Play S1 E2', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Sources', exact: true })
+  await expect(dialog).toContainText('Fixture Series One · Fixture Second')
+  await expect(page.locator('.detail-tag')).toHaveText('S1 E2')
 })
 
 test('detail shows the unavailable state', async ({ page }, testInfo) => {
@@ -1240,6 +1298,175 @@ test('a watched mark and a saved film appear in the local library', async ({ pag
   await page.getByRole('link', { name: 'Library', exact: true }).click()
   await expect(titleCard(page, 'Fixture Movie One')).toBeVisible()
   await capture(page, testInfo, 'library-local')
+})
+
+// ---------------------------------------------------------------------------------------------
+// Opening a stream
+// ---------------------------------------------------------------------------------------------
+
+test('the player holds the title art until the first frame is on screen', async ({ page }, testInfo) => {
+  await openDetail(page, 'Fixture Movie One', { streams: 'direct' })
+  // A slow source keeps the opening state observable.
+  await page.route(movieUrl, async (route) => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 1_500))
+    await serveMovie(route)
+  })
+  await page.getByRole('button', { name: 'Play', exact: true }).click()
+  await page.getByRole('button', { name: /Fixture video/ }).click()
+  const player = page.getByRole('dialog', { name: 'Player', exact: true })
+  const curtain = player.locator('.player-curtain')
+  await expect(curtain).toBeVisible()
+  await expect(curtain).not.toHaveClass(/is-lifted/)
+  await expect(player.locator('.player-transport')).toHaveCount(0)
+  await expect(player.getByRole('status')).toContainText('Opening video')
+  await expect(page.locator('.player-backdrop img')).toHaveJSProperty('naturalWidth', 1280)
+  await capture(page, testInfo, 'player-opening')
+
+  // The art gives way only once a frame exists, and the transport arrives with it.
+  await expect(curtain).toHaveClass(/is-lifted/)
+  await expect(player.locator('.player-transport')).toBeVisible()
+  await expect(player.locator('.player-working')).toHaveCount(0)
+  expect(await page.locator('video').evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThanOrEqual(2)
+  await capture(page, testInfo, 'player-first-frame')
+})
+
+test('a paused start offers the play control as soon as the stream is ready', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('tandem.player-autoplay', 'off'))
+  await openDetail(page, 'Fixture Movie One', { streams: 'direct' })
+  await page.route(movieUrl, async (route) => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 1_500))
+    await serveMovie(route)
+  })
+  await page.getByRole('button', { name: 'Play', exact: true }).click()
+  await page.getByRole('button', { name: /Fixture video/ }).click()
+  const player = page.getByRole('dialog', { name: 'Player', exact: true })
+  const play = player.getByRole('button', { name: 'Play', exact: true })
+  // Nothing to press before metadata; the control arrives with it, without a
+  // loading notice over a stream that is waiting for the reader.
+  await expect(play).toHaveCount(0)
+  await expect(play).toBeVisible()
+  await expect(player.locator('.player-working')).toHaveCount(0)
+})
+
+// ---------------------------------------------------------------------------------------------
+// Scrolling
+// ---------------------------------------------------------------------------------------------
+
+test('rails keep their overscroll to themselves', async ({ page }) => {
+  await openDiscover(page)
+  await expect(page.locator('html')).toHaveCSS('overscroll-behavior', 'none')
+  await expect(page.locator('main')).toHaveCSS('overscroll-behavior', 'none')
+  const rail = page.locator('.poster-row').first()
+  await expect(rail).toHaveCSS('overscroll-behavior-x', 'contain')
+  // A vertical scroll made over a rail still belongs to the page.
+  const main = page.locator('main')
+  await rail.hover()
+  await page.mouse.wheel(0, 240)
+  await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+
+  await openDetail(page, 'Fixture Series One')
+  await expect(page.locator('.episode-row')).toHaveCSS('overscroll-behavior-x', 'contain')
+  await expect(page.locator('.cast-row')).toHaveCSS('overscroll-behavior-x', 'contain')
+})
+
+test('the community addons list scrolls inside its sheet', async ({ page }, testInfo) => {
+  await installFixtures(page)
+  const hub = Array.from({ length: 40 }, (_, index) => ({
+    transportUrl: `https://fixture-${index}.example/manifest.json`,
+    manifest: {
+      id: `org.example.fixture${index}`, name: `Fixture addon ${index + 1}`, version: '1.0',
+      resources: ['subtitles'], types: ['all'],
+    },
+  }))
+  await page.route('https://api.strem.io/addonscollection.json', (route) => fulfillJson(route, hub))
+  await page.goto('/#addons')
+  await page.getByRole('button', { name: 'Browse community addons' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Community addons' })
+  const list = sheet.getByRole('list')
+  await expect(list.getByRole('listitem')).toHaveCount(40)
+
+  // The sheet stays where it is; the list is the one part that gives.
+  expect(await sheet.evaluate((dialog) => {
+    const list = dialog.querySelector('.addon-hub-list')
+    return {
+      sheetStill: dialog.scrollHeight <= dialog.clientHeight && dialog.scrollTop === 0,
+      listOverflows: list !== null && list.scrollHeight > list.clientHeight,
+    }
+  })).toEqual({ sheetStill: true, listOverflows: true })
+  const search = sheet.getByRole('searchbox', { name: 'Search addons' })
+  const searchBefore = await search.boundingBox()
+  await list.hover()
+  await page.mouse.wheel(0, 1_200)
+  await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+  expect(await search.boundingBox()).toEqual(searchBefore)
+  await expect(sheet.getByRole('button', { name: 'Close community addons' })).toBeInViewport()
+  await capture(page, testInfo, 'addons-community-scroll')
+})
+
+test('Settings keeps the picked category selected and follows the reader between picks', async ({ page }, testInfo) => {
+  await installFixtures(page)
+  await page.goto('/#settings')
+  const current = page.locator('.settings-index-item[aria-current="true"]')
+  const thumb = page.locator('.settings-index-thumb')
+  const pane = page.locator('.settings-content')
+  await expect(current).toHaveText('Stremio & library')
+
+  // The last section cannot reach the top of the pane. The pick is kept anyway,
+  // where it used to slip to whichever section sat at the top.
+  await page.getByRole('button', { name: 'About', exact: true }).click()
+  await expect(current).toHaveText('About')
+  await expect(thumb).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 264)')
+  await page.waitForTimeout(1_200)
+  await expect(current).toHaveText('About')
+  expect(await pane.evaluate((element) => element.scrollTop + element.clientHeight >= element.scrollHeight - 1)).toBe(true)
+  await capture(page, testInfo, 'settings-about')
+
+  // A pick in the middle glides the pane to its section and stays selected.
+  await page.getByRole('button', { name: 'Watching', exact: true }).click()
+  await expect(current).toHaveText('Watching')
+  await expect(thumb).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 44)')
+  await expect.poll(() => page.evaluate(() => {
+    const pane = document.querySelector('.settings-content')
+    const section = document.getElementById('settings-panel-watching')
+    return pane && section ? Math.abs(section.getBoundingClientRect().top - pane.getBoundingClientRect().top) : Infinity
+  })).toBeLessThan(2)
+  await page.waitForTimeout(1_200)
+  await expect(current).toHaveText('Watching')
+
+  // Scrolling by hand moves the marker to whichever section has reached the top of the pane.
+  await page.getByRole('button', { name: 'Storage', exact: true }).click()
+  await expect(thumb).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 176)')
+  await page.waitForTimeout(1_200)
+  const endScroll = await pane.evaluate((element) => element.scrollTop)
+  await pane.hover()
+  await page.mouse.wheel(0, -240)
+  await expect.poll(() => pane.evaluate((element) => element.scrollTop)).toBeLessThan(endScroll)
+  const atTop = await page.evaluate(() => {
+    const pane = document.querySelector('.settings-content')
+    if (!pane) return null
+    const line = pane.getBoundingClientRect().top + Math.min(96, pane.clientHeight * .2)
+    const passed = [...pane.querySelectorAll('.settings-pane')].filter((section) => section.getBoundingClientRect().top <= line)
+    return passed.at(-1)?.querySelector('h2')?.textContent ?? null
+  })
+  expect(atTop).not.toBe('Storage')
+  await expect(current).toHaveText(atTop ?? '')
+
+  // Back at the very end, the first section still whole at the top of the pane is
+  // the one named. A line near the top would keep pointing above it.
+  await page.mouse.wheel(0, 800)
+  await expect.poll(() => pane.evaluate((element) => element.scrollTop + element.clientHeight >= element.scrollHeight - 1)).toBe(true)
+  const atEnd = await page.evaluate(() => {
+    const pane = document.querySelector('.settings-content')
+    if (!pane) return null
+    const top = pane.getBoundingClientRect().top
+    const sections = [...pane.querySelectorAll('.settings-pane')]
+    const whole = sections.find((section) => section.getBoundingClientRect().top >= top - 1)
+    if (whole && whole.getBoundingClientRect().top < top + pane.clientHeight / 2) return whole.querySelector('h2')?.textContent ?? null
+    const line = top + Math.min(96, pane.clientHeight * .2)
+    const passed = sections.filter((section) => section.getBoundingClientRect().top <= line)
+    return passed.at(-1)?.querySelector('h2')?.textContent ?? null
+  })
+  await expect(current).toHaveText(atEnd ?? '')
 })
 
 // ---------------------------------------------------------------------------------------------

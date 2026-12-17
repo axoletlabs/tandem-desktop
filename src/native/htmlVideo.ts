@@ -73,6 +73,7 @@ export function createHtmlVideo(
   let nativeHls = false
   let autoplayBlocked = false
   let started = false
+  let framed = false
   let closed = false
 
   if (webPolicy) {
@@ -145,8 +146,12 @@ export function createHtmlVideo(
     updateCueListener()
     const ready = video.readyState >= HTMLMediaElement.HAVE_METADATA
     const duration = Number.isFinite(video.duration) ? video.duration : 0
+    // A resume seeks as soon as metadata lands and readyState can drop back
+    // during it, so the flag only ever turns on for the life of one load.
+    if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) framed = true
     const next: VideoState = {
       ready,
+      frame: framed,
       playing: !video.paused && !video.ended,
       buffering: Boolean(source) && (!ready || (!video.paused && (video.seeking || video.readyState < 3))),
       ended: video.ended,
@@ -220,6 +225,7 @@ export function createHtmlVideo(
     nativeHls = false
     autoplayBlocked = false
     started = false
+    framed = false
   }
 
   function setHls(next: VideoLoad, HlsClass: typeof import('hls.js').default) {

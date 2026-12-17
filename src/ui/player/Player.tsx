@@ -537,7 +537,13 @@ export function Player(props: PlayerProps) {
   }
 
   const failure = error || interactionError || state.error
-  const opening = !state.ready || Boolean(state.error || error)
+  const failed = Boolean(state.error || error)
+  // The title's art covers the video output until a picture is on screen, so the
+  // poster never gives way to a blank window while the stream comes up.
+  const presented = Boolean(state.frame) || state.ended
+  // Starting is unpaused with nothing shown yet: it reads as an opening, never
+  // as a pause button over a blank window.
+  const starting = !presented && state.buffering
   const [unavailable, setUnavailable] = useState<string>()
   const backdrop = selection.background === unavailable ? undefined : selection.background
   const openingArtwork = backdrop || selection.poster
@@ -586,20 +592,24 @@ export function Player(props: PlayerProps) {
       }}>
       <video ref={videoElement} className="player-media" aria-label={purpose === 'solo' ? 'Video' : 'Room video'}
         playsInline preload="metadata" />
-      {openingArtwork && opening && (
-        <div className={`player-backdrop${backdrop ? '' : ' player-backdrop--fallback'}`} aria-hidden="true">
-          <img src={native.artworkUrl(openingArtwork)} alt="" onError={() => setUnavailable(openingArtwork)} />
+      {openingArtwork && (
+        <div className={`player-curtain${!presented || failed ? '' : ' is-lifted'}`} aria-hidden="true">
+          {/* One picture holds the screen: the wide art when the title has it, else the
+              poster over a softened copy of itself. */}
+          <div className={`player-backdrop${backdrop ? '' : ' player-backdrop--fallback'}`}>
+            <img src={native.artworkUrl(openingArtwork)} alt="" onError={() => setUnavailable(openingArtwork)} />
+          </div>
+          {!backdrop && selection.poster && (
+            <div className="player-poster"><img src={native.artworkUrl(selection.poster)} alt="" /></div>
+          )}
         </div>
-      )}
-      {opening && selection.poster && (
-        <div className="player-poster" aria-hidden="true"><img src={native.artworkUrl(selection.poster)} alt="" /></div>
       )}
       {!embedded && Boolean(state.cues?.length) && <Captions cues={state.cues ?? []} style={style} />}
       <PlayerChrome title={selection.title} state={state} guest={guest} hostPlaying={session.lastState?.playing}
         visible={chromeVisible || Boolean(sheet)}
         canPictureInPicture={native.window.canPictureInPicture} canFullscreen={canFullscreen}
         showAudioTrack={showAudioTrack} fullscreen={fullscreen} pictureInPicture={picture}
-        showTransport={state.ready && !failure && !(guest && blocked) && !soloBlocked}
+        showTransport={state.ready && !failure && !(guest && blocked) && !soloBlocked && (presented || !starting)}
         showSources={!guest && Boolean(selection.media)}
         onBack={() => { void close(onBack) }} onPlayToggle={playing} onSeek={seek} onMute={mute} onVolume={changeVolume}
         onFullscreen={() => { void changeWindow('fullscreen') }} onPictureInPicture={() => { void changeWindow('picture') }}
@@ -610,7 +620,7 @@ export function Player(props: PlayerProps) {
             action={{ label: interactionError ? 'Dismiss' : 'Retry video', run: interactionError ? () => setInteractionError(undefined) : retry }} />
         </div>
       )}
-      {!sheet && !failure && (!state.ready || (state.buffering && !visible)) && (
+      {!sheet && !failure && (!state.ready || starting || (state.buffering && !visible)) && (
         <Opening key={attempt} torrent={selection.source.kind === 'torrent'} ready={state.ready}
           status={torrentStatus} retry={state.delayed ? retry : undefined} />
       )}
@@ -687,10 +697,12 @@ function Opening({ torrent, ready, status, retry }: {
   if (progress.prefix !== prefix) setProgress({ prefix, at: seconds })
   const showRetry = startupRetry(Boolean(retry), ready, seconds - progress.at, status?.downloadBytesPerSecond ?? 0, seconds)
   const { stage, detail } = startupStatus(torrent, ready, status)
+  const line = [...detail, seconds > 0 && `${seconds} s elapsed`].filter(Boolean).join(' · ')
   return (
-    <div className="player-working">
+    <div className={`player-working${showRetry ? ' player-working--actions' : ''}`}>
+      <span className="player-spinner player-working-spinner" aria-hidden="true" />
       <strong role="status">{stage}</strong>
-      <span>{[...detail, seconds > 0 && `${seconds} s elapsed`].filter(Boolean).join(' · ')}</span>
+      {line && <span>{line}</span>}
       {showRetry && <button className="control" onClick={retry}>Retry video</button>}
     </div>
   )

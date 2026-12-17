@@ -1,15 +1,15 @@
 import {
-  Bookmark, Check, ChevronLeft, ChevronRight, Cloud, Download, Info, Layers, MonitorSmartphone, Play, Power,
-  RotateCcw, Subtitles, UserRound, Users,
+  Check, ChevronLeft, ChevronRight, Cloud, Download, Info, Layers, MonitorSmartphone, Play, Power, RotateCcw,
+  Subtitles, UserRound,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import type { KeyboardEvent } from 'react'
+import type { CSSProperties, KeyboardEvent } from 'react'
 import { UpdateRows } from './UpdateRows'
 import { ComputerPairPane, ComputerServerPane } from './Computer'
 import type { UpdateState } from '../../native/updates'
 import { readSubtitleStyle } from '../../core/playback/subtitles'
-import { displayName } from '../../core/stremio/account'
+import { displayName, initials } from '../../core/stremio/account'
 import type { StremioAccount } from '../../core/stremio/account'
 import { native } from '../../native'
 import { capabilitiesOf } from '../../native/types'
@@ -17,6 +17,8 @@ import { formatBytes } from '../pwa/usePwa'
 import type { PwaController } from '../pwa/usePwa'
 import { ChunkErrorBoundary } from '../components/ChunkErrorBoundary'
 import { useTorrentsAvailable } from '../useTorrentsAvailable'
+import { activationLine, sectionInView } from './settingsHelpers'
+import { version as appVersion } from '../../../package.json' with { type: 'json' }
 import './settings.css'
 
 const LazySubtitleAppearance = lazy(() =>
@@ -59,7 +61,12 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
   const previousPaneOpen = useRef(false)
   const caps = capabilitiesOf(native)
   const torrents = useTorrentsAvailable()
+  // Set while a picked category glides into view, so the scroll that follows
+  // the pick cannot move the highlight on to a neighbour.
+  const gliding = useRef(false)
+  const glideTimer = useRef<number | undefined>(undefined)
   const startup = Boolean(native.window.launchAtLogin)
+  const split = (query: string) => window.matchMedia(query).matches
   const computer = native.computerServer ? 'server' : native.computer ? 'phone' : undefined
   const categories = useMemo<readonly Category[]>(() => [
     { id: 'account', label: 'Stremio & library', Icon: UserRound },
@@ -72,6 +79,7 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
     { id: 'updates', label: 'Updates', Icon: Download },
     { id: 'about', label: 'About', Icon: Info },
   ], [startup, computer])
+  const activeIndex = Math.max(0, categories.findIndex(({ id }) => id === category))
 
   useEffect(() => {
     const login = native.window.launchAtLogin
@@ -91,11 +99,29 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
     return () => window.clearTimeout(timer)
   }, [cache])
 
+  // The glide ends on its own, and the reader can take the scroll back at any moment.
+  useEffect(() => {
+    const pane = content.current
+    if (!pane) return
+    const release = () => { gliding.current = false }
+    pane.addEventListener('scrollend', release)
+    pane.addEventListener('wheel', release, { passive: true })
+    pane.addEventListener('pointerdown', release)
+    pane.addEventListener('keydown', release)
+    return () => {
+      pane.removeEventListener('scrollend', release)
+      pane.removeEventListener('wheel', release)
+      pane.removeEventListener('pointerdown', release)
+      pane.removeEventListener('keydown', release)
+      window.clearTimeout(glideTimer.current)
+    }
+  }, [])
+
   // Below the split breakpoint the rail is replaced by the pane, so focus follows the change.
   useEffect(() => {
     if (previousPaneOpen.current === paneOpen) return
     previousPaneOpen.current = paneOpen
-    if (!window.matchMedia('(max-width: 1039px)').matches) return
+    if (!split('(max-width: 1039px)')) return
     if (paneOpen) {
       backButton.current?.focus()
     } else {
@@ -135,13 +161,32 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
   function chooseCategory(id: CategoryId) {
     setCategory(id)
     setPaneOpen(true)
-    if (window.matchMedia('(min-width: 1040px)').matches) {
-      const pane = content.current
-      const section = document.getElementById(`settings-panel-${id}`)
-      if (pane && section) {
-        pane.scrollTop += section.getBoundingClientRect().top - pane.getBoundingClientRect().top
-      }
-    }
+    if (!split('(min-width: 1040px)')) return
+    const pane = content.current
+    const section = document.getElementById(`settings-panel-${id}`)
+    if (!pane || !section) return
+    const top = pane.scrollTop + section.getBoundingClientRect().top - pane.getBoundingClientRect().top
+    if (Math.abs(top - pane.scrollTop) < 1) return
+    gliding.current = true
+    window.clearTimeout(glideTimer.current)
+    glideTimer.current = window.setTimeout(() => { gliding.current = false }, 1200)
+    pane.scrollTo({
+      top,
+      behavior: split('(prefers-reduced-motion: reduce)') ? 'auto' : 'smooth',
+    })
+  }
+
+  /** Follows the reader's own scrolling. The section at the top of the pane names the category. */
+  function followScroll(pane: HTMLDivElement) {
+    if (gliding.current || split('(max-width: 1039px)')) return
+    const top = pane.getBoundingClientRect().top
+    const active = sectionInView(
+      categories.map(({ id }) => (document.getElementById(`settings-panel-${id}`)?.getBoundingClientRect().top ?? top) - top),
+      pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1,
+      activationLine(pane.clientHeight),
+      pane.clientHeight / 2,
+    )
+    if (active >= 0) setCategory(categories[active].id)
   }
 
   function moveCategory(event: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -169,9 +214,10 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
 
       <div className={`settings-layout${paneOpen ? ' is-pane-open' : ''}`}>
         <nav className="settings-index" aria-label="Settings categories">
-          <ul className="settings-index-list">
+          <ul className="settings-index-list" style={{ '--index-active': activeIndex } as CSSProperties}>
+            <li className="settings-index-thumb" aria-hidden="true" />
             {categories.map(({ id, label, Icon }, index) => (
-              <li key={id}>
+              <li key={id} className="settings-index-entry">
                 <button
                   ref={(element) => { categoryButtons.current[index] = element }}
                   type="button"
@@ -181,7 +227,7 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
                   onClick={() => chooseCategory(id)}
                   onKeyDown={(event) => moveCategory(event, index)}
                 >
-                  <span className="settings-index-icon"><Icon size={17} aria-hidden="true" /></span>
+                  <Icon className="settings-index-icon" size={18} strokeWidth={1.65} aria-hidden="true" />
                   <span className="settings-index-label">{label}</span>
                   {id === 'updates' && (update?.phase === 'ready' || pwa?.updateReady) && <span className="update-dot" aria-label="Update ready" />}
                   <ChevronRight className="settings-index-chevron" size={16} aria-hidden="true" />
@@ -191,19 +237,7 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
           </ul>
         </nav>
 
-        <div ref={content} className="settings-content" onScroll={(event) => {
-          const pane = event.currentTarget
-          if (window.matchMedia('(max-width: 1039px)').matches) return
-          const top = pane.getBoundingClientRect().top
-          const active = [...categories].reverse().find(({ id }) =>
-            (document.getElementById(`settings-panel-${id}`)?.getBoundingClientRect().top ?? Infinity) <= top + 8)
-          // Multiple sections can share the last scroll position.
-          if (pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1) {
-            const selected = document.getElementById(`settings-panel-${category}`)
-            if (selected && selected.getBoundingClientRect().top >= top - 8) return
-          }
-          if (active) setCategory(active.id)
-        }}>
+        <div ref={content} className="settings-content" onScroll={(event) => followScroll(event.currentTarget)}>
           <button ref={backButton} type="button" className="settings-back" aria-label="Back to Settings" onClick={() => setPaneOpen(false)}>
             <ChevronLeft size={18} aria-hidden="true" />
             <span>Back</span>
@@ -213,10 +247,10 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
             data-inactive={category !== 'account'}>
             <h2 id="settings-account">Stremio &amp; library</h2>
             <div className="inset">
-              <button type="button" className="settings-row" onClick={onAccount}
+              <button type="button" className="settings-row settings-row--account" onClick={onAccount}
                 aria-labelledby="account-label account-value" aria-describedby="account-description">
-                <span>
-                  <UserRound size={18} aria-hidden="true" />
+                <span className="settings-account">
+                  <AccountAvatar account={account} />
                   <span className="settings-row-copy">
                     <span id="account-label">Stremio account</span>
                     <span id="account-description" className="settings-row-note">Library and watched progress</span>
@@ -228,7 +262,7 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
                 </span>
               </button>
               <button type="button" className="settings-row" onClick={() => onNavigate('library')}>
-                <span><Bookmark size={18} aria-hidden="true" />Library</span>
+                <span>Library</span>
                 <span className="settings-value">{account ? 'Stremio' : 'On device'}<ChevronRight size={16} aria-hidden="true" /></span>
               </button>
             </div>
@@ -242,11 +276,11 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
                 setSubtitle(readSubtitleStyle(native.preferences.get('subtitle-appearance')))
                 setAppearance(true)
               }}>
-                <span><Subtitles size={18} aria-hidden="true" />Subtitle appearance</span>
+                <span>Subtitle appearance</span>
                 <span className="settings-value"><ChevronRight size={16} aria-hidden="true" /></span>
               </button>
               <button type="button" className="settings-row" onClick={() => onNavigate('together')}>
-                <span><Users size={18} aria-hidden="true" />Watch together</span>
+                <span>Watch together</span>
                 <span className="settings-value"><ChevronRight size={16} aria-hidden="true" /></span>
               </button>
             </div>
@@ -303,7 +337,7 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
             <h2 id="settings-browsing">Browsing</h2>
             <div className="inset">
               <button type="button" className="settings-row" onClick={() => onNavigate('addons')}>
-                <span><Layers size={18} aria-hidden="true" />Addons</span>
+                <span>Addons</span>
                 <span className="settings-value">{enabledAddons} enabled<ChevronRight size={16} aria-hidden="true" /></span>
               </button>
             </div>
@@ -357,12 +391,14 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
             <h2 id="settings-about">About</h2>
             <div className="inset">
               <div className="settings-row">
-                <span className="settings-brand"><img src={`${import.meta.env.BASE_URL}tandem.png`} width="28" height="28" alt="" />Tandem</span>
-                <span className="settings-value">MIT licensed, will be open sourced</span>
-              </div>
-              <div className="settings-row">
-                <span>Android reference</span>
-                <span className="settings-value">0.1.50</span>
+                <span className="settings-brand">
+                  <img src={`${import.meta.env.BASE_URL}tandem.png`} width="40" height="40" alt="" />
+                  <span className="settings-row-copy">
+                    <span>Tandem</span>
+                    <span className="settings-row-note">Open source under the MIT License</span>
+                  </span>
+                </span>
+                <span className="settings-value">{appVersion}</span>
               </div>
               {pwa?.enabled && !pwa.standalone && pwa.canPromptInstall && (
                 <button type="button" className="settings-row" onClick={() => { void pwa.install() }}>
@@ -405,5 +441,19 @@ export function Settings({ account, onAccount, enabledAddons, onNavigate, update
         </ChunkErrorBoundary>
       )}
     </section>
+  )
+}
+
+/** The signed-in account's picture, its initials when it has none, and a quiet figure when signed out. */
+function AccountAvatar({ account }: { account?: StremioAccount }) {
+  const [failedAvatar, setFailedAvatar] = useState<string>()
+  return (
+    <span className="settings-avatar" aria-hidden="true">
+      {account?.avatar && account.avatar !== failedAvatar
+        ? <img src={native.artworkUrl(account.avatar)} alt="" onError={() => setFailedAvatar(account.avatar)} />
+        : account
+          ? <span>{initials(account)}</span>
+          : <UserRound size={20} strokeWidth={1.65} />}
+    </span>
   )
 }

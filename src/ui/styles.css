@@ -38,6 +38,9 @@
   font-variant-numeric: tabular-nums;
   background: var(--canvas);
   color: var(--label);
+  /* The viewport never stretches or swipes through history: scroll ends inside
+     the list that reached them, never across the whole app. */
+  overscroll-behavior: none;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -412,6 +415,7 @@ h1, h2, p, dl, dd { margin: 0; }
   min-width: 0;
   overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior: none;
   scrollbar-width: thin;
   scrollbar-color: var(--raised) transparent;
 }
@@ -519,6 +523,9 @@ h1, h2, p, dl, dd { margin: 0; }
   gap: var(--tile-gap);
   padding: 4px var(--page-gutter) 4px var(--page-gutter);
   overflow: auto hidden;
+  /* A rail that runs out of cards gives at its own ends and stops there; the
+     page keeps taking vertical scrolls made over it. */
+  overscroll-behavior-x: contain;
   scroll-behavior: smooth;
   scroll-padding-inline: var(--page-gutter);
   scrollbar-width: none;
@@ -759,7 +766,7 @@ h1, h2, p, dl, dd { margin: 0; }
     animation: selection-in 200ms var(--ease-spring);
   }
   .poster-image, .episode-thumb { transition: border-color var(--state-change) var(--ease-out); }
-  .episode-playing, .detail-auxiliary[aria-pressed='true'] svg, .together-copy .lucide-check {
+  .detail-auxiliary[aria-pressed='true'] svg, .together-copy .lucide-check {
     animation: selection-in 240ms var(--ease-spring);
   }
   @keyframes surface-in { from { opacity: 0; transform: translateY(5px) scale(.99); } }

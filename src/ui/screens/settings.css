@@ -1,15 +1,15 @@
 /*
- * Settings: a category rail on the left, the selected pane of controls on the right.
- * The page fills the window so both panes scroll on their own; below the split
- * breakpoint the rail becomes the index and a pane opens over it with a Back row,
- * like the Android twin.
+ * Settings: a category index on the left, the sections on the right. One highlight
+ * glides between the categories as the reader scrolls or picks one. The page fills
+ * the window so both panes scroll on their own; below the split breakpoint the
+ * index becomes the page and a section opens over it with a Back row.
  */
 .settings-page {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   gap: var(--desk-gap);
   width: 100%;
-  max-width: 1440px;
+  max-width: 1240px;
   height: 100%;
   min-height: 0;
   margin-inline: auto;
@@ -18,69 +18,94 @@
 
 .settings-layout {
   display: grid;
-  grid-template-columns: minmax(220px, 276px) minmax(0, 1fr);
+  grid-template-columns: minmax(220px, 264px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
-  gap: 36px;
+  gap: clamp(32px, 3.4vw, 56px);
   min-height: 0;
 }
 
-/* -- category rail -------------------------------------------------------------------- */
+/* -- category index ------------------------------------------------------------------ */
 
 .settings-index {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  padding: 10px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-group);
-  background: var(--group);
+  scrollbar-width: none;
+  padding: 4px;
+}
+.settings-index::-webkit-scrollbar { display: none; }
+
+.settings-index-list {
+  --index-row: 40px;
+  --index-gap: 4px;
+  position: relative;
+  display: grid;
+  gap: var(--index-gap);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.settings-index-list { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+/* One marker for the whole index. It slides from row to row instead of each row
+   painting its own, so following a scroll reads as a single thing moving. */
+.settings-index-thumb {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--index-row);
+  border-radius: var(--radius-search);
+  background: var(--raised);
+  transform: translateY(calc(var(--index-active) * (var(--index-row) + var(--index-gap))));
+  transition: transform 280ms var(--ease-out);
+}
+.settings-index-thumb::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
+}
+.settings-index-entry { position: relative; }
 
 .settings-index-item {
   display: flex;
   align-items: center;
   gap: 12px;
   width: 100%;
-  min-height: 54px;
+  height: var(--index-row);
   padding: 0 12px;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--radius-search);
   background: transparent;
   color: var(--label);
   text-align: start;
   font-size: max(16px, var(--size-sub));
   line-height: var(--line-sub);
+  transition: background-color var(--state-change) var(--ease-out), transform var(--press-release) var(--ease-spring);
 }
 .settings-index-item:focus-visible { outline-offset: -2px; }
 
 .settings-index-icon {
-  display: grid;
-  place-items: center;
   flex: none;
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--accent) 15%, transparent);
-  color: var(--accent);
+  color: var(--secondary);
+  transition: color var(--state-change) var(--ease-out);
 }
+.settings-index-item[aria-current='true'] .settings-index-icon { color: var(--accent); }
 .settings-index-label { flex: 1 1 auto; min-width: 0; font-weight: 500; }
 .settings-index-chevron {
+  display: none;
   flex: none;
   color: var(--tertiary);
-  transition: translate var(--state-change) var(--ease-out);
 }
-.settings-index-item[aria-current='true'] { background: var(--accent-tint); }
-.settings-index-item[aria-current='true'] .settings-index-chevron { color: var(--secondary); translate: 2px 0; }
 
-/* -- content pane --------------------------------------------------------------------- */
+/* -- sections ------------------------------------------------------------------------ */
 
 .settings-content {
   display: grid;
   align-content: start;
-  gap: 30px;
+  gap: 40px;
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
@@ -107,10 +132,9 @@
 
 .settings-pane { display: grid; align-content: start; gap: 12px; min-width: 0; }
 
-
 .settings-pane h2 {
   margin: 0;
-  padding-inline: 20px;
+  padding-inline: 4px;
   color: var(--label);
   font-size: var(--size-rail-title);
   line-height: var(--line-rail-title);
@@ -122,6 +146,7 @@
   padding: 0;
   max-width: none;
   overflow: hidden;
+  border: 1px solid var(--hairline);
 }
 
 /* -- rows ----------------------------------------------------------------------------- */
@@ -131,7 +156,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 20px;
-  min-height: clamp(62px, 6vh, 74px);
+  min-height: clamp(60px, 6vh, 72px);
   width: 100%;
   padding: 12px 20px;
   border: 0;
@@ -143,20 +168,42 @@
   line-height: var(--line-body);
   transition: background-color var(--state-change) var(--ease-out), transform var(--press-release) var(--ease-spring);
 }
-.settings-pane .settings-row:first-child { border-start-start-radius: var(--radius-group); border-start-end-radius: var(--radius-group); }
-.settings-pane .settings-row:last-child { border-end-start-radius: var(--radius-group); border-end-end-radius: var(--radius-group); }
 .settings-pane .settings-row + .settings-row { border-top: 1px solid var(--separator); }
 .settings-pane .settings-row > span:first-child { display: inline-flex; align-items: center; gap: 14px; min-width: 0; }
-.settings-pane .settings-row > span:first-child svg { flex: none; color: var(--secondary); }
 .settings-pane button.settings-row:active:not(:disabled) { background: var(--pressed-raised); }
+.settings-pane .settings-row--account { min-height: 80px; }
+
+.settings-account,
+.settings-brand { display: flex; align-items: center; gap: 14px; min-width: 0; }
 
 .settings-row-copy { display: grid; gap: 2px; min-width: 0; }
+.settings-row-copy > span:first-child { font-weight: 500; }
 .settings-row-note {
   color: var(--secondary);
   font-size: var(--size-micro);
   line-height: var(--line-micro);
   font-weight: 400;
 }
+
+/* A real picture for the signed-in account, its initials without one, and a
+   quiet figure for the signed-out row. */
+.settings-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--pressed-raised);
+  color: var(--label);
+  font-size: var(--size-body);
+  font-weight: 600;
+}
+.settings-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.settings-avatar svg { color: var(--secondary); }
+
+.settings-brand img { flex: none; display: block; width: 40px; height: 40px; border-radius: 10px; }
 
 .settings-value {
   display: inline-flex;
@@ -172,10 +219,9 @@
 .settings-value svg { flex: none; transition: translate var(--state-change) var(--ease-out); }
 .settings-row:active .settings-value .lucide-chevron-right { translate: 2px 0; }
 
-.settings-brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
 .settings-note {
   margin: 0;
-  padding-inline: 20px;
+  padding-inline: 4px;
   color: var(--secondary);
   font-size: var(--size-sub);
   line-height: 1.5;
@@ -202,28 +248,24 @@
   .settings-page { height: auto; grid-template-rows: auto auto; }
   .settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; height: auto; gap: var(--desk-gap); }
   .settings-index { overflow: visible; }
-  .settings-content { overflow: visible; }
+  .settings-content { overflow: visible; gap: var(--desk-gap); }
   .settings-layout:not(.is-pane-open) .settings-content { display: none; }
   .settings-layout.is-pane-open .settings-index { display: none; }
   .settings-back { display: inline-flex; }
   .settings-pane[data-inactive='true'] { display: none; }
+  /* Here a category opens a page rather than scrolling one, so it points onwards. */
+  .settings-index-chevron { display: block; }
+  .settings-index-item[aria-current='true'] .settings-index-chevron { color: var(--secondary); }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .settings-tick { animation: none; }
 }
 
-@media (min-width: 1040px) {
-  .settings-content { padding-right: 0; }
-  .settings-pane { gap: 14px; }
-  .settings-index-item { min-height: 56px; }
-}
-
 .update-dot {
   flex: none;
   width: 9px;
   height: 9px;
-  margin-inline-start: auto;
   border-radius: 50%;
   background: var(--accent);
 }
