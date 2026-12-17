@@ -164,7 +164,7 @@ Without a pairing, torrent rows say "Pair your computer" and a tap says where to
 Verification on the feature branches
 
 - The relay’s loopback suites cover 39 room checks and 99 engine checks, including single-use codes, limits, repeated and out-of-order ranges, slow readers, idle expiry, room sharing and revocation.
-- Vitest covers the phone transport and room protocol. Playwright runs the built web app against local fixtures in WebKit and Chromium, including a guest receiving a shared stream after joining. Desktop Playwright covers the Settings pane and LAN rooms.
+- Vitest covers the phone transport and room protocol. Playwright runs the built web app against local fixtures in WebKit and Chromium, including a guest receiving a shared stream after joining. Desktop Playwright covers the Settings pane and LAN rooms. Before running `pnpm shots`, run `node server.mjs` from the relay’s `backend/` directory on loopback port 8830 alongside `pnpm dev` on port 1420. The multi-window room tests direct all participants to this local server.
 - Windows CI builds the app and installer, drives the Settings pane in the packaged webview and runs the Rust link test against a loopback WebSocket and the real Wi-Fi range proxy. The smoke test points the outbound link at a closed loopback port.
 
 Limits:

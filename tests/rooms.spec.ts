@@ -7,6 +7,19 @@ import { shareJoinLink } from '../src/core/room/joinLinks'
 
 const relay = 'wss://tandem.axolet.com/relay'
 
+// The multi-window tests need the real room protocol, including reconnects. Run the
+// relay's backend/server.mjs locally. A missing server must never fall back to production.
+async function useLocalRoom(page: Page) {
+  await page.addInitScript((remote) => {
+    window.WebSocket = class extends WebSocket {
+      constructor(url: string | URL, protocols?: string | string[]) {
+        super(String(url) === remote ? 'ws://127.0.0.1:8830/relay' : url, protocols)
+      }
+    }
+  }, relay)
+  await page.route(movieUrl, serveMovie)
+}
+
 function trackBrowser(page: Page) {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
@@ -220,13 +233,13 @@ test('a LAN host shares its HTTP stream address and releases it on exit', async 
   expect(errors).toEqual([])
 })
 
-test('two Chrome windows share a direct screening through the live relay', async ({ browser, page: host }, info) => {
+test('two Chrome windows share a direct screening through the local relay', async ({ browser, page: host }, info) => {
   test.setTimeout(110_000)
   const errors = trackBrowser(host)
   const guestContext = await browser.newContext({ viewport: host.viewportSize() ?? undefined, baseURL: info.project.use.baseURL })
   try {
     const guest = await guestContext.newPage()
-    await Promise.all([host, guest].map((page) => page.route(movieUrl, serveMovie)))
+    await Promise.all([host, guest].map(useLocalRoom))
     const guestErrors = trackBrowser(guest)
     await host.context().grantPermissions(['clipboard-read', 'clipboard-write'])
     await host.goto('/#together')
@@ -340,7 +353,7 @@ test('two relay guests keep one screening through pauses, seeks, requests and a 
     try {
       const guestA = await guestAContext.newPage()
       const guestB = await guestBContext.newPage()
-      await Promise.all([host, guestA, guestB].map((page) => page.route(movieUrl, serveMovie)))
+      await Promise.all([host, guestA, guestB].map(useLocalRoom))
       const guestAErrors = trackBrowser(guestA)
       const guestBErrors = trackBrowser(guestB)
 
