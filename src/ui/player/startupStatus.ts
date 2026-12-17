@@ -11,7 +11,7 @@ export function indexWait(ready: boolean, file?: BrowserFile, progress?: number)
   const percent = progress !== undefined && Number.isFinite(progress)
     ? Math.floor(Math.max(0, Math.min(1, progress)) * 100) : undefined
   return {
-    stage: "This file's index sits at its end, so it starts once the download finishes.",
+    stage: "This file’s index sits at its end. Playback will start when the index is available.",
     detail: percent === undefined ? [] : [`${percent}% downloaded`],
   }
 }

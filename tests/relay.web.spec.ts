@@ -133,7 +133,7 @@ test.describe('Use my computer through the relay', () => {
       await goHome(page)
       await torrentRow(await openSources(page)).click()
       const player = page.getByRole('dialog', { name: 'Player', exact: true })
-      const message = player.getByText("This file's index sits at its end, so it starts once the download finishes.")
+      const message = player.getByText("This file’s index sits at its end. Playback will start when the index is available.")
       // Both browsers seek to the tail when it is available. Model a slow tail in
       // Chromium and a ready one in WebKit. Neither gets the middle of the file.
       if (testInfo.project.name.startsWith('chromium')) {

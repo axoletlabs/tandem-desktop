@@ -496,7 +496,7 @@ test.describe('mocked catalogs, playback and guest rooms', () => {
       await page.goto('/web/#/join/ABC123')
       await page.getByLabel('Your name').fill('Guest')
       await page.getByRole('button', { name: 'Join room' }).click()
-      const message = page.getByText("This file's index sits at its end, so it starts once the download finishes.")
+      const message = page.getByText("This file’s index sits at its end. Playback will start when the index is available.")
       await expect(message).toBeVisible()
       expect(await message.evaluate((el) => {
         const bounds = el.getBoundingClientRect()

@@ -35,7 +35,7 @@ test('the opening timeline is inert and shows the real duration only once known'
 test('the index sentence follows download progress only while opening', () => {
   const file = { indexAtEnd: true, browserPlayable: true }
   expect(indexWait(false, file, 0.375)).toEqual({
-    stage: "This file's index sits at its end, so it starts once the download finishes.",
+    stage: "This file’s index sits at its end. Playback will start when the index is available.",
     detail: ['37% downloaded'],
   })
   expect(indexWait(false, file, 0.999)?.detail).toEqual(['99% downloaded'])
