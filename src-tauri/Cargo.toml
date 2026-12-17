@@ -1,6 +1,6 @@
 [package]
 name = "tandem-desktop"
-version = "0.1.5"
+version = "0.1.6"
 description = "Tandem for desktop"
 license = "MIT"
 edition = "2024"
