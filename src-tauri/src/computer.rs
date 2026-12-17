@@ -329,7 +329,7 @@ pub async fn computer_new_code(state: State<'_, ComputerState>) -> Result<Comput
         return Err(TURN_ON_FIRST.to_string());
     };
     let code = PairingCode::generate(Instant::now());
-    let left = code.expires - Instant::now();
+    let left = code.expires.saturating_duration_since(Instant::now());
     let digits = code.digits.clone();
     *running.shared.code.lock().unwrap() = Some(code);
     // The relay shows the same code, for a phone away from home.

@@ -115,7 +115,7 @@ pub(crate) struct Link {
     url: String,
     id: String,
     secret: String,
-    phones: Mutex<Vec<RelayPhone>>,
+    phones: Arc<Mutex<Vec<RelayPhone>>>,
     folder: Option<PathBuf>,
     /// Set while a socket is open; the reads send through it, in order with their `stream.end`.
     out: Mutex<Option<mpsc::Sender<Outbound>>>,
@@ -240,8 +240,8 @@ fn tls_connector() -> Option<tokio_tungstenite::Connector> {
 /// The pairing code while it can still be used, with the time it has left.
 fn current_code(shared: &Shared) -> Option<(String, Duration)> {
     let code = shared.code.lock().unwrap().as_ref()?.clone();
-    let left = code.expires.checked_sub(Instant::now())?;
-    Some((code.digits, left))
+    let left = code.expires.saturating_duration_since(Instant::now());
+    (left > Duration::ZERO).then_some((code.digits, left))
 }
 
 /// The ids of the open streams whose owner `owned` accepts.
@@ -283,7 +283,7 @@ impl Link {
             url,
             id,
             secret,
-            phones: Mutex::new(phones),
+            phones: Arc::new(Mutex::new(phones)),
             folder,
             out: Mutex::new(None),
             control: Mutex::new(None),
@@ -419,11 +419,11 @@ impl Link {
         match frame.get("t").and_then(Value::as_str) {
             Some("pong") => Ok(()),
             Some("phone.paired") => self.phone_paired(frame.get("phone")),
-            Some("phone.forgotten") => self.phone_forgotten(frame),
-            Some("stream.start") => self.start_stream(frame),
-            Some("stream.read") => self.read(frame),
-            Some("stream.status") => self.stream_status(frame),
-            Some("stream.stop") => self.stop_stream(frame),
+            Some("phone.forgotten") => self.phone_forgotten(&frame),
+            Some("stream.start") => self.start_stream(&frame),
+            Some("stream.read") => self.read(&frame),
+            Some("stream.status") => self.stream_status(&frame),
+            Some("stream.stop") => self.stop_stream(&frame),
             _ => Ok(()),
         }
     }
@@ -681,8 +681,8 @@ impl Link {
             match tokio::time::timeout(READ_TIMEOUT, response.chunk()).await {
                 Err(_) => break Some(READ_TOO_LONG),
                 Ok(Err(_)) => break Some(COULD_NOT_READ),
-                Ok(None) => break None,
-                Ok(Some(bytes)) => {
+                Ok(Ok(None)) => break None,
+                Ok(Ok(Some(bytes))) => {
                     let take = (length - sent).min(bytes.len() as u64) as usize;
                     pending.extend_from_slice(&bytes[..take]);
                     sent += take as u64;
