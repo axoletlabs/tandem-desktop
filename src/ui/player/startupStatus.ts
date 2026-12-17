@@ -1,5 +1,20 @@
 import { displayTime } from '../../core/playback/timeline'
-import type { TorrentStatus } from '../../core/sources/torrentEngine'
+import { webFormatError } from '../../core/playback/source'
+import type { BrowserFile, TorrentStatus } from '../../core/sources/torrentEngine'
+
+export function browserFileError(file?: BrowserFile): string | undefined {
+  return file?.browserPlayable === false ? webFormatError : undefined
+}
+
+export function indexWait(ready: boolean, file?: BrowserFile, progress?: number) {
+  if (ready || !file?.indexAtEnd || file.browserPlayable === false) return
+  const percent = progress !== undefined && Number.isFinite(progress)
+    ? Math.floor(Math.max(0, Math.min(1, progress)) * 100) : undefined
+  return {
+    stage: "This file's index sits at its end, so it starts once the download finishes.",
+    detail: percent === undefined ? [] : [`${percent}% downloaded`],
+  }
+}
 
 // Until the demuxer reports media time, describe downloaded bytes, never estimated seconds.
 export function startupStatus(torrent: boolean, ready: boolean, status?: TorrentStatus) {

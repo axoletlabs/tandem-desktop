@@ -5,6 +5,8 @@ import type { TorrentRequest } from '../sources/torrentEngine'
 import { isObject } from '../stremio/json'
 import type { VideoSubtitle } from './video'
 
+export const webFormatError = "This file's format can't play in a browser. Try another source or open Tandem on desktop."
+
 export type PlaybackSource =
   | { kind: 'direct'; url: string; headers?: Record<string, string> }
   | { kind: 'torrent'; request: TorrentRequest }

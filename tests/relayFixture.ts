@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, readFileSync, unlinkSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 
 /**
@@ -63,7 +65,15 @@ const cors = {
   'Access-Control-Allow-Headers': 'Authorization, Content-Type',
 }
 
-const movie = readFileSync(new URL('./fixtures/dusk.mp4', import.meta.url))
+const fastMovie = readFileSync(new URL('./fixtures/dusk.mp4', import.meta.url))
+
+/** Re-mux the same video without faststart. Make mdat large enough to separate head and tail reads. */
+export function tailIndexedMovie() {
+  const path = resolve(`.tool-cache/relay-tail-${process.pid}.mp4`)
+  mkdirSync('.tool-cache', { recursive: true })
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-stream_loop', '39', '-i', 'tests/fixtures/dusk.mp4', '-c', 'copy', path])
+  try { return readFileSync(path) } finally { unlinkSync(path) }
+}
 
 function json(response: ServerResponse, status: number, value: unknown) {
   const body = JSON.stringify(value)
@@ -98,7 +108,16 @@ async function readBody(request: IncomingMessage): Promise<Record<string, unknow
 const bearer = (request: IncomingMessage): string | undefined =>
   /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1]
 
-export async function startRelay(): Promise<FakeRelay> {
+interface RelayOptions {
+  movie?: Buffer
+  waitForDownload?: Promise<void>
+  waitForIndex?: Promise<void>
+  file?: { indexAtEnd?: boolean; browserPlayable?: boolean }
+  progress?: number
+}
+
+export async function startRelay(options: RelayOptions = {}): Promise<FakeRelay> {
+  const movie = options.movie ?? fastMovie
   const relay: FakeRelay = {
     code: String(parseInt(randomBytes(4).toString('hex'), 16) % 1_000_000).padStart(6, '0'),
     calls: [],
@@ -209,7 +228,8 @@ export async function startRelay(): Promise<FakeRelay> {
         id,
         url: `${relayBase}/${id}/media`,
         size: movie.length,
-        mime: 'video/mp4',
+        mime: options.file?.browserPlayable === false ? 'video/x-matroska' : 'video/mp4',
+        ...options.file,
         fileIdx: fileIdx ?? 0,
       })
       return
@@ -236,7 +256,8 @@ export async function startRelay(): Promise<FakeRelay> {
         open.polls += 1
         json(response, 200, {
           status: {
-            phase: 'ready', progress: 1, verifiedPrefixBytes: movie.length, verifiedBytes: movie.length,
+            ...options.file,
+            phase: 'ready', progress: options.progress ?? 1, verifiedPrefixBytes: movie.length, verifiedBytes: movie.length,
             downloadBytesPerSecond: 0, peers: 1,
           },
         })
@@ -278,12 +299,26 @@ export async function startRelay(): Promise<FakeRelay> {
         refuse(response, 404, endedMessage)
         return
       }
+      async function sendBytes(start: number, end: number) {
+        if (method === 'HEAD') { response.end(); return }
+        if (!options.waitForDownload) { response.end(movie.subarray(start, end)); return }
+        // Expose the first 256 KiB and the tail independently. Seeking to the index
+        // must work even when the middle of the file cannot be downloaded yet.
+        if (start >= movie.length / 2) {
+          await options.waitForIndex
+        } else {
+          const split = Math.min(end, start + 256 * 1024)
+          response.write(movie.subarray(start, split))
+          if (split < end) await options.waitForDownload
+          start = split
+        }
+        response.end(movie.subarray(start, end))
+      }
       const baseHeaders = { ...cors, 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes' }
       if (range === undefined) {
         record(200, method === 'HEAD' ? 0 : movie.length)
         response.writeHead(200, { ...baseHeaders, 'Content-Length': String(movie.length) })
-        if (method === 'HEAD') response.end()
-        else response.end(movie)
+        await sendBytes(0, movie.length)
         return
       }
       const match = /^bytes=(\d*)-(\d*)$/.exec(range)
@@ -314,8 +349,7 @@ export async function startRelay(): Promise<FakeRelay> {
         'Content-Length': String(length),
         'Content-Range': `bytes ${start}-${end}/${size}`,
       })
-      if (method === 'HEAD') response.end()
-      else response.end(movie.subarray(start, end + 1))
+      await sendBytes(start, end + 1)
       return
     }
 

@@ -467,6 +467,49 @@ test.describe('mocked catalogs, playback and guest rooms', () => {
     expect(errors).toEqual([])
   })
 
+  test('a guest sees index progress and a format refusal without pairing', async ({ page }, testInfo) => {
+    test.skip(!['webkit-390x844', 'chromium-390x844'].includes(testInfo.project.name), 'Runs once per engine')
+    await setupWebFixtures(page)
+    const engineUrl = 'https://media.example.test/engine/0123456789abcdef0123456789abcdef/media'
+    let updateProgress!: () => void
+    let changeFile!: () => void
+    let finish!: () => void
+    const held = new Promise<void>((done) => { finish = done })
+    await page.route(engineUrl, async (route) => { await held; await route.abort() })
+    await page.routeWebSocket('wss://tandem.axolet.com/relay', (ws) => {
+      const state = {
+        infoHash: '2'.repeat(40), title: 'Room film', engineUrl, playing: false, position: 0,
+        at: Date.now(), indexAtEnd: true, browserPlayable: true, engineProgress: 0.42, seq: 1,
+      }
+      ws.onMessage((data) => {
+        if ((JSON.parse(String(data)) as { t: string }).t === 'join') {
+          ws.send(JSON.stringify({ t: 'room', code: 'ABC123', selfName: 'Guest', state }))
+        }
+      })
+      updateProgress = () => ws.send(JSON.stringify({ ...state, t: 'state', engineProgress: 0.75, seq: 2 }))
+      changeFile = () => ws.send(JSON.stringify({
+        ...state, t: 'state', engineUrl: engineUrl.replace('0123', 'abcd'), browserPlayable: false, seq: 3,
+      }))
+    })
+    await page.route(engineUrl.replace('0123', 'abcd'), (route) => route.abort())
+    try {
+      await page.goto('/web/#/join/ABC123')
+      await page.getByLabel('Your name').fill('Guest')
+      await page.getByRole('button', { name: 'Join room' }).click()
+      const message = page.getByText("This file's index sits at its end, so it starts once the download finishes.")
+      await expect(message).toBeVisible()
+      expect(await message.evaluate((el) => {
+        const bounds = el.getBoundingClientRect()
+        return bounds.left >= 0 && bounds.right <= window.innerWidth && el.scrollWidth <= el.clientWidth
+      })).toBe(true)
+      await expect(page.getByText('42% downloaded')).toBeVisible()
+      updateProgress()
+      await expect(page.getByText('75% downloaded')).toBeVisible()
+      changeFile()
+      await expect(page.getByText("This file's format can't play in a browser. Try another source or open Tandem on desktop.")).toBeVisible()
+    } finally { finish() }
+  })
+
   test('Together explains a torrent room and plays the stream when the host shares it', async ({ page }, testInfo) => {
     const errors = await setupWebFixtures(page)
     const project = testInfo.project.name

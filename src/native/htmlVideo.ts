@@ -1,5 +1,5 @@
 import type Hls from 'hls.js'
-import { isHls } from '../core/playback/source'
+import { isHls, webFormatError } from '../core/playback/source'
 import { webVtt } from '../core/playback/subtitles'
 import type { SubtitleStyle } from '../core/playback/subtitles'
 import { bufferedRanges, clampTime } from '../core/playback/timeline'
@@ -23,7 +23,6 @@ export interface HtmlVideoOptions {
 }
 
 const genericLoadError = 'Video could not load. Check the stream URL and try again.'
-const webFormatError = "This file's format can't play in a browser. Try another source or open Tandem on desktop."
 const webNetworkError = 'The video stream was interrupted. Check your connection and try again.'
 const webAbortError = 'Playback stopped before the video finished loading.'
 const webHeaderError = 'This stream needs custom headers that browsers cannot send. Try another source or open Tandem on Windows or Android.'

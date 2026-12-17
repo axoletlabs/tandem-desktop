@@ -25,7 +25,7 @@ import type { WebKitVideoElement } from '../../native/webCapabilities'
 import { Feedback } from '../components/Feedback'
 import { Sources } from '../screens/Sources'
 import { computerProblem, torrentsAvailable } from '../useTorrentsAvailable'
-import { startupRetry, startupStatus } from './startupStatus'
+import { browserFileError, indexWait, startupRetry, startupStatus } from './startupStatus'
 import { PlayerChrome } from './PlayerChrome'
 import { SubtitleAppearance } from './SubtitleAppearance'
 import { TogetherPanel } from './TogetherPanel'
@@ -53,7 +53,7 @@ interface ReadySource {
   torrent?: TorrentHandle
   sharedUrl?: string
   /** The host's stream on the relay, for guests who cannot play a torrent. */
-  engineUrl?: string
+  engine?: SharedRoom
 }
 
 const controlDelayMs = 2_500
@@ -81,6 +81,10 @@ export function Player(props: PlayerProps) {
   const videoElement = useRef<HTMLVideoElement>(null)
   const surface = useRef<HTMLElement>(null)
   const controller = useRef<VideoController | undefined>(undefined)
+  const roomFile = guest && selection.source.kind === 'direct' && session.lastState?.engineUrl === selection.source.url
+    ? session.lastState : undefined
+  const guestFormatError = browserFileError(roomFile)
+  const hostProgress = useRef<number | undefined>(undefined)
   const hostSeq = useRef(room.getSession().lastState?.seq ?? 0)
   const nextSequence = useCallback(() => ++hostSeq.current, [])
   const sendSnapshot = useRef<(() => void) | undefined>(undefined)
@@ -122,6 +126,7 @@ export function Player(props: PlayerProps) {
     let prepared = false
     initialSync.current = true
     loadedMedia.current = undefined
+    hostProgress.current = undefined
 
     function stopLanMedia() {
       if (!lanMedia) return
@@ -150,6 +155,14 @@ export function Player(props: PlayerProps) {
     async function readTorrent(id: string) {
       const status = await native.engine.status(id).catch(() => undefined)
       if (abort.signal.aborted || torrent?.id !== id) return
+      const formatError = browserFileError(status)
+      if (formatError) {
+        setError(formatError)
+        abort.abort()
+        open?.close()
+        stopTorrent()
+        return
+      }
       if (status?.phase === 'error') {
         // Through a computer, the status says what became of the stream: the phone was forgotten,
         // or the computer fell silent.
@@ -158,7 +171,10 @@ export function Player(props: PlayerProps) {
         stopTorrent()
         return
       }
-      if (status) setTorrentStatus(status)
+      if (status) {
+        hostProgress.current = status.progress
+        setTorrentStatus({ ...status, indexAtEnd: status.indexAtEnd ?? torrent.indexAtEnd })
+      }
       statusTimer = window.setTimeout(() => { void readTorrent(id) }, 1_000)
     }
 
@@ -170,6 +186,7 @@ export function Player(props: PlayerProps) {
 
     async function prepare() {
       try {
+        if (guestFormatError) throw new Error(guestFormatError)
         const { source } = selection
         const subtitles = selection.media
           ? repository.subtitles(selection.media.type, selection.media.id, abort.signal).catch(() => [])
@@ -184,6 +201,11 @@ export function Player(props: PlayerProps) {
           if (abort.signal.aborted) {
             stopTorrent()
             return
+          }
+          const formatError = browserFileError(torrent)
+          if (formatError) throw new Error(formatError)
+          if (torrent.indexAtEnd) {
+            setTorrentStatus({ phase: 'ready', indexAtEnd: true, progress: 0, peers: 0, downloadBytesPerSecond: 0 })
           }
           void readTorrent(torrent.id)
           // "Watch together" over the relay: a guest that cannot play a torrent reads this
@@ -234,7 +256,7 @@ export function Player(props: PlayerProps) {
           void sharing.then((shared) => {
             // The player left, or the computer could not share: the guests keep to the torrent.
             if (!shared || !sharing) return
-            ready.engineUrl = shared.url
+            ready.engine = shared
             sendSnapshot.current?.()
           })
         }
@@ -268,7 +290,7 @@ export function Player(props: PlayerProps) {
       stopRoomShare()
       stopTorrent()
     }
-  }, [repository, selection, room, guest, host, lanHost, purpose, attempt, nextSequence, onCheckpoint])
+  }, [repository, selection, room, guest, guestFormatError, host, lanHost, purpose, attempt, nextSequence, onCheckpoint])
 
   const follow = useCallback((snapshot: PlaybackSnapshot, force = false) => {
     const video = controller.current
@@ -320,7 +342,11 @@ export function Player(props: PlayerProps) {
         title: selection.title, poster: selection.poster,
         playing: view.playing, position: view.position, at: now, end: false,
         streamUrl: prepared.sharedUrl,
-        engineUrl: prepared.engineUrl,
+        engineUrl: prepared.engine?.url,
+        indexAtEnd: prepared.engine?.indexAtEnd,
+        browserPlayable: prepared.engine?.browserPlayable,
+        // A tail-indexed share kept the host's file. A fast-start sibling needs no wait message.
+        engineProgress: prepared.engine?.indexAtEnd ? hostProgress.current : undefined,
         filename: roomSource.kind === 'torrent' ? roomSource.request.filename : undefined,
         trackers: roomSource.kind === 'torrent' ? (roomSource.request.trackers ?? []) : [],
         buffering: view.buffering, seq: nextSequence(),
@@ -656,7 +682,7 @@ export function Player(props: PlayerProps) {
       )}
       {!sheet && !failure && (!state.ready || starting || (state.buffering && !visible)) && (
         <Opening key={attempt} torrent={selection.source.kind === 'torrent'} ready={state.ready}
-          status={torrentStatus} retry={state.delayed ? retry : undefined} />
+          status={torrentStatus} roomFile={roomFile} retry={state.delayed ? retry : undefined} />
       )}
       {!sheet && guest && blocked && !error && <button className="control control--primary player-start-viewing" type="button" onClick={playing}>Start viewing</button>}
       {!sheet && soloBlocked && !failure && <button className="control control--primary player-start-viewing" type="button" onClick={playing}>Tap to play</button>}
@@ -717,8 +743,8 @@ function Captions({ cues, style }: { cues: string[]; style: SubtitleStyle }) {
   </div>
 }
 
-function Opening({ torrent, ready, status, retry }: {
-  torrent: boolean; ready: boolean; status?: TorrentStatus; retry?: () => void
+function Opening({ torrent, ready, status, roomFile, retry }: {
+  torrent: boolean; ready: boolean; status?: TorrentStatus; roomFile?: PlaybackSnapshot; retry?: () => void
 }) {
   const [seconds, setSeconds] = useState(0)
   useEffect(() => {
@@ -730,11 +756,12 @@ function Opening({ torrent, ready, status, retry }: {
   const [progress, setProgress] = useState({ prefix, at: 0 })
   if (progress.prefix !== prefix) setProgress({ prefix, at: seconds })
   const showRetry = startupRetry(Boolean(retry), ready, seconds - progress.at, status?.downloadBytesPerSecond ?? 0, seconds)
-  const { stage, detail } = startupStatus(torrent, ready, status)
-  const line = [...detail, seconds > 0 && `${seconds} s elapsed`].filter(Boolean).join(' · ')
+  const wait = indexWait(ready, roomFile ?? status, roomFile?.engineProgress ?? status?.progress)
+  const { stage, detail } = wait ?? startupStatus(torrent, ready, status)
+  const line = [...detail, !wait && seconds > 0 && `${seconds} s elapsed`].filter(Boolean).join(' · ')
   return (
-    <div className={`player-working${showRetry ? ' player-working--actions' : ''}`}>
-      <span className="player-spinner player-working-spinner" aria-hidden="true" />
+    <div className={`player-working${showRetry ? ' player-working--actions' : ''}${wait ? ' player-working--index' : ''}`}>
+      {!wait && <span className="player-spinner player-working-spinner" aria-hidden="true" />}
       <strong role="status">{stage}</strong>
       {line && <span>{line}</span>}
       {showRetry && <button className="control" onClick={retry}>Retry video</button>}

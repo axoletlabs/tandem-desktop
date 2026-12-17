@@ -161,9 +161,16 @@ To pair:
 
 Without a pairing, torrent rows say "Pair your computer" and a tap says where to pair. When the relay answers but the computer is not connected, they say "Computer offline" and a tap says "Your computer is offline."; when the relay itself does not answer, they say "Computer not responding" with the Wi-Fi sentence. Mid-play, a computer that drops off the relay ends the stream with "Your computer is offline." at the next poll, and a relay that stops answering ends it with "Your computer stopped responding. Check that Tandem is open on it." after three unanswered polls. Direct and debrid sources never need the computer or the relay.
 
+### When a browser opens a torrent
+
+For the Wi-Fi page, a paired phone on the relay and a room’s web guests, the computer reads up to 256 KiB from the start of the selected file over loopback. In an MP4, a `moov` box before `mdat` means fast start. If `mdat` comes first and leaves room for an index, the computer checks up to three of the largest other MP4, M4V or MOV files in parallel, with ten seconds shared between them. It skips samples, trailers and padding. It chooses the largest confirmed fast-start candidate and keeps the original if none qualifies. File size and box order cannot establish that two files contain the same film or episode. The host keeps playing the original file.
+
+The optional booleans `indexAtEnd` and `browserPlayable` travel in the start response, status and room share. Room updates carry them beside `engineUrl`, with `engineProgress` from 0 to 1 for a file with its index at the end. Until the video is ready the player shows the download percentage and “This file's index sits at its end, so it starts once the download finishes.” Playback can start earlier if the browser gets the index. MKV, AVI, WMV, TS, M2TS, MTS and FLV get the existing format message immediately. The computer checks file signatures as well as extensions and distinguishes WebM from Matroska. A supported container can still contain codecs the browser cannot decode. An inconclusive probe leaves playback to the browser.
+
 Verification on the feature branches
 
 - The relay’s loopback suites cover 39 room checks and 99 engine checks, including single-use codes, limits, repeated and out-of-order ranges, slow readers, idle expiry, room sharing and revocation.
+- With an MP4 muxed without fast start, both Playwright Chromium and WebKit requested ranges near the end. Both waited at 0:00 when the fixture withheld the index and started when it arrived, even with the middle still unavailable. On Windows 0.1.6 a real Android Chrome guest waited until the host finished downloading. The file’s box order and the cause of that delay are still unknown.
 - Vitest covers the phone transport and room protocol. Playwright runs the built web app against local fixtures in WebKit and Chromium, including a guest receiving a shared stream after joining. Desktop Playwright covers the Settings pane and LAN rooms. Before running `pnpm shots`, run `node server.mjs` from the relay’s `backend/` directory on loopback port 8830 alongside `pnpm dev` on port 1420. The multi-window room tests direct all participants to this local server.
 - Windows CI builds the app and installer, drives the Settings pane in the packaged webview and runs the Rust link test against a loopback WebSocket and the real Wi-Fi range proxy. The smoke test points the outbound link at a closed loopback port.
 
@@ -174,7 +181,7 @@ Limits:
 - The relay sees the bytes and the magnets; it stores neither. Its log must stay free of them: nothing in `server.mjs` prints a request, and the media path holds a stream token, so nginx must not log request paths or query strings for `/engine/` (see the deploy checklist).
 - Registration needs no account. The relay keeps at most 1024 computers and forgets the one that has been away longest when the table is full; a computer that is connected is never forgotten.
 - The desktop app opens one outbound WebSocket to `tandem.axolet.com` on port 443 while the switch is on. Nothing in the installer changes the firewall for that, since outbound connections need no rule.
-- Not checked on real hardware: a Windows PC through the production relay with an iPhone and an Android browser, Safari's range pattern on a real device, Windows Firewall and the outbound WebSocket on a home network.
+- The new selection and startup messages still need a Windows host and real Android Chrome and iPhone Safari guests through the production relay. Safari’s range requests and the Windows Firewall setup on a fresh home network also need device checks.
 
 Deploying the relay (for whoever deploys anchit):
 

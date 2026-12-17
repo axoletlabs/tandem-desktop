@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { openingTimeline, startupRetry, startupStatus } from './startupStatus'
+import { browserFileError, indexWait, openingTimeline, startupRetry, startupStatus } from './startupStatus'
 
 test('only a verified prefix advances the initial torrent status', () => {
   const status = { phase: 'ready' as const, progress: .9, peers: 1, downloadBytesPerSecond: 32000, verifiedBytes: 2400000 }
@@ -30,4 +30,24 @@ test('the opening timeline is inert and shows the real duration only once known'
   expect(openingTimeline(false, 5400)).toEqual({ disabled: true, end: '1:30:00' })
   expect(openingTimeline(true, 0)).toEqual({ disabled: false, end: '—' })
   expect(openingTimeline(true, 90)).toEqual({ disabled: false, end: '1:30' })
+})
+
+test('the index sentence follows download progress only while opening', () => {
+  const file = { indexAtEnd: true, browserPlayable: true }
+  expect(indexWait(false, file, 0.375)).toEqual({
+    stage: "This file's index sits at its end, so it starts once the download finishes.",
+    detail: ['37% downloaded'],
+  })
+  expect(indexWait(false, file, 0.999)?.detail).toEqual(['99% downloaded'])
+  expect(indexWait(false, file, 2)?.detail).toEqual(['100% downloaded'])
+  expect(indexWait(true, file, 0.37)).toBeUndefined()
+  expect(indexWait(false, { indexAtEnd: false }, 0.37)).toBeUndefined()
+  expect(indexWait(false, undefined)).toBeUndefined()
+})
+
+test('the format sentence takes precedence over waiting for an index', () => {
+  const file = { browserPlayable: false, indexAtEnd: true }
+  expect(browserFileError(file)).toBe("This file's format can't play in a browser. Try another source or open Tandem on desktop.")
+  expect(indexWait(false, file, 0.37)).toBeUndefined()
+  expect(browserFileError({})).toBeUndefined()
 })

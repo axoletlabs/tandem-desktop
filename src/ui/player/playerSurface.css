@@ -99,8 +99,10 @@ body:has(.player-surface--embedded) { background: transparent; }
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
-.player-working--actions { border-radius: var(--radius-group); }
+.player-working--actions, .player-working--index { border-radius: var(--radius-group); }
+.player-working--index { width: max-content; }
 .player-working strong { font-weight: 600; white-space: nowrap; }
+.player-working--index strong { white-space: normal; text-wrap: balance; }
 .player-working span { color: var(--caption); font-size: var(--size-sub); line-height: var(--line-sub); }
 .player-working .control {
   flex-basis: 100%;

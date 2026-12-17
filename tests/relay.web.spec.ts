@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Locator, Page, Route } from '@playwright/test'
-import { startRelay } from './relayFixture'
+import { startRelay, tailIndexedMovie } from './relayFixture'
 import type { FakeRelay } from './relayFixture'
 import { movieUrl, serveMovie } from './videoFixture'
 
@@ -19,7 +19,7 @@ const json = (route: Route, body: unknown) => route.fulfill({
   headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(body),
 })
 
-async function stubCatalogs(page: Page) {
+async function stubCatalogs(page: Page, filename?: string) {
   const movie = { id: 'tt90000001', type: 'movie', name: 'Solar Drift', releaseInfo: '2025', imdbRating: '7.9',
     poster: `${artOrigin}/poster/medium/tt90000001/img`, background: `${artOrigin}/background/medium/tt90000001/img` }
   await page.route(movieUrl, serveMovie)
@@ -35,7 +35,7 @@ async function stubCatalogs(page: Page) {
     { name: 'Debrid+ 1080p', title: 'Solar.Drift.2025.1080p.WEB-DL.x264.AAC.mp4\n1.8 GB\nDirect', url: movieUrl,
       behaviorHints: { cached: true, filename: 'Solar.Drift.2025.1080p.WEB-DL.mp4' } },
     { name: 'Torrentio 4K', title: 'Solar.Drift.2025.2160p.REMUX.mkv\n18.2 GB', infoHash, fileIdx: 0,
-      sources: ['tracker:udp://tracker.example:1337/announce'] },
+      ...(filename ? { behaviorHints: { filename } } : {}), sources: ['tracker:udp://tracker.example:1337/announce'] },
   ] }))
 }
 
@@ -113,6 +113,61 @@ async function pairAndPlay(page: Page, relay: FakeRelay) {
 
 test.describe('Use my computer through the relay', () => {
   test.use({ serviceWorkers: 'block' })
+
+  test('a tail-indexed MP4 explains the wait and plays as soon as the index arrives', async ({ page }, testInfo) => {
+    test.skip(!projects.includes(testInfo.project.name), 'Runs once per engine')
+    const movie = tailIndexedMovie()
+    expect(movie.indexOf('mdat')).toBeGreaterThan(0)
+    expect(movie.indexOf('moov')).toBeGreaterThan(movie.length / 2)
+    let releaseDownload!: () => void
+    let releaseIndex!: () => void
+    const options = {
+      movie, file: { indexAtEnd: true, browserPlayable: true }, progress: 0.37,
+      waitForDownload: new Promise<void>((done) => { releaseDownload = done }),
+      waitForIndex: new Promise<void>((done) => { releaseIndex = done }),
+    }
+    const relay = await startRelay(options)
+    try {
+      await stubCatalogs(page, 'Film.mp4')
+      await pair(page, relay)
+      await goHome(page)
+      await torrentRow(await openSources(page)).click()
+      const player = page.getByRole('dialog', { name: 'Player', exact: true })
+      const message = player.getByText("This file's index sits at its end, so it starts once the download finishes.")
+      // Both browsers seek to the tail when it is available. Model a slow tail in
+      // Chromium and a ready one in WebKit. Neither gets the middle of the file.
+      if (testInfo.project.name.startsWith('chromium')) {
+        await expect(message).toBeVisible()
+        await expect(player.getByText('37% downloaded')).toBeVisible()
+        options.progress = 0.63
+        await expect(player.getByText('63% downloaded')).toBeVisible()
+        await expect(player.locator('video')).toHaveJSProperty('readyState', 0)
+      }
+      releaseIndex()
+      await playing(page, relayMedia)
+      expect(relay.media.some(({ range }) => Number(range?.match(/^bytes=(\d+)-/)?.[1]) > movie.length / 2)).toBe(true)
+      await expect(message).toHaveCount(0)
+    } finally {
+      releaseIndex()
+      releaseDownload()
+      await relay.close()
+    }
+  })
+
+  test('an unsupported MKV is stopped before the browser asks for media', async ({ page }, testInfo) => {
+    test.skip(!projects.includes(testInfo.project.name), 'Runs once per engine')
+    const relay = await startRelay({ file: { browserPlayable: false } })
+    try {
+      await stubCatalogs(page, 'Film.mkv')
+      await pair(page, relay)
+      await goHome(page)
+      await torrentRow(await openSources(page)).click()
+      await expect(page.getByText("This file's format can't play in a browser. Try another source or open Tandem on desktop.")).toBeVisible()
+      await expect.poll(() => relay.stopped.length).toBe(1)
+      expect(relay.media).toHaveLength(0)
+      expect(relay.calls.find(call => call.method === 'POST' && call.path === '/engine/streams')?.body).toMatchObject({ filename: 'Film.mkv' })
+    } finally { await relay.close() }
+  })
 
   test('pairs by code and plays a torrent through the relay', async ({ page }, testInfo) => {
     test.skip(!projects.includes(testInfo.project.name), 'Runs once per engine')
