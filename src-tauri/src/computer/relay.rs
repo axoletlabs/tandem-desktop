@@ -1258,9 +1258,9 @@ mod tests {
                 "t": "room.shared", "rid": rid, "id": "c".repeat(32), "size": 1234, "mime": "video/mp4",
                 "url": "https://tandem.axolet.com/engine/0123456789abcdef0123456789abcdef/media",
             }))).unwrap();
-            let shared = tokio::time::timeout(Duration::from_secs(5), sharing).await.unwrap().unwrap().unwrap();
-            assert_eq!((shared.id.as_str(), shared.size, shared.mime.as_str()), ("c".repeat(32).as_str(), 1234, "video/mp4"));
-            assert!(shared.url.ends_with("/engine/0123456789abcdef0123456789abcdef/media"));
+            let room_stream = tokio::time::timeout(Duration::from_secs(5), sharing).await.unwrap().unwrap().unwrap();
+            assert_eq!((room_stream.id.as_str(), room_stream.size, room_stream.mime.as_str()), ("c".repeat(32).as_str(), 1234, "video/mp4"));
+            assert!(room_stream.url.ends_with("/engine/0123456789abcdef0123456789abcdef/media"));
             // A room the computer does not host comes back as the relay's sentence.
             let linker = link.clone();
             let sharing = tauri::async_runtime::spawn(async move { linker.share("NOPE42", "magnet:?xt=urn:btih:".to_owned(), None, None).await });
