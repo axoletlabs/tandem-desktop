@@ -637,9 +637,12 @@ async fn open_stream_with(
 ) -> Result<(String, usize, BrowserInfo), String> {
     let opened = torrents.open(&request.magnet).await?;
     let lease = opened.id;
-    let Some(file) = pick_file(&opened.files, request.file_idx, request.filename.as_deref()) else {
-        release(torrents, &lease).await;
-        return Err("This torrent has no playable file.".to_string());
+    let file = match browser::pick(&opened.files, request.file_idx, request.filename.as_deref()) {
+        Ok(file) => file,
+        Err(message) => {
+            release(torrents, &lease).await;
+            return Err(message.to_string());
+        }
     };
     let activated = match torrents.activate(&lease, file).await {
         Ok(activated) => activated,
