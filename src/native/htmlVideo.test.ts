@@ -91,7 +91,7 @@ describe('createHtmlVideo webPolicy', () => {
     controller.close()
   })
 
-  test('reports a format-aware error on web when the browser cannot decode the stream', async () => {
+  test.each([3, 4, null])('tries Matroska and reports the format sentence on media error %s', async (code) => {
     vi.stubGlobal('MediaError', {
       MEDIA_ERR_ABORTED: 1,
       MEDIA_ERR_NETWORK: 2,
@@ -103,10 +103,12 @@ describe('createHtmlVideo webPolicy', () => {
     const controller = createHtmlVideo(fake as unknown as HTMLVideoElement, { webPolicy: true })
 
     await controller.load({ url: 'https://cdn.example/video.mkv' })
-    fake.error = { code: 4 } as MediaError
+    expect(fake.src).toBe('https://cdn.example/video.mkv')
+    expect(controller.getState().error).toBeUndefined()
+    fake.error = code === null ? null : { code } as MediaError
     fake.dispatchEvent(new Event('error'))
 
-    expect(controller.getState().error).toContain("format can't play in a browser")
+    expect(controller.getState().error).toBe("This file's format can't play in a browser. Try another source or open Tandem on desktop.")
     controller.close()
   })
 

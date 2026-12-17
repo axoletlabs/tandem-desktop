@@ -67,11 +67,11 @@ const cors = {
 
 const fastMovie = readFileSync(new URL('./fixtures/dusk.mp4', import.meta.url))
 
-/** Re-mux the same video without faststart. Make mdat large enough to separate head and tail reads. */
-export function tailIndexedMovie() {
-  const path = resolve(`.tool-cache/relay-tail-${process.pid}.mp4`)
+/** Re-mux H.264/AAC without faststart. FFmpeg writes Matroska Cues at the end by default. */
+export function tailIndexedMovie(container: 'mp4' | 'mkv' = 'mp4') {
+  const path = resolve(`.tool-cache/relay-tail-${process.pid}.${container}`)
   mkdirSync('.tool-cache', { recursive: true })
-  execFileSync('ffmpeg', ['-v', 'error', '-y', '-stream_loop', '39', '-i', 'tests/fixtures/dusk.mp4', '-c', 'copy', path])
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-stream_loop', container === 'mkv' ? '3' : '39', '-i', 'tests/fixtures/dusk.mp4', '-c', 'copy', path])
   try { return readFileSync(path) } finally { unlinkSync(path) }
 }
 
@@ -110,6 +110,8 @@ const bearer = (request: IncomingMessage): string | undefined =>
 
 interface RelayOptions {
   movie?: Buffer
+  mime?: string
+  waitForTracks?: Promise<void>
   waitForDownload?: Promise<void>
   waitForIndex?: Promise<void>
   file?: { indexAtEnd?: boolean; browserPlayable?: boolean }
@@ -118,6 +120,7 @@ interface RelayOptions {
 
 export async function startRelay(options: RelayOptions = {}): Promise<FakeRelay> {
   const movie = options.movie ?? fastMovie
+  const mime = options.mime ?? 'video/mp4'
   const relay: FakeRelay = {
     code: String(parseInt(randomBytes(4).toString('hex'), 16) % 1_000_000).padStart(6, '0'),
     calls: [],
@@ -228,7 +231,7 @@ export async function startRelay(options: RelayOptions = {}): Promise<FakeRelay>
         id,
         url: `${relayBase}/${id}/media`,
         size: movie.length,
-        mime: options.file?.browserPlayable === false ? 'video/x-matroska' : 'video/mp4',
+        mime,
         ...options.file,
         fileIdx: fileIdx ?? 0,
       })
@@ -301,6 +304,13 @@ export async function startRelay(options: RelayOptions = {}): Promise<FakeRelay>
       }
       async function sendBytes(start: number, end: number) {
         if (method === 'HEAD') { response.end(); return }
+        if (options.waitForTracks) {
+          // A slow torrent can supply the EBML header before the tracks and index.
+          const split = Math.max(start, Math.min(end, 40))
+          if (start < split) response.write(movie.subarray(start, split))
+          if (split < end) await options.waitForTracks
+          start = split
+        }
         if (!options.waitForDownload) { response.end(movie.subarray(start, end)); return }
         // Expose the first 256 KiB and the tail independently. Seeking to the index
         // must work even when the middle of the file cannot be downloaded yet.
@@ -314,7 +324,7 @@ export async function startRelay(options: RelayOptions = {}): Promise<FakeRelay>
         }
         response.end(movie.subarray(start, end))
       }
-      const baseHeaders = { ...cors, 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes' }
+      const baseHeaders = { ...cors, 'Content-Type': mime, 'Accept-Ranges': 'bytes' }
       if (range === undefined) {
         record(200, method === 'HEAD' ? 0 : movie.length)
         response.writeHead(200, { ...baseHeaders, 'Content-Length': String(movie.length) })

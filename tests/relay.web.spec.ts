@@ -154,18 +154,78 @@ test.describe('Use my computer through the relay', () => {
     }
   })
 
-  test('an unsupported MKV is stopped before the browser asks for media', async ({ page }, testInfo) => {
-    test.skip(!projects.includes(testInfo.project.name), 'Runs once per engine')
-    const relay = await startRelay({ file: { browserPlayable: false } })
+  test('Matroska with Cues at the end shows progress and plays in Chromium', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'Chrome phone and desktop')
+    const movie = tailIndexedMovie('mkv')
+    expect(movie.subarray(0, 4).toString('hex')).toBe('1a45dfa3')
+    expect(movie.subarray(0, 40).includes('matroska')).toBe(true)
+    const cues = Buffer.from('1c53bb6b', 'hex')
+    // FFmpeg also writes a SeekHead reference to the same ID near the beginning.
+    expect(movie.lastIndexOf(cues)).toBeGreaterThan(Math.max(256 * 1024, movie.length - 4096))
+    let release!: () => void
+    const relay = await startRelay({
+      movie, mime: 'video/x-matroska', file: { indexAtEnd: true, browserPlayable: true }, progress: 0.37,
+      waitForTracks: new Promise<void>((done) => { release = done }),
+    })
     try {
       await stubCatalogs(page, 'Film.mkv')
+      await pair(page, relay)
+      await goHome(page)
+      await torrentRow(await openSources(page)).click()
+      const message = page.getByText('This file’s index sits at its end. Playback will start when the index is available.')
+      await expect(message).toBeVisible()
+      await expect(page.getByText('37% downloaded')).toBeVisible()
+      await expect.poll(() => relay.media.some(r => r.method === 'GET' && r.status === 206)).toBe(true)
+      release()
+      const player = await playing(page, relayMedia)
+      await expect(message).toHaveCount(0)
+      const video = player.locator('video')
+      await video.evaluate((v: HTMLVideoElement) => v.play())
+      await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0)
+    } finally {
+      release()
+      await relay.close()
+    }
+  })
+
+  test('WebKit without Matroska support reports the video element’s format error', async ({ playwright }, testInfo) => {
+    test.skip(testInfo.project.name !== 'webkit-390x844', 'One WebKit phone without a Matroska demuxer')
+    // Linux WebKit can play MKV through GStreamer. Disable that demuxer only for
+    // this browser process to exercise a real media error, as on iOS Safari.
+    const browser = await playwright.webkit.launch({
+      env: { ...process.env, GST_PLUGIN_FEATURE_RANK: 'matroskademux:NONE' },
+    })
+    try {
+      const { viewport, userAgent, isMobile, hasTouch } = testInfo.project.use
+      const page = await browser.newPage({ baseURL: testInfo.project.use.baseURL, viewport, userAgent, isMobile, hasTouch, serviceWorkers: 'block' })
+      const relay = await startRelay({
+        movie: tailIndexedMovie('mkv'), mime: 'video/x-matroska', file: { indexAtEnd: true, browserPlayable: true },
+      })
+      try {
+        await stubCatalogs(page, 'Film.mkv')
+        await pair(page, relay)
+        await goHome(page)
+        await torrentRow(await openSources(page)).click()
+        await expect(page.getByText("This file's format can't play in a browser. Try another source or open Tandem on desktop.")).toBeVisible()
+        expect(relay.media.some(r => r.method === 'GET')).toBe(true)
+        const video = page.getByRole('dialog', { name: 'Player', exact: true }).locator('video')
+        expect(await video.evaluate((v: HTMLVideoElement) => v.error?.code)).toBe(4)
+      } finally { await relay.close() }
+    } finally { await browser.close() }
+  })
+
+  test('a confirmed AVI is stopped before the browser asks for media', async ({ page }, testInfo) => {
+    test.skip(!projects.includes(testInfo.project.name), 'Runs once per engine')
+    const relay = await startRelay({ mime: 'video/x-msvideo', file: { browserPlayable: false } })
+    try {
+      await stubCatalogs(page, 'Film.avi')
       await pair(page, relay)
       await goHome(page)
       await torrentRow(await openSources(page)).click()
       await expect(page.getByText("This file's format can't play in a browser. Try another source or open Tandem on desktop.")).toBeVisible()
       await expect.poll(() => relay.stopped.length).toBe(1)
       expect(relay.media).toHaveLength(0)
-      expect(relay.calls.find(call => call.method === 'POST' && call.path === '/engine/streams')?.body).toMatchObject({ filename: 'Film.mkv' })
+      expect(relay.calls.find(call => call.method === 'POST' && call.path === '/engine/streams')?.body).toMatchObject({ filename: 'Film.avi' })
     } finally { await relay.close() }
   })
 

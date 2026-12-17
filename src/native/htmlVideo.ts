@@ -175,7 +175,7 @@ export function createHtmlVideo(
     if (event.type === 'play' || event.type === 'playing') {
       autoplayBlocked = false
     }
-    if (event.type === 'error' && !mediaError && video.error) {
+    if (event.type === 'error' && !mediaError && source && (video.error || webPolicy)) {
       mediaError = mediaErrorMessage(video.error, webPolicy)
     }
     if (event.type === 'loadedmetadata' && source && !started) {

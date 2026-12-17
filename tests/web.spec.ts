@@ -5,6 +5,7 @@ import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Page, Route } from '@playwright/test'
 import { movieUrl, serveMovie } from './videoFixture'
+import { tailIndexedMovie } from './relayFixture'
 
 const hlsUrl = 'https://media.example.test/hls/index.m3u8'
 const hlsSegmentUrl = 'https://media.example.test/hls/seg0.ts'
@@ -475,11 +476,16 @@ test.describe('mocked catalogs, playback and guest rooms', () => {
     let changeFile!: () => void
     let finish!: () => void
     const held = new Promise<void>((done) => { finish = done })
-    await page.route(engineUrl, async (route) => { await held; await route.abort() })
+    const movie = testInfo.project.name === 'chromium-390x844' ? tailIndexedMovie('mkv') : undefined
+    await page.route(engineUrl, async (route) => {
+      await held
+      if (!movie) return route.abort()
+      return route.fulfill({ contentType: 'video/x-matroska', body: movie, headers: { 'Access-Control-Allow-Origin': '*' } })
+    })
     await page.routeWebSocket('wss://tandem.axolet.com/relay', (ws) => {
       const state = {
         infoHash: '2'.repeat(40), title: 'Room film', engineUrl, playing: false, position: 0,
-        at: Date.now(), indexAtEnd: true, browserPlayable: true, engineProgress: 0.42, seq: 1,
+        at: Date.now(), filename: 'Film.mkv', indexAtEnd: true, browserPlayable: true, engineProgress: 0.42, seq: 1,
       }
       ws.onMessage((data) => {
         if ((JSON.parse(String(data)) as { t: string }).t === 'join') {
@@ -488,7 +494,7 @@ test.describe('mocked catalogs, playback and guest rooms', () => {
       })
       updateProgress = () => ws.send(JSON.stringify({ ...state, t: 'state', engineProgress: 0.75, seq: 2 }))
       changeFile = () => ws.send(JSON.stringify({
-        ...state, t: 'state', engineUrl: engineUrl.replace('0123', 'abcd'), browserPlayable: false, seq: 3,
+        ...state, t: 'state', engineUrl: engineUrl.replace('0123', 'abcd'), filename: 'Other.avi', browserPlayable: false, seq: 3,
       }))
     })
     await page.route(engineUrl.replace('0123', 'abcd'), (route) => route.abort())
@@ -505,6 +511,12 @@ test.describe('mocked catalogs, playback and guest rooms', () => {
       await expect(page.getByText('42% downloaded')).toBeVisible()
       updateProgress()
       await expect(page.getByText('75% downloaded')).toBeVisible()
+      if (movie) {
+        finish()
+        const video = page.getByRole('dialog', { name: 'Player', exact: true }).locator('video')
+        await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(2)
+        await expect(message).toHaveCount(0)
+      }
       changeFile()
       await expect(page.getByText("This file's format can't play in a browser. Try another source or open Tandem on desktop.")).toBeVisible()
     } finally { finish() }
