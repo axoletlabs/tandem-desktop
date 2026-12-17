@@ -24,13 +24,14 @@ let relayListening: Promise<boolean> | undefined
 async function useLocalRoom(page: Page) {
   test.skip(!(await (relayListening ??= localRelayListening())),
     `the Tandem relay is not listening on 127.0.0.1:${localRelayPort}`)
-  await page.addInitScript((remote) => {
+  // The init script is serialized into the page: it sees its argument only, nothing from this file.
+  await page.addInitScript(({ remote, port }) => {
     window.WebSocket = class extends WebSocket {
       constructor(url: string | URL, protocols?: string | string[]) {
-        super(String(url) === remote ? `ws://127.0.0.1:${localRelayPort}/relay` : url, protocols)
+        super(String(url) === remote ? `ws://127.0.0.1:${port}/relay` : url, protocols)
       }
     }
-  }, relay)
+  }, { remote: relay, port: localRelayPort })
   await page.route(movieUrl, serveMovie)
 }
 
