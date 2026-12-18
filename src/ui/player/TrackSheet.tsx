@@ -20,6 +20,8 @@ interface Row {
   label: string
   detail?: string
   selected: boolean
+  /** The player is still loading this external track. */
+  loading: boolean
 }
 
 export function TrackSheet({ kind, tracks, nativeHls, onSelect, onClose, onAppearance, appearanceSummary }: TrackSheetProps) {
@@ -28,7 +30,7 @@ export function TrackSheet({ kind, tracks, nativeHls, onSelect, onClose, onAppea
   const kindTracks = tracks.filter((track) => track.kind === kind)
   const rows: Row[] = kind === 'subtitle'
     ? [
-        { id: null, label: 'Off', detail: 'No subtitles', selected: !kindTracks.some((track) => track.selected) },
+        { id: null, label: 'Off', detail: 'No subtitles', selected: !kindTracks.some((track) => track.selected), loading: false },
         ...kindTracks.map(toRow),
       ]
     : kindTracks.map(toRow)
@@ -77,12 +79,14 @@ export function TrackSheet({ kind, tracks, nativeHls, onSelect, onClose, onAppea
                       type="button"
                       className="track-row"
                       aria-pressed={row.selected}
+                      aria-busy={row.loading || undefined}
                       onClick={() => onSelect(row.id)}
                     >
                       <span className="track-copy">
                         <span className="track-label">{row.label}</span>
                         {row.detail && <span className="track-detail">{row.detail}</span>}
                       </span>
+                      {row.loading && <span className="track-loading" aria-hidden="true" />}
                       {row.selected && <Check className="track-check" size={18} aria-hidden="true" />}
                     </button>
                   </li>
@@ -98,6 +102,8 @@ export function TrackSheet({ kind, tracks, nativeHls, onSelect, onClose, onAppea
   )
 }
 
+/** A subtitle that could not load says so in place of its language, and stays a pick that tries again. */
 function toRow(track: VideoTrack): Row {
-  return { id: track.id, selected: track.selected, ...trackLabel(track.label, track.language) }
+  const { label, detail } = trackLabel(track.label, track.language)
+  return { id: track.id, selected: track.selected, label, detail: track.error ?? detail, loading: track.loading === true }
 }

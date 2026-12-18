@@ -525,6 +525,16 @@
 .track-detail { overflow-wrap: anywhere; font-size: var(--size-micro); line-height: var(--line-micro); color: var(--secondary); }
 .track-row[aria-pressed='true'] .track-detail { color: var(--caption); }
 .track-check { flex: none; color: var(--accent); }
+/* An external subtitle on its way in: the row's check mark slot, still waiting. */
+.track-loading {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--tertiary);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: player-spin 900ms linear infinite;
+}
 .track-leading,
 .track-chevron { flex: none; color: var(--secondary); }
 .track-row:disabled { opacity: 1; cursor: default; }
@@ -937,7 +947,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .player-spinner { animation: none; }
+  .player-spinner, .track-loading { animation: none; }
   .player-transport .player-skip:active svg { rotate: none; }
   .player-chrome .player-bar,
   .player-chrome::before,

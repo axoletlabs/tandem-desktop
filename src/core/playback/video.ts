@@ -13,6 +13,12 @@ export interface VideoTrack {
   label: string
   language?: string
   selected: boolean
+  /** The file an external track was loaded from, when the player reports it. */
+  url?: string
+  /** The player is still downloading this external track. */
+  loading?: boolean
+  /** Why this external track could not load. Picking it again tries once more. */
+  error?: string
 }
 
 export interface VideoSubtitle {

@@ -28,6 +28,9 @@ export const defaultSubtitleStyle: SubtitleStyle = {
   edgeSize: 2,
 }
 
+/** Said on an addon subtitle whose file the player could not load. */
+export const subtitleFailure = 'Subtitle could not load.'
+
 export const subtitlePresets: ReadonlyArray<{ name: string; style: SubtitleStyle }> = [
   { name: 'Default', style: defaultSubtitleStyle },
   { name: 'Cinema', style: { ...defaultSubtitleStyle, foreground: '#F5EFE0', edge: 'outline', edgeSize: 1.5, scale: 1.1 } },

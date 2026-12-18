@@ -1,6 +1,6 @@
 import type Hls from 'hls.js'
 import { isHls, webFormatError } from '../core/playback/source'
-import { webVtt } from '../core/playback/subtitles'
+import { subtitleFailure, webVtt } from '../core/playback/subtitles'
 import type { SubtitleStyle } from '../core/playback/subtitles'
 import { bufferedRanges, clampTime } from '../core/playback/timeline'
 import { initialVideoState } from '../core/playback/video'
@@ -68,6 +68,9 @@ export function createHtmlVideo(
   let sidecar: string | undefined
   let shownTrack: TextTrack | undefined
   let selectedEmbedded: string | undefined
+  // Addon subtitles by id: the ones downloading now, and the ones that could not load.
+  const downloading = new Set<string>()
+  const failed = new Set<string>()
   let mediaError: string | undefined
   let nativeHls = false
   let autoplayBlocked = false
@@ -109,6 +112,8 @@ export function createHtmlVideo(
 
     return [...audioTracks, ...embedded, ...(source?.subtitles ?? []).map((track): VideoTrack => ({
       ...track, id: `external:${track.id}`, kind: 'subtitle', selected: sidecar === track.id,
+      ...(downloading.has(track.id) ? { loading: true } : {}),
+      ...(failed.has(track.id) ? { error: subtitleFailure } : {}),
     }))]
   }
 
@@ -193,14 +198,18 @@ export function createHtmlVideo(
     publish()
   }
 
-  function clearCaption() {
-    captionRequest?.abort()
-    captionRequest = undefined
+  function removeCaption() {
     captionElement?.remove()
     captionElement = undefined
     if (captionBlob) URL.revokeObjectURL(captionBlob)
     captionBlob = undefined
     sidecar = undefined
+  }
+
+  function clearCaption() {
+    captionRequest?.abort()
+    captionRequest = undefined
+    removeCaption()
   }
 
   function reset() {
@@ -210,6 +219,8 @@ export function createHtmlVideo(
     hls?.destroy()
     hls = undefined
     clearCaption()
+    downloading.clear()
+    failed.clear()
     shownTrack?.removeEventListener('cuechange', publish)
     shownTrack = undefined
     selectedEmbedded = undefined
@@ -329,30 +340,47 @@ export function createHtmlVideo(
     }
   }
 
+  /**
+   * Fetches a subtitle the addon offers and puts it on screen. Whatever captions
+   * are showing stay until the file is in, so one that cannot load changes nothing.
+   */
   async function openCaption(track: VideoSubtitle) {
+    captionRequest?.abort()
     const controller = new AbortController()
     captionRequest = controller
+    downloading.add(track.id)
+    publish()
     try {
       const response = await fetcher(track.url, { signal: controller.signal, credentials: 'omit' })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const content = webVtt(await response.text())
-      if (controller.signal.aborted) return
-      captionBlob = URL.createObjectURL(new Blob([content], { type: 'text/vtt' }))
-      const element = document.createElement('track')
-      element.kind = 'subtitles'
-      element.label = track.label
-      element.srclang = track.language || 'und'
-      element.src = captionBlob
-      captionElement = element
-      video.append(element)
-      element.track.mode = 'hidden'
-      publish()
+      // Someone picked something else while this was reading: leave them to it.
+      if (!controller.signal.aborted) showCaption(track, content)
     } catch {
-      if (!controller.signal.aborted) {
-        sidecar = undefined
-        publish()
-      }
+      if (!controller.signal.aborted) failed.add(track.id)
+    } finally {
+      if (captionRequest === controller) captionRequest = undefined
+      downloading.delete(track.id)
     }
+    publish()
+  }
+
+  /** The new file takes the place of whatever captions were on screen. */
+  function showCaption(track: VideoSubtitle, content: string) {
+    removeCaption()
+    selectedEmbedded = undefined
+    if (hls) hls.subtitleTrack = -1
+    for (const embedded of embeddedTracks()) embedded.mode = 'disabled'
+    captionBlob = URL.createObjectURL(new Blob([content], { type: 'text/vtt' }))
+    const element = document.createElement('track')
+    element.kind = 'subtitles'
+    element.label = track.label
+    element.srclang = track.language || 'und'
+    element.src = captionBlob
+    captionElement = element
+    video.append(element)
+    element.track.mode = 'hidden'
+    sidecar = track.id
   }
 
   function selectTrack(kind: TrackKind, id: string | null) {
@@ -362,17 +390,21 @@ export function createHtmlVideo(
       publish()
       return
     }
+    const external = source?.subtitles?.find((track) => id === `external:${track.id}`)
+    if (external) {
+      // Another pick is a new decision: whatever failed before is no longer worth saying.
+      failed.delete(external.id)
+      void openCaption(external)
+      return
+    }
+    failed.clear()
     clearCaption()
     selectedEmbedded = undefined
     if (hls) hls.subtitleTrack = id?.startsWith('hls-subtitle:') ? Number(id.split(':')[1]) : -1
     for (const [index, track] of embeddedTracks().entries()) {
       track.mode = id === `subtitle:${index}` ? 'hidden' : 'disabled'
     }
-    const external = source?.subtitles?.find((track) => id === `external:${track.id}`)
-    if (external) {
-      sidecar = external.id
-      void openCaption(external)
-    } else if (id?.startsWith('subtitle:')) {
+    if (id?.startsWith('subtitle:')) {
       selectedEmbedded = id
     }
     publish()

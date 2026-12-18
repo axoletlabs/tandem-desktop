@@ -18,7 +18,10 @@ use std::{
     collections::HashMap,
     ffi::{c_ulong, c_void},
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, OnceLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard, OnceLock,
+    },
     time::{Duration, Instant},
 };
 
@@ -33,6 +36,17 @@ const UNFRAMED_LIMIT: Duration = Duration::from_secs(3);
 // How long `load` waits for the core to unload the previous file before
 // opening the next one anyway.
 const UNLOAD_TIMEOUT: Duration = Duration::from_millis(1200);
+// How long a subtitle add may take. The core downloads the file before
+// `sub-add` answers, so a caller that is still waiting by then is told the
+// subtitle failed; a download that lands after its deadline is dropped.
+const SUBTITLE_TIMEOUT: Duration = Duration::from_secs(8);
+
+const SUBTITLE_FAILED: &str = "The subtitle did not load.";
+const SUBTITLE_LATE: &str = "The subtitle did not load in time.";
+
+// One subtitle add at a time, so each one can tell its own new track from
+// the others'. Held by `load_subtitle_track` for the whole download.
+static SUBTITLE_ORDER: Mutex<()> = Mutex::new(());
 
 fn check_runtime() -> bool {
     static LIBRARY: OnceLock<Option<libloading::Library>> = OnceLock::new();
@@ -106,11 +120,14 @@ impl MpvState {
 }
 
 struct MpvInstance {
-    context: Mpv,
+    // Shared with subtitle adds. Those download in the core for seconds, so
+    // they run with their own reference and no state lock, and the poll keeps
+    // answering meanwhile.
+    context: Arc<Mpv>,
+    // The stream of the current load. A subtitle belongs to the load it was
+    // asked for, never to whatever plays by the time its download ends.
     pending_url: Option<String>,
     pending_position: Option<f64>,
-    pending_subtitles: Vec<VideoSubtitle>,
-    subtitles_for: Option<String>,
     load_started: Option<Instant>,
     window_below: Option<i64>,
     awaiting_frame: bool,
@@ -161,11 +178,9 @@ impl MpvInstance {
         }).map_err(|error| error.to_string())?;
         let _ = context.set_property("pause", true);
         let mut instance = Self {
-            context,
+            context: Arc::new(context),
             pending_url: None,
             pending_position: None,
-            pending_subtitles: Vec::new(),
-            subtitles_for: None,
             load_started: None,
             window_below: None,
             awaiting_frame: false,
@@ -179,8 +194,6 @@ impl MpvInstance {
     fn load(&mut self, request: VideoLoad) -> Result<(), String> {
         self.pending_url = Some(request.url.clone());
         self.pending_position = request.position.filter(|position| *position > 0.0);
-        self.pending_subtitles = request.subtitles;
-        self.subtitles_for = None;
         self.load_started = Some(Instant::now());
         // The video output can recreate its child window on load. Let the
         // next snapshot put the new one back under the WebView.
@@ -280,32 +293,17 @@ impl MpvInstance {
         let _ = self.context.set_property("http-header-fields", fields.join(",").as_str());
     }
 
-    fn apply_pending_subtitles(&mut self) {
-        if self.subtitles_for == self.pending_url {
-            return;
-        }
-        let Some(url) = self.pending_url.clone() else {
-            return;
-        };
-
-        let subtitles = self.pending_subtitles.clone();
-        for subtitle in &subtitles {
-            let mut args = vec![subtitle.url.as_str(), "auto"];
-            let label = if subtitle.label.is_empty() {
-                subtitle.id.as_str()
-            } else {
-                subtitle.label.as_str()
-            };
-            if !label.is_empty() || subtitle.language.is_some() {
-                args.push(label);
-                if let Some(language) = subtitle.language.as_deref() {
-                    args.push(language);
-                }
-            }
-            let _ = self.context.command("sub-add", &args);
-        }
-
-        self.subtitles_for = Some(url);
+    // True once the stream has real metadata, a decoded frame, or measurable
+    // progress: the same moment the poll shows controls. An external subtitle
+    // attaches to a stream that has got this far.
+    fn loaded(&self) -> bool {
+        let context = &self.context;
+        !context.get_property::<bool>("idle-active").ok().unwrap_or(true)
+            && !context.get_property::<String>("path").ok().unwrap_or_default().is_empty()
+            && (context.get_property::<f64>("duration").ok().unwrap_or(0.0) > 0.0
+                || context.get_property::<i64>("video-params/w").ok().unwrap_or(0) > 0
+                || context.get_property::<bool>("eof-reached").ok().unwrap_or(false)
+                || context.get_property::<f64>("time-pos").ok().unwrap_or(0.0) > 0.0)
     }
 
     fn try_attach_below(&mut self) {
@@ -357,6 +355,8 @@ impl MpvInstance {
             self.awaiting_frame = false;
             crate::timing::mark("first-frame");
         }
+        // A poll must never wait on a download: subtitles are added off this
+        // path, one at a time, by `mpv_load` and `mpv_add_subtitle`.
         if ready {
             if let Some(target) = self.pending_position.take() {
                 if (position - target).abs() > 1.5 {
@@ -364,7 +364,6 @@ impl MpvInstance {
                 }
             }
             self.load_started = None;
-            self.apply_pending_subtitles();
         }
 
         // A slow swarm can still deliver a frame. Keep polling and remove
@@ -426,7 +425,7 @@ impl MpvInstance {
         let muted = context.get_property::<bool>("mute").ok().unwrap_or(false);
 
         let tracks = if ready {
-            self.track_list()
+            track_list(context)
         } else {
             Vec::new()
         };
@@ -451,61 +450,256 @@ impl MpvInstance {
         }
         snapshot
     }
+}
 
-    fn track_list(&self) -> Vec<VideoTrack> {
-        let count = self.context.get_property::<i64>("track-list/count").ok()
-            .unwrap_or(0)
-            .clamp(0, 128);
-        let mut tracks = Vec::new();
-        let mut audio = 0;
-        let mut subtitle = 0;
+/// The audio and subtitle tracks the core has now, for the UI's track sheets.
+fn track_list(context: &Mpv) -> Vec<VideoTrack> {
+    let count = context.get_property::<i64>("track-list/count").ok()
+        .unwrap_or(0)
+        .clamp(0, 128);
+    let mut tracks = Vec::new();
+    let mut audio = 0;
+    let mut subtitle = 0;
 
-        for index in 0..count {
-            let prefix = format!("track-list/{index}");
-            let kind = self.context.get_property::<String>(&format!("{prefix}/type")).ok()
-                .unwrap_or_default();
-            let kind = match kind.as_str() {
-                "audio" => {
-                    audio += 1;
-                    "audio"
-                }
-                "sub" => {
-                    subtitle += 1;
-                    "subtitle"
-                }
-                _ => continue,
-            };
-
-            let id = self.context.get_property::<String>(&format!("{prefix}/id")).ok()
-                .unwrap_or_default();
-            if id.is_empty() {
-                continue;
+    for index in 0..count {
+        let prefix = format!("track-list/{index}");
+        let kind = context.get_property::<String>(&format!("{prefix}/type")).ok()
+            .unwrap_or_default();
+        let kind = match kind.as_str() {
+            "audio" => {
+                audio += 1;
+                "audio"
             }
-            let language = self.context.get_property::<String>(&format!("{prefix}/lang")).ok()
-                .filter(|language| !language.is_empty());
-            let title = self.context.get_property::<String>(&format!("{prefix}/title")).ok()
-                .filter(|title| !title.is_empty());
-            let label = title.unwrap_or_else(|| {
-                if kind == "audio" {
-                    format!("Audio {audio}")
-                } else {
-                    format!("Subtitle {subtitle}")
-                }
-            });
-            let selected = self.context.get_property::<bool>(&format!("{prefix}/selected")).ok()
-                .unwrap_or(false);
+            "sub" => {
+                subtitle += 1;
+                "subtitle"
+            }
+            _ => continue,
+        };
 
-            tracks.push(VideoTrack {
-                id,
-                kind: kind.to_string(),
-                label,
-                language,
-                selected,
-            });
+        let id = context.get_property::<String>(&format!("{prefix}/id")).ok()
+            .unwrap_or_default();
+        if id.is_empty() {
+            continue;
         }
+        let language = context.get_property::<String>(&format!("{prefix}/lang")).ok()
+            .filter(|language| !language.is_empty());
+        let title = context.get_property::<String>(&format!("{prefix}/title")).ok()
+            .filter(|title| !title.is_empty());
+        let label = title.unwrap_or_else(|| {
+            if kind == "audio" {
+                format!("Audio {audio}")
+            } else {
+                format!("Subtitle {subtitle}")
+            }
+        });
+        let selected = context.get_property::<bool>(&format!("{prefix}/selected")).ok()
+            .unwrap_or(false);
+        // The file an external track was added from. The UI knows an addon
+        // subtitle by this, without loading every one up front.
+        let url = context.get_property::<String>(&format!("{prefix}/external-filename")).ok()
+            .filter(|url| !url.is_empty());
 
-        tracks
+        tracks.push(VideoTrack {
+            id,
+            kind: kind.to_string(),
+            label,
+            language,
+            selected,
+            url,
+        });
     }
+
+    tracks
+}
+
+/// The subtitle playback opens with: the first whose language is the app's
+/// preferred subtitle language, or none while the app has no preference and
+/// subtitles start off.
+fn starting_subtitle<'a>(
+    subtitles: &'a [VideoSubtitle],
+    preferred: Option<&str>,
+) -> Option<&'a VideoSubtitle> {
+    let preferred = preferred.map(str::trim).filter(|code| !code.is_empty())?;
+    subtitles.iter().find(|subtitle| {
+        !subtitle.url.is_empty()
+            && subtitle.language.as_deref().is_some_and(|language| {
+                language.trim().eq_ignore_ascii_case(preferred)
+            })
+    })
+}
+
+/// `sub-add <url> auto [<title> [<lang>]]`. The caller selects the track once
+/// it is in, so one that arrives too late can be dropped unselected.
+fn sub_add_args(subtitle: &VideoSubtitle) -> Vec<&str> {
+    let mut args = vec![subtitle.url.as_str(), "auto"];
+    if !subtitle.label.is_empty() || subtitle.language.is_some() {
+        args.push(subtitle.label.as_str());
+        if let Some(language) = subtitle.language.as_deref() {
+            args.push(language);
+        }
+    }
+    args
+}
+
+/// True for the only subtitle sources an addon may name.
+fn is_http_url(url: &str) -> bool {
+    url.get(..7).is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://"))
+        || url.get(..8).is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
+}
+
+/// Adds one external subtitle and makes it the current track. The core
+/// downloads the file before `sub-add` answers, so this blocks for the download
+/// and must run off the poll path. It takes no state lock until the file is in.
+///
+/// `stream` is the load the subtitle was asked for. A track that lands after
+/// that load has gone, after `deadline`, or once its caller has `abandoned` it
+/// is removed instead of selected.
+fn add_subtitle(
+    context: &Arc<Mpv>,
+    state: &MpvState,
+    stream: Option<&str>,
+    subtitle: &VideoSubtitle,
+    abandoned: &AtomicBool,
+    deadline: Instant,
+) -> Result<VideoTrack, String> {
+    if !is_http_url(&subtitle.url) {
+        return Err(SUBTITLE_FAILED.to_string());
+    }
+
+    let _order = SUBTITLE_ORDER
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let started = Instant::now();
+    let outcome = load_subtitle_track(context, state, stream, subtitle, abandoned, deadline);
+    // Never the file's address: only how long the download took and whether it landed.
+    if crate::timing::enabled() {
+        crate::timing::mark(&format!(
+            "subtitle-add us={} ok={}",
+            started.elapsed().as_micros(),
+            outcome.is_ok()
+        ));
+    }
+    outcome
+}
+
+/// The download and the selection. Runs with `SUBTITLE_ORDER` held, and with
+/// no state lock until the file is in.
+fn load_subtitle_track(
+    context: &Arc<Mpv>,
+    state: &MpvState,
+    stream: Option<&str>,
+    subtitle: &VideoSubtitle,
+    abandoned: &AtomicBool,
+    deadline: Instant,
+) -> Result<VideoTrack, String> {
+    let before = track_list(context);
+    let args = sub_add_args(subtitle);
+    context
+        .command("sub-add", &args)
+        .map_err(|_| SUBTITLE_FAILED.to_string())?;
+
+    // The new track is the subtitle track that was not there before.
+    let added = track_list(context)
+        .into_iter()
+        .find(|track| {
+            track.kind == "subtitle"
+                && !before
+                    .iter()
+                    .any(|old| old.kind == "subtitle" && old.id == track.id)
+        })
+        .ok_or_else(|| SUBTITLE_FAILED.to_string())?;
+
+    let kept = !abandoned.load(Ordering::Acquire)
+        && Instant::now() < deadline
+        && state.lock().as_ref().is_some_and(|instance| {
+            instance.pending_url.as_deref() == stream
+                && Arc::ptr_eq(&instance.context, context)
+        });
+    if !kept {
+        let _ = context.command("sub-remove", &[added.id.as_str()]);
+        return Err(SUBTITLE_FAILED.to_string());
+    }
+    context
+        .set_property("sid", added.id.as_str())
+        .map_err(|_| SUBTITLE_FAILED.to_string())?;
+    Ok(added)
+}
+
+/// Answers one add within `SUBTITLE_TIMEOUT`. A download still running by then
+/// has failed for the caller and is dropped when it lands.
+async fn add_subtitle_off_thread(
+    state: MpvState,
+    context: Arc<Mpv>,
+    stream: Option<String>,
+    subtitle: VideoSubtitle,
+) -> Result<VideoTrack, String> {
+    let abandoned = Arc::new(AtomicBool::new(false));
+    let (done, added) = tokio::sync::oneshot::channel();
+    {
+        let state = state.clone();
+        let abandoned = abandoned.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let outcome = add_subtitle(
+                &context,
+                &state,
+                stream.as_deref(),
+                &subtitle,
+                &abandoned,
+                Instant::now() + SUBTITLE_TIMEOUT,
+            );
+            let _ = done.send(outcome);
+        });
+    }
+    // A timeout, then the worker's answer, then the add's own outcome.
+    match tokio::time::timeout(SUBTITLE_TIMEOUT, added).await {
+        Ok(Ok(outcome)) => outcome,
+        // The worker went away without answering.
+        Ok(Err(_)) => Err(SUBTITLE_FAILED.to_string()),
+        Err(_) => {
+            abandoned.store(true, Ordering::Release);
+            Err(SUBTITLE_LATE.to_string())
+        }
+    }
+}
+
+/// Opens playback with its starting subtitle. Nothing waits on this: the stream
+/// has one `SUBTITLE_TIMEOUT` to come up and the file to arrive in.
+fn start_subtitle(
+    state: &MpvState,
+    context: Arc<Mpv>,
+    stream: Option<String>,
+    subtitle: VideoSubtitle,
+) {
+    let deadline = Instant::now() + SUBTITLE_TIMEOUT;
+    loop {
+        let current = state.lock();
+        let Some(instance) = current.as_ref() else {
+            return;
+        };
+        if !Arc::ptr_eq(&instance.context, &context) || instance.pending_url != stream {
+            return;
+        }
+        if instance.loaded() {
+            break;
+        }
+        drop(current);
+        if Instant::now() >= deadline {
+            if crate::timing::enabled() {
+                crate::timing::mark("subtitle-add ok=false reason=unopened");
+            }
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = add_subtitle(
+        &context,
+        state,
+        stream.as_deref(),
+        &subtitle,
+        &AtomicBool::new(false),
+        deadline,
+    );
 }
 
 /// True once the loaded file has tracks but no selected video track among them,
@@ -529,8 +723,13 @@ pub struct VideoLoad {
     pub autoplay: Option<bool>,
     #[serde(default)]
     pub position: Option<f64>,
+    /// Every subtitle an addon offers for the title. Only the starting one is
+    /// ever loaded up front; the rest wait for someone to pick them.
     #[serde(default)]
     pub subtitles: Vec<VideoSubtitle>,
+    /// The app's subtitle language preference. Absent while it has none.
+    #[serde(default)]
+    pub subtitle_language: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -561,6 +760,9 @@ pub struct VideoTrack {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
     pub selected: bool,
+    /// The file an external track was added from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -659,11 +861,39 @@ pub async fn mpv_init(
 
 #[tauri::command]
 pub async fn mpv_load(state: State<'_, MpvState>, request: VideoLoad) -> Result<(), String> {
-    let mut instance = state.lock();
-    let instance = instance
-        .as_mut()
-        .ok_or_else(|| "Native mpv is not initialized.".to_string())?;
-    instance.load(request)
+    let starting = starting_subtitle(&request.subtitles, request.subtitle_language.as_deref()).cloned();
+    let (context, stream) = {
+        let mut guard = state.lock();
+        let instance = guard
+            .as_mut()
+            .ok_or_else(|| "Native mpv is not initialized.".to_string())?;
+        instance.load(request)?;
+        (instance.context.clone(), instance.pending_url.clone())
+    };
+    if let Some(subtitle) = starting {
+        // At most one subtitle, added once the stream is open and off the poll
+        // path. The poll has returned by now and never waits on the download.
+        let shared = state.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || start_subtitle(&shared, context, stream, subtitle));
+    }
+    Ok(())
+}
+
+/// Adds one subtitle an addon offers and makes it the current track. Answers
+/// within `SUBTITLE_TIMEOUT`; a download still running by then has failed.
+#[tauri::command]
+pub async fn mpv_add_subtitle(
+    state: State<'_, MpvState>,
+    subtitle: VideoSubtitle,
+) -> Result<VideoTrack, String> {
+    let (context, stream) = {
+        let guard = state.lock();
+        let instance = guard
+            .as_ref()
+            .ok_or_else(|| "Native mpv is not initialized.".to_string())?;
+        (instance.context.clone(), instance.pending_url.clone())
+    };
+    add_subtitle_off_thread(state.inner().clone(), context, stream, subtitle).await
 }
 
 #[tauri::command]
@@ -1011,6 +1241,92 @@ fn parse_rgb_components(value: &str, max: u16) -> Option<(u8, u8, u8, u8)> {
         })
         .unwrap_or(255);
     Some((red, green, blue, alpha))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_http_url, starting_subtitle, sub_add_args, VideoSubtitle};
+
+    fn subtitle(id: &str, language: Option<&str>) -> VideoSubtitle {
+        VideoSubtitle {
+            id: id.to_string(),
+            url: format!("https://subs.example/{id}.srt"),
+            label: id.to_string(),
+            language: language.map(str::to_string),
+        }
+    }
+
+    fn starts_with(subtitles: &[VideoSubtitle], preferred: Option<&str>) -> Option<String> {
+        starting_subtitle(subtitles, preferred).map(|subtitle| subtitle.id.clone())
+    }
+
+    #[test]
+    fn playback_starts_with_no_subtitle_while_the_app_has_no_preference() {
+        let subtitles = [subtitle("english", Some("en")), subtitle("dutch", Some("nl"))];
+        assert_eq!(starts_with(&subtitles, None), None);
+        assert_eq!(starts_with(&subtitles, Some("")), None);
+        assert_eq!(starts_with(&subtitles, Some("  ")), None);
+        assert_eq!(starts_with(&[], Some("en")), None);
+    }
+
+    #[test]
+    fn the_first_subtitle_in_the_preferred_language_starts_playback() {
+        let subtitles = [
+            subtitle("dutch", Some("nl")),
+            subtitle("english_forced", Some("EN")),
+            subtitle("english", Some("en")),
+        ];
+        assert_eq!(starts_with(&subtitles, Some("en")), Some("english_forced".to_string()));
+        assert_eq!(starts_with(&subtitles, Some(" NL ")), Some("dutch".to_string()));
+        assert_eq!(starts_with(&subtitles, Some("de")), None);
+    }
+
+    #[test]
+    fn a_language_is_the_whole_tag_so_a_region_is_not_another_subtitles_language() {
+        let subtitles = [subtitle("brazilian", Some("pt-BR")), subtitle("portuguese", Some("pt"))];
+        assert_eq!(starts_with(&subtitles, Some("pt")), Some("portuguese".to_string()));
+        assert_eq!(starts_with(&subtitles, Some("pt-br")), Some("brazilian".to_string()));
+        assert_eq!(starts_with(&subtitles, Some("es")), None);
+    }
+
+    #[test]
+    fn a_subtitle_with_nothing_to_download_never_starts_playback() {
+        let mut broken = subtitle("broken", Some("en"));
+        broken.url = String::new();
+        let nameless = VideoSubtitle { label: String::new(), ..subtitle("nameless", Some("en")) };
+        let subtitles = [broken, subtitle("untagged", None), nameless];
+        assert_eq!(starts_with(&subtitles, Some("en")), Some("nameless".to_string()));
+        assert_eq!(starts_with(&subtitles, Some("fr")), None);
+    }
+
+    #[test]
+    fn an_added_subtitle_keeps_its_title_and_language_and_waits_to_be_selected() {
+        let file = "https://subs.example/en.srt";
+        let full = VideoSubtitle {
+            id: file.to_string(),
+            url: file.to_string(),
+            label: "English · OpenSubtitles".to_string(),
+            language: Some("en".to_string()),
+        };
+        assert_eq!(sub_add_args(&full), [file, "auto", "English · OpenSubtitles", "en"]);
+
+        let nameless = VideoSubtitle { label: String::new(), ..full.clone() };
+        assert_eq!(sub_add_args(&nameless), [file, "auto", "", "en"]);
+
+        let bare = VideoSubtitle { label: String::new(), language: None, ..full };
+        assert_eq!(sub_add_args(&bare), [file, "auto"]);
+    }
+
+    #[test]
+    fn only_a_web_address_is_downloaded() {
+        assert!(is_http_url("https://subs.example/en.srt"));
+        assert!(is_http_url("HTTP://subs.example/en.srt"));
+        assert!(!is_http_url("file:///C:/Users/en.srt"));
+        assert!(!is_http_url("C:\\Users\\en.srt"));
+        assert!(!is_http_url("https:/typo"));
+        assert!(!is_http_url(""));
+        assert!(!is_http_url("é://subs.example"));
+    }
 }
 
 mod windows {

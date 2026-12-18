@@ -105,6 +105,8 @@ pub fn run() {
             #[cfg(all(windows, target_env = "msvc"))]
             mpv::mpv_load,
             #[cfg(all(windows, target_env = "msvc"))]
+            mpv::mpv_add_subtitle,
+            #[cfg(all(windows, target_env = "msvc"))]
             mpv::mpv_play,
             #[cfg(all(windows, target_env = "msvc"))]
             mpv::mpv_pause,

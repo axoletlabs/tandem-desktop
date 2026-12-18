@@ -1,5 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { subtitleFailure } from '../core/playback/subtitles'
 import type { SubtitleStyle } from '../core/playback/subtitles'
 import { initialVideoState } from '../core/playback/video'
 import type {
@@ -7,6 +8,7 @@ import type {
   VideoController,
   VideoLoad,
   VideoState,
+  VideoSubtitle,
   VideoTrack,
 } from '../core/playback/video'
 
@@ -31,6 +33,8 @@ const POLL_INTERVAL = 250
 // native player closely and lift it as soon as the first frame lands.
 const OPENING_POLL_INTERVAL = 100
 const MAX_POLL_FAILURES = 5
+// A subtitle's row before mpv has it, as in the browser adapter.
+const externalPrefix = 'external:'
 let commandQueue: Promise<unknown> = Promise.resolve()
 
 function command<T = void>(name: string, args?: Record<string, unknown>): Promise<T> {
@@ -85,6 +89,16 @@ export function createMpvVideo(): VideoController {
   // mpv_init finishes instead of failing as "not initialized" commands.
   let pendingVolume = 1
   let pendingMuted = false
+  // Subtitles the addons offer for this load. mpv has one only after someone
+  // picks it; until then the sheet lists it as a row of its own.
+  let subtitles: VideoSubtitle[] = []
+  let loaded: VideoTrack[] = []
+  // A subtitle's URL and the track mpv gave it, for this load.
+  const added = new Map<string, string>()
+  const downloading = new Set<string>()
+  const failed = new Set<string>()
+  // Bumped by every load, so an add that answers after the stream has changed is dropped.
+  let loads = 0
 
   function commit(next: VideoState) {
     if (closed) return
@@ -102,13 +116,39 @@ export function createMpvVideo(): VideoController {
   function readTrack(track: VideoTrack): VideoTrack | undefined {
     if (track.kind !== 'audio' && track.kind !== 'subtitle') return undefined
     if (typeof track.id !== 'string' || !track.id) return undefined
+    const url = typeof track.url === 'string' && track.url ? track.url : undefined
     return {
       id: track.id,
       kind: track.kind,
       label: typeof track.label === 'string' && track.label ? track.label : track.id,
       language: typeof track.language === 'string' && track.language ? track.language : undefined,
       selected: Boolean(track.selected),
+      ...(url ? { url } : {}),
     }
+  }
+
+  /** True when mpv already holds this subtitle: by the file it came from, or by the add that put it there. */
+  function holdsSubtitle(track: VideoTrack, subtitle: VideoSubtitle): boolean {
+    if (track.kind !== 'subtitle') return false
+    return (track.url !== undefined && track.url === subtitle.url) || added.get(subtitle.url) === track.id
+  }
+
+  /** mpv's tracks, then a row for every subtitle it does not have yet. */
+  function trackRows(): VideoTrack[] {
+    return [
+      ...loaded,
+      ...subtitles
+        .filter((subtitle) => !loaded.some((track) => holdsSubtitle(track, subtitle)))
+        .map((subtitle): VideoTrack => ({
+          id: `${externalPrefix}${subtitle.id}`,
+          kind: 'subtitle',
+          label: subtitle.label,
+          language: subtitle.language,
+          selected: false,
+          ...(downloading.has(subtitle.url) ? { loading: true } : {}),
+          ...(failed.has(subtitle.url) ? { error: subtitleFailure } : {}),
+        })),
+    ]
   }
 
   function fromNative(native: NativeMpvState): VideoState {
@@ -121,7 +161,7 @@ export function createMpvVideo(): VideoController {
           }))
           .filter((range) => range.end > range.start)
       : []
-    const tracks = Array.isArray(native.tracks)
+    loaded = Array.isArray(native.tracks)
       ? native.tracks.map(readTrack).filter((track): track is VideoTrack => track !== undefined)
       : []
 
@@ -138,7 +178,7 @@ export function createMpvVideo(): VideoController {
       buffered,
       volume: clamp(finite(native.volume, 1), 0, 1),
       muted: Boolean(native.muted),
-      tracks,
+      tracks: trackRows(),
       delayed: native.delayed,
     }
   }
@@ -210,6 +250,12 @@ export function createMpvVideo(): VideoController {
     if (closed) return
     hasSource = true
     stopPolling()
+    loads += 1
+    subtitles = source.subtitles ?? []
+    loaded = []
+    added.clear()
+    downloading.clear()
+    failed.clear()
     commit({
       ...state,
       ready: false,
@@ -220,7 +266,7 @@ export function createMpvVideo(): VideoController {
       position: Math.max(0, finite(source.position)),
       duration: 0,
       buffered: [],
-      tracks: [],
+      tracks: trackRows(),
       delayed: false,
       error: undefined,
     })
@@ -304,14 +350,60 @@ export function createMpvVideo(): VideoController {
 
   function selectTrack(kind: TrackKind, id: string | null) {
     if (!initialized || closed) return
+    if (kind === 'subtitle' && id?.startsWith(externalPrefix)) {
+      void addSubtitle(id.slice(externalPrefix.length))
+      return
+    }
+    // Another pick is a new decision: whatever failed before is no longer worth saying.
+    if (kind === 'subtitle') failed.clear()
     commit({
       ...state,
-      tracks: state.tracks.map((track) => track.kind === kind
+      tracks: trackRows().map((track) => track.kind === kind
         ? { ...track, selected: track.id === id }
         : track),
     })
-    if (!initialized) return
     void command('mpv_select_track', { kind, id }).catch(fail)
+  }
+
+  /**
+   * Loads a subtitle mpv does not have yet, or switches to it at once when it
+   * is already in. The download is one `sub-add` outside the poll's queue, so
+   * the picture and the clock keep going while the row shows it is loading.
+   */
+  async function addSubtitle(subtitleId: string) {
+    const subtitle = subtitles.find((item) => item.id === subtitleId)
+    if (!subtitle || closed) return
+    if (downloading.has(subtitle.url)) return
+    failed.clear()
+    const current = loaded.find((track) => holdsSubtitle(track, subtitle))
+    if (current) {
+      selectTrack('subtitle', current.id)
+      return
+    }
+
+    const run = loads
+    downloading.add(subtitle.url)
+    commit({ ...state, tracks: trackRows() })
+    try {
+      const track = await invoke<VideoTrack>('mpv_add_subtitle', { subtitle })
+      if (closed || run !== loads) return
+      // mpv has already switched to it. Show that now rather than at the next poll.
+      const fresh = readTrack(track)
+      if (fresh) {
+        added.set(subtitle.url, fresh.id)
+        loaded = [
+          ...loaded.filter((item) => item.id !== fresh.id || item.kind !== fresh.kind)
+            .map((item) => item.kind === 'subtitle' ? { ...item, selected: false } : item),
+          { ...fresh, selected: true },
+        ]
+      }
+    } catch {
+      if (closed || run !== loads) return
+      failed.add(subtitle.url)
+    } finally {
+      downloading.delete(subtitle.url)
+    }
+    commit({ ...state, tracks: trackRows() })
   }
 
   function setSubtitleStyle(style: SubtitleStyle) {
